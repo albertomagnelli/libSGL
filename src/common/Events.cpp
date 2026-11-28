@@ -1,6 +1,7 @@
 #include "sgl/Events.hpp"
 
 #include "backend/Backend.hpp"
+#include "common/Internal.hpp"
 
 namespace sgl {
 namespace {
@@ -17,19 +18,25 @@ detail::Backend* RequireBackend() {
 
 void PollEvents() {
     if (auto* backend = RequireBackend()) {
+        detail::BeginInputFrame();
         backend->pollEvents();
+        detail::EndInputFrame();
     }
 }
 
 void WaitEvents() {
     if (auto* backend = RequireBackend()) {
+        detail::BeginInputFrame();
         backend->waitEvents(-1.0);
+        detail::EndInputFrame();
     }
 }
 
 void WaitEventsTimeout(f64 seconds) {
     if (auto* backend = RequireBackend()) {
+        detail::BeginInputFrame();
         backend->waitEvents(seconds);
+        detail::EndInputFrame();
     }
 }
 

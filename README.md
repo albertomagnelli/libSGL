@@ -42,6 +42,11 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   OSMesa (optional, Null-Plattform)
 - Eingabe: Tastatur, Maus, Scrollen, Zeicheneingabe, IME, Rohmausbewegung
   (X11/Win32), Sticky Keys/Buttons, Cursor-Modi
+- Globaler Eingabezustand wie in raylib: `sgl::g_inputStats` wird in
+  `PollEvents()`/`WaitEvents()` aus dem fokussierten Fenster
+  `sgl::g_actualWindow` aktualisiert. Abfragen über `IsKeyDown()`,
+  `IsKeyPressed()`, `GetKeyPressed()`, `GetCharPressed()`,
+  `IsMouseButtonPressed()`, `GetMouseDelta()`, `IsGamepadButtonDown()` usw.
 - Monitore: Aufzählung, Video-Modi, Workarea, physische Größe, DPI-Skalierung,
   Gamma-Rampen, Hotplug-Benachrichtigung
 - Zwischenablage und Drag & Drop

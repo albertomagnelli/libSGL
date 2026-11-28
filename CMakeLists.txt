@@ -342,6 +342,7 @@ endif()
 # Examples
 # ---------------------------------------------------------------------------
 if(SGL_BUILD_EXAMPLES)
+    add_subdirectory(examples/2d)
     add_subdirectory(examples/gl_loader)
     add_subdirectory(examples/window)
     add_subdirectory(examples/font)

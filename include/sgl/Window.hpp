@@ -160,97 +160,98 @@ public:
     Window& operator=(const Window&) = delete;
 
     // Kontext
-    void makeContextCurrent();
-    void swapBuffers();
-    void setSwapInterval(i32 interval);
-    [[nodiscard]] i32 getSwapInterval() const;
+    void                makeContextCurrent();
+    void                swapBuffers() const;
+    void                setSwapInterval(i32 interval) const;
+    [[nodiscard]] i32   getSwapInterval() const;
     [[nodiscard]] void* getProcAddress(std::string_view name) const;
-    [[nodiscard]] bool isExtensionSupported(std::string_view name) const;
+    [[nodiscard]] bool  isExtensionSupported(std::string_view name) const;
 
     // Zustand
     [[nodiscard]] bool isCloseRequested() const;
-    void setCloseRequested(bool requested);
+    void setCloseRequested(bool requested) const;
 
     [[nodiscard]] std::string getTitle() const;
     void setTitle(std::string_view title);
 
     [[nodiscard]] ivec2 getSize() const;
-    void setSize(ivec2 size);
+    void                setSize(ivec2 size) const;
     [[nodiscard]] ivec2 getPosition() const;
-    void setPosition(ivec2 position);
+    void                setPosition(ivec2 position) const;
     [[nodiscard]] ivec2 getFramebufferSize() const;
     [[nodiscard]] ivec4 getFrameSize() const;
-    [[nodiscard]] vec2 getContentScale() const;
+    [[nodiscard]] vec2  getContentScale() const;
 
-    void show();
-    void hide();
-    void focus();
-    void requestAttention();
-    void iconify();
-    void restore();
-    void maximize();
+    void show() const;
+    void hide() const;
+    void focus() const;
+    void requestAttention() const;
+    void iconify() const;
+    void restore() const;
+    void maximize() const;
 
     [[nodiscard]] bool isAttrib(WindowAttrib attrib) const;
     [[nodiscard]] i32 getAttrib(WindowAttrib attrib) const;
-    void setAttrib(WindowAttrib attrib, bool value);
+    void setAttrib(WindowAttrib attrib, bool value) const;
 
     [[nodiscard]] bool isVisible() const { return isAttrib(WindowAttrib::Visible); }
-    void setVisible(bool value) { setAttrib(WindowAttrib::Visible, value); }
+    void setVisible(const bool value) const { setAttrib(WindowAttrib::Visible, value); }
     [[nodiscard]] bool isResizable() const { return isAttrib(WindowAttrib::Resizable); }
-    void setResizable(bool value) { setAttrib(WindowAttrib::Resizable, value); }
+    void setResizable(const bool value) const { setAttrib(WindowAttrib::Resizable, value); }
     [[nodiscard]] bool isDecorated() const { return isAttrib(WindowAttrib::Decorated); }
-    void setDecorated(bool value) { setAttrib(WindowAttrib::Decorated, value); }
+    void setDecorated(const bool value) const { setAttrib(WindowAttrib::Decorated, value); }
     [[nodiscard]] bool isFocused() const { return isAttrib(WindowAttrib::Focused); }
     [[nodiscard]] bool isIconified() const { return isAttrib(WindowAttrib::Iconified); }
     [[nodiscard]] bool isMaximized() const { return isAttrib(WindowAttrib::Maximized); }
     [[nodiscard]] bool isHovered() const { return isAttrib(WindowAttrib::Hovered); }
     [[nodiscard]] bool isFloating() const { return isAttrib(WindowAttrib::Floating); }
-    void setFloating(bool value) { setAttrib(WindowAttrib::Floating, value); }
+    void setFloating(const bool value) const { setAttrib(WindowAttrib::Floating, value); }
     [[nodiscard]] bool isAutoIconify() const { return isAttrib(WindowAttrib::AutoIconify); }
-    void setAutoIconify(bool value) { setAttrib(WindowAttrib::AutoIconify, value); }
+    void setAutoIconify(const bool value) const { setAttrib(WindowAttrib::AutoIconify, value); }
     [[nodiscard]] bool isFocusOnShow() const { return isAttrib(WindowAttrib::FocusOnShow); }
-    void setFocusOnShow(bool value) { setAttrib(WindowAttrib::FocusOnShow, value); }
+    void setFocusOnShow(const bool value) const { setAttrib(WindowAttrib::FocusOnShow, value); }
     [[nodiscard]] bool isMousePassthrough() const { return isAttrib(WindowAttrib::MousePassthrough); }
-    void setMousePassthrough(bool value) { setAttrib(WindowAttrib::MousePassthrough, value); }
+    void setMousePassthrough(const bool value) const { setAttrib(WindowAttrib::MousePassthrough, value); }
     [[nodiscard]] bool isTransparentFramebuffer() const { return isAttrib(WindowAttrib::TransparentFramebuffer); }
     [[nodiscard]] bool isScaleToMonitor() const { return isAttrib(WindowAttrib::ScaleToMonitor); }
-    void setScaleToMonitor(bool value) { setAttrib(WindowAttrib::ScaleToMonitor, value); }
+    void setScaleToMonitor(const bool value) const { setAttrib(WindowAttrib::ScaleToMonitor, value); }
     [[nodiscard]] bool isDoubleBuffered() const { return isAttrib(WindowAttrib::Doublebuffer); }
 
     [[nodiscard]] f32 getOpacity() const;
-    void setOpacity(f32 opacity);
+    void setOpacity(f32 opacity) const;
 
-    void setSizeLimits(ivec2 minimum, ivec2 maximum);
-    void setAspectRatio(i32 numerator, i32 denominator);
-    void setIcon(std::span<const WindowIcon> images);
+    void                                  setSizeLimits(ivec2 minimum, ivec2 maximum) const;
+    void                                  setAspectRatio(i32 numerator, i32 denominator) const;
+    void                                  setIcon(std::span<const WindowIcon> images) const;
     [[nodiscard]] std::vector<WindowIcon> getIcon() const;
 
-    void setMonitor(const Monitor& monitor, ivec2 position, ivec2 size, i32 refreshRate);
-    void setMonitor(const Monitor& monitor);
+    void                                 setMonitor(const Monitor& monitor, ivec2 position, ivec2 size, i32 refreshRate) const;
+    void                                 setMonitor(const Monitor& monitor) const;
     [[nodiscard]] std::optional<Monitor> getMonitor() const;
 
     void setUserPointer(void* pointer);
     [[nodiscard]] void* getUserPointer() const;
 
     // Eingabe
-    void setInputMode(InputMode mode, i32 value);
-    void setCursorMode(CursorMode mode) { setInputMode(InputMode::Cursor, static_cast<i32>(mode)); }
-    [[nodiscard]] i32 getInputMode(InputMode mode) const;
+    void                     setInputMode(InputMode mode, i32 value) const;
+    void                     setCursorMode(CursorMode mode) const { setInputMode(InputMode::Cursor, static_cast<i32>(mode)); }
+    [[nodiscard]] i32        getInputMode(InputMode mode) const;
     [[nodiscard]] CursorMode getCursorMode() const {
         return static_cast<CursorMode>(getInputMode(InputMode::Cursor));
     }
-    [[nodiscard]] bool isRawMouseMotionSupported() const;
+    [[nodiscard]] bool        isRawMouseMotionSupported() const;
     [[nodiscard]] std::string getKeyName(Key key, i32 scancode) const;
-    [[nodiscard]] i32 getKeyScancode(Key key) const;
-    [[nodiscard]] bool isKeyPressed(Key key) const;
-    [[nodiscard]] bool isMouseButtonPressed(MouseButton button) const;
-    [[nodiscard]] vec2 getCursorPos() const;
-    void setCursorPos(vec2 position);
-    void setCursor(Cursor* cursor);
-    void setCursor(Cursor& cursor) { setCursor(&cursor); }
+    [[nodiscard]] i32         getKeyScancode(Key key) const;
+    [[nodiscard]] bool        isKeyPressed(Key key) const;
+    [[nodiscard]] bool        isMouseButtonPressed(MouseButton button) const;
+    [[nodiscard]] vec2        getCursorPos() const;
+    [[nodiscard]] Modifiers   getModifiers() const noexcept { return m_modifiers; }
+    void                      setCursorPos(vec2 position) const;
+    void                      setCursor(Cursor* cursor) const;
+    void                      setCursor(Cursor& cursor) const { setCursor(&cursor); }
 
     [[nodiscard]] std::string getClipboardString() const;
-    void setClipboardString(std::string_view text);
+    void setClipboardString(std::string_view text) const;
 
     // Callbacks
     void setCloseCallback(std::function<void()> callback);
@@ -299,6 +300,7 @@ private:
     std::unique_ptr<detail::WindowBackend> m_backend;
     std::string m_title;
     void* m_userPointer = nullptr;
+    Modifiers m_modifiers{Modifiers::None};
 
     std::function<void()> m_closeCallback;
     std::function<void(ivec2)> m_sizeCallback;

@@ -22,11 +22,14 @@ std::expected<void, Error> Init(const InitOptions& options) {
         }
         return std::unexpected(std::move(error));
     }
+
+    detail::ResetInputStats();
     return {};
 }
 
 void Terminate() {
     detail::TerminatePlatform();
+    detail::ResetInputStats();
 }
 
 void SetInitHint(InitHint hint, i64 value) {

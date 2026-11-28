@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "backend/Backend.hpp"
+#include "common/Internal.hpp"
 #include "sgl/Font.hpp"
 
 namespace sgl {
@@ -36,6 +37,10 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
     auto window = std::unique_ptr<Window>(new Window(std::move(windowBackend)));
     window->m_title = hints.title;
 
+    if (window->isFocused()) {
+        g_actualWindow = window.get();
+    }
+
     std::call_once(g_defaultFontOnce, [] {
         g_defaultFont = Font::LoadDefault();
     });
@@ -49,6 +54,9 @@ Window::Window(std::unique_ptr<detail::WindowBackend> backend)
 }
 
 Window::~Window() {
+    if (g_actualWindow == this) {
+        detail::ResetInputStats();
+    }
     if (detail::GetCurrentWindow() == this) {
         detail::SetCurrentWindow(nullptr);
     }
@@ -59,11 +67,11 @@ void Window::makeContextCurrent() {
     detail::SetCurrentWindow(this);
 }
 
-void Window::swapBuffers() {
+void Window::swapBuffers() const {
     m_backend->swapBuffers();
 }
 
-void Window::setSwapInterval(i32 interval) {
+void Window::setSwapInterval(const i32 interval) const {
     m_backend->setSwapInterval(interval);
 }
 
@@ -71,12 +79,12 @@ i32 Window::getSwapInterval() const {
     return m_backend->getSwapInterval();
 }
 
-void* Window::getProcAddress(std::string_view name) const {
+void* Window::getProcAddress(const std::string_view name) const {
     const std::string owned(name);
     return m_backend->getProcAddress(owned.c_str());
 }
 
-bool Window::isExtensionSupported(std::string_view name) const {
+bool Window::isExtensionSupported(const std::string_view name) const {
     const std::string owned(name);
     return m_backend->isExtensionSupported(owned.c_str());
 }
@@ -85,7 +93,7 @@ bool Window::isCloseRequested() const {
     return m_backend->isCloseRequested();
 }
 
-void Window::setCloseRequested(bool requested) {
+void Window::setCloseRequested(const bool requested) const {
     m_backend->setCloseRequested(requested);
 }
 
@@ -93,7 +101,7 @@ std::string Window::getTitle() const {
     return m_backend->getTitle();
 }
 
-void Window::setTitle(std::string_view title) {
+void Window::setTitle(const std::string_view title) {
     m_title = std::string(title);
     m_backend->setTitle(title);
 }
@@ -102,7 +110,7 @@ ivec2 Window::getSize() const {
     return m_backend->getSize();
 }
 
-void Window::setSize(ivec2 size) {
+void Window::setSize(const ivec2 size) const {
     m_backend->setSize(size);
 }
 
@@ -110,7 +118,7 @@ ivec2 Window::getPosition() const {
     return m_backend->getPosition();
 }
 
-void Window::setPosition(ivec2 position) {
+void Window::setPosition(const ivec2 position) const {
     m_backend->setPosition(position);
 }
 
@@ -126,43 +134,43 @@ vec2 Window::getContentScale() const {
     return m_backend->getContentScale();
 }
 
-void Window::show() {
+void Window::show() const {
     m_backend->show();
 }
 
-void Window::hide() {
+void Window::hide() const {
     m_backend->hide();
 }
 
-void Window::focus() {
+void Window::focus() const {
     m_backend->focus();
 }
 
-void Window::requestAttention() {
+void Window::requestAttention() const {
     m_backend->requestAttention();
 }
 
-void Window::iconify() {
+void Window::iconify() const {
     m_backend->iconify();
 }
 
-void Window::restore() {
+void Window::restore() const {
     m_backend->restore();
 }
 
-void Window::maximize() {
+void Window::maximize() const {
     m_backend->maximize();
 }
 
-bool Window::isAttrib(WindowAttrib attrib) const {
+bool Window::isAttrib(const WindowAttrib attrib) const {
     return m_backend->getAttrib(attrib) != 0;
 }
 
-i32 Window::getAttrib(WindowAttrib attrib) const {
+i32 Window::getAttrib(const WindowAttrib attrib) const {
     return m_backend->getAttrib(attrib);
 }
 
-void Window::setAttrib(WindowAttrib attrib, bool value) {
+void Window::setAttrib(const WindowAttrib attrib, const bool value) const {
     m_backend->setAttrib(attrib, value);
 }
 
@@ -170,19 +178,19 @@ f32 Window::getOpacity() const {
     return m_backend->getOpacity();
 }
 
-void Window::setOpacity(f32 opacity) {
+void Window::setOpacity(const f32 opacity) const {
     m_backend->setOpacity(opacity);
 }
 
-void Window::setSizeLimits(ivec2 minimum, ivec2 maximum) {
+void Window::setSizeLimits(const ivec2 minimum, const ivec2 maximum) const {
     m_backend->setSizeLimits(minimum, maximum);
 }
 
-void Window::setAspectRatio(i32 numerator, i32 denominator) {
+void Window::setAspectRatio(const i32 numerator, const i32 denominator) const {
     m_backend->setAspectRatio(numerator, denominator);
 }
 
-void Window::setIcon(std::span<const WindowIcon> images) {
+void Window::setIcon(const std::span<const WindowIcon> images) const {
     m_backend->setIcon(images);
 }
 
@@ -190,11 +198,11 @@ std::vector<WindowIcon> Window::getIcon() const {
     return m_backend->getIcon();
 }
 
-void Window::setMonitor(const Monitor& monitor, ivec2 position, ivec2 size, i32 refreshRate) {
+void Window::setMonitor(const Monitor& monitor, const ivec2 position, const ivec2 size, const i32 refreshRate) const {
     m_backend->setMonitor(monitor, position, size, refreshRate);
 }
 
-void Window::setMonitor(const Monitor& monitor) {
+void Window::setMonitor(const Monitor& monitor) const {
     m_backend->setMonitor(monitor, getPosition(), getSize(), 0);
 }
 
@@ -214,11 +222,11 @@ void* Window::getUserPointer() const {
     return m_userPointer;
 }
 
-void Window::setInputMode(InputMode mode, i32 value) {
+void Window::setInputMode(const InputMode mode, const i32 value) const {
     m_backend->setInputMode(mode, value);
 }
 
-i32 Window::getInputMode(InputMode mode) const {
+i32 Window::getInputMode(const InputMode mode) const {
     return m_backend->getInputMode(mode);
 }
 
@@ -226,19 +234,19 @@ bool Window::isRawMouseMotionSupported() const {
     return m_backend->isRawMouseMotionSupported();
 }
 
-std::string Window::getKeyName(Key key, i32 scancode) const {
+std::string Window::getKeyName(const Key key, const i32 scancode) const {
     return m_backend->getKeyName(key, scancode);
 }
 
-i32 Window::getKeyScancode(Key key) const {
+i32 Window::getKeyScancode(const Key key) const {
     return m_backend->getKeyScancode(key);
 }
 
-bool Window::isKeyPressed(Key key) const {
+bool Window::isKeyPressed(const Key key) const {
     return m_backend->isKeyPressed(key);
 }
 
-bool Window::isMouseButtonPressed(MouseButton button) const {
+bool Window::isMouseButtonPressed(const MouseButton button) const {
     return m_backend->isMouseButtonPressed(button);
 }
 
@@ -246,11 +254,12 @@ vec2 Window::getCursorPos() const {
     return m_backend->getCursorPos();
 }
 
-void Window::setCursorPos(vec2 position) {
+void Window::setCursorPos(const vec2 position) const {
     m_backend->setCursorPos(position);
 }
 
-void Window::setCursor(Cursor* cursor) {
+// ReSharper disable once CppParameterMayBeConstPtrOrRef
+void Window::setCursor(Cursor* cursor) const {
     m_backend->setCursor(cursor ? cursor->m_backend.get() : nullptr);
 }
 
@@ -258,7 +267,7 @@ std::string Window::getClipboardString() const {
     return m_backend->getClipboardString();
 }
 
-void Window::setClipboardString(std::string_view text) {
+void Window::setClipboardString(const std::string_view text) const {
     m_backend->setClipboardString(text);
 }
 
@@ -338,15 +347,15 @@ void Window::onClose() {
     if (m_closeCallback) m_closeCallback();
 }
 
-void Window::onSize(ivec2 size) {
+void Window::onSize(const ivec2 size) {
     if (m_sizeCallback) m_sizeCallback(size);
 }
 
-void Window::onFramebufferSize(ivec2 size) {
+void Window::onFramebufferSize(const ivec2 size) {
     if (m_framebufferSizeCallback) m_framebufferSizeCallback(size);
 }
 
-void Window::onContentScale(vec2 scale) {
+void Window::onContentScale(const vec2 scale) {
     if (m_contentScaleCallback) m_contentScaleCallback(scale);
 }
 
@@ -354,15 +363,23 @@ void Window::onPosition(ivec2 position) {
     if (m_positionCallback) m_positionCallback(position);
 }
 
-void Window::onFocus(bool focused) {
+void Window::onFocus(const bool focused) {
+    if (focused) {
+        g_actualWindow = this;
+        g_inputStats.windowFocused = true;
+    } else if (g_actualWindow == this) {
+        detail::ResetInputStats();
+        m_modifiers = Modifiers::None;
+    }
+
     if (m_focusCallback) m_focusCallback(focused);
 }
 
-void Window::onIconify(bool iconified) {
+void Window::onIconify(const bool iconified) {
     if (m_iconifyCallback) m_iconifyCallback(iconified);
 }
 
-void Window::onMaximize(bool maximized) {
+void Window::onMaximize(const bool maximized) {
     if (m_maximizeCallback) m_maximizeCallback(maximized);
 }
 
@@ -370,31 +387,73 @@ void Window::onRefresh() {
     if (m_refreshCallback) m_refreshCallback();
 }
 
-void Window::onKey(Key key, i32 scancode, KeyAction action, Modifiers mods) {
+void Window::onKey(const Key key, const i32 scancode, const KeyAction action, const Modifiers mods) {
+    m_modifiers = mods;
+
+    if (g_actualWindow == this) {
+        const i32 index = static_cast<i32>(key);
+
+        if (index >= 0 && static_cast<std::size_t>(index) < g_inputStats.keyDown.size()) {
+            if (action == KeyAction::Release) {
+                g_inputStats.keyDown[static_cast<std::size_t>(index)] = false;
+            } else {
+                g_inputStats.keyDown[static_cast<std::size_t>(index)] = true;
+
+                if (action == KeyAction::Press) {
+                    detail::PushKeyPressed(index);
+                }
+            }
+        }
+
+        g_inputStats.modifiers = mods;
+    }
+
     if (m_keyCallback) m_keyCallback(key, scancode, action, mods);
 }
 
-void Window::onChar(u32 codepoint) {
+void Window::onChar(const u32 codepoint) {
+    if (g_actualWindow == this) {
+        detail::PushCharPressed(codepoint);
+    }
+
     if (m_charCallback) m_charCallback(codepoint);
 }
 
-void Window::onCharMods(u32 codepoint, Modifiers mods) {
+void Window::onCharMods(const u32 codepoint, const Modifiers mods) {
     if (m_charModsCallback) m_charModsCallback(codepoint, mods);
 }
 
-void Window::onMouseButton(MouseButton button, KeyAction action, Modifiers mods) {
+void Window::onMouseButton(const MouseButton button, const KeyAction action, const Modifiers mods) {
+    m_modifiers = mods;
+
+    if (g_actualWindow == this) {
+        const std::size_t index = static_cast<std::size_t>(button);
+        if (index < g_inputStats.mouseButtonDown.size()) {
+            g_inputStats.mouseButtonDown[index] = action != KeyAction::Release;
+        }
+        g_inputStats.modifiers = mods;
+    }
+
     if (m_mouseButtonCallback) m_mouseButtonCallback(button, action, mods);
 }
 
-void Window::onCursorPos(vec2 position) {
+void Window::onCursorPos(const vec2 position) {
+    if (g_actualWindow == this) {
+        g_inputStats.mousePosition = position;
+    }
+
     if (m_cursorPosCallback) m_cursorPosCallback(position);
 }
 
-void Window::onCursorEnter(bool entered) {
+void Window::onCursorEnter(const bool entered) {
     if (m_cursorEnterCallback) m_cursorEnterCallback(entered);
 }
 
-void Window::onScroll(vec2 offset) {
+void Window::onScroll(const vec2 offset) {
+    if (g_actualWindow == this) {
+        g_inputStats.mouseWheel += offset;
+    }
+
     if (m_scrollCallback) m_scrollCallback(offset);
 }
 

@@ -17,4 +17,11 @@ InitHintsState& GetInitHints();
 bool IsInitialized();
 void ResetTimeBase();
 
+// Globaler Eingabezustand (Definition in Input.cpp).
+void BeginInputFrame();
+void EndInputFrame();
+void ResetInputStats();
+void PushKeyPressed(i32 key);
+void PushCharPressed(u32 codepoint);
+
 } // namespace sgl::detail
