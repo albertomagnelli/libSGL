@@ -33,22 +33,22 @@ std::size_t GamepadAxisIndex(const GamepadAxis axis) noexcept {
 Window*    g_actualWindow = nullptr;
 InputStats g_inputStats{};
 
-std::string GetKeyName(Key key, i32 scancode) {
-    if (Window* window = GetCurrentWindow()) {
+std::string GetKeyName(const Key key, const i32 scancode) {
+    if (const Window* window = GetCurrentWindow()) {
         return window->getKeyName(key, scancode);
     }
     return {};
 }
 
-i32 GetKeyScancode(Key key) {
-    if (Window* window = GetCurrentWindow()) {
+i32 GetKeyScancode(const Key key) {
+    if (const Window* window = GetCurrentWindow()) {
         return window->getKeyScancode(key);
     }
     return -1;
 }
 
 bool IsRawMouseMotionSupported() {
-    if (Window* window = GetCurrentWindow()) {
+    if (const Window* window = GetCurrentWindow()) {
         return window->isRawMouseMotionSupported();
     }
     return false;
@@ -160,7 +160,7 @@ bool IsGamepadButtonPressed(const i32 gamepad, const GamepadButton button) {
         return false;
     }
 
-    const std::size_t slot = static_cast<std::size_t>(gamepad);
+    const auto slot = static_cast<std::size_t>(gamepad);
     return g_inputStats.gamepadState[slot].buttons[index] != 0 &&
            g_inputStats.gamepadPreviousState[slot].buttons[index] == 0;
 }
@@ -175,7 +175,7 @@ bool IsGamepadButtonReleased(const i32 gamepad, const GamepadButton button) {
         return false;
     }
 
-    const std::size_t slot = static_cast<std::size_t>(gamepad);
+    const auto slot = static_cast<std::size_t>(gamepad);
     return g_inputStats.gamepadState[slot].buttons[index] == 0 &&
            g_inputStats.gamepadPreviousState[slot].buttons[index] != 0;
 }
