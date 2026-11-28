@@ -94,7 +94,13 @@ struct WindowHints {
     ContextProfile contextProfile = ContextProfile::Any;
     ContextRobustness contextRobustness = ContextRobustness::None;
     ContextReleaseBehavior contextReleaseBehavior = ContextReleaseBehavior::Any;
+#ifndef NDEBUG
+    // Debug-Builds fordern standardmaessig einen Debug-Kontext an, damit der
+    // OpenGL-Debug-Callback (siehe gl::EnableDebugOutput) Meldungen liefert.
+    bool contextDebug = true;
+#else
     bool contextDebug = false;
+#endif
     bool contextNoError = false;
     bool contextForwardCompat = false;
 

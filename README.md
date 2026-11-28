@@ -9,7 +9,9 @@ Es gibt **keine** GLFW-kompatible C-Schnittstelle und keine Laufzeitabhängigkei
 von GLFW.
 
 Der OpenGL-Loader in `include/sgl/GL.hpp` / `src/gl/GL.cpp` verwendet `sgl::GetProcAddress()` und
-lädt einen OpenGL-4.6-Core-Kontext.
+lädt einen OpenGL-4.6-Core-Kontext. In Debug-Builds wird automatisch ein Debug-Kontext angefordert
+und der OpenGL-Debug-Callback installiert; Meldungen erscheinen über den sgl-Logger. In Release-
+Builds ist beides standardmäßig aus. `gl::EnableDebugOutput()` kann es auch dort aktivieren.
 
 ## Namenskonventionen
 
@@ -197,9 +199,10 @@ Fenstermodus oder headless als PNG gerendert werden:
 
 Details: [`examples/font/README.md`](examples/font/README.md).
 
-Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle und
-`zombie.fbx` mit ihren Materialien und Laufanimationen; alle rotieren um die
-Y-Achse, `zombie.fbx` verwendet die Animation aus `walk.fbx`:
+Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,
+`zombie.fbx` und `FuturisticGirl.obj` mit ihren Materialien; alle rotieren um
+die Y-Achse. `zombie.fbx` verwendet die Animation aus `walk.fbx`, das OBJ-Modell
+hat keine Animation und wird nur gedreht:
 
 ```bash
 ./build/examples/model/sgl_example_model_viewer

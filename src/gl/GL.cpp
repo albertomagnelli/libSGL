@@ -7,12 +7,70 @@
 #include <sgl/GL.hpp>
 
 #include <sgl/Context.hpp>
+#include <sgl/Log.hpp>
+
+#include <cstring>
+#include <string_view>
 
 namespace {
 
 template <typename T>
 T getProc(const char* name) {
     return reinterpret_cast<T>(sgl::GetProcAddress(name));
+}
+
+const char* DebugSourceName(const GLenum source) {
+    switch (source) {
+    case GL_DEBUG_SOURCE_API: return "API";
+    case GL_DEBUG_SOURCE_WINDOW_SYSTEM: return "Fenstersystem";
+    case GL_DEBUG_SOURCE_SHADER_COMPILER: return "Shader-Compiler";
+    case GL_DEBUG_SOURCE_THIRD_PARTY: return "Drittanbieter";
+    case GL_DEBUG_SOURCE_APPLICATION: return "Anwendung";
+    case GL_DEBUG_SOURCE_OTHER: return "Sonstiges";
+    default: return "Unbekannt";
+    }
+}
+
+const char* DebugTypeName(const GLenum type) {
+    switch (type) {
+    case GL_DEBUG_TYPE_ERROR: return "Fehler";
+    case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR: return "Veraltetes Verhalten";
+    case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR: return "Undefiniertes Verhalten";
+    case GL_DEBUG_TYPE_PORTABILITY: return "Portabilitaet";
+    case GL_DEBUG_TYPE_PERFORMANCE: return "Performance";
+    case GL_DEBUG_TYPE_OTHER: return "Sonstiges";
+    case GL_DEBUG_TYPE_MARKER: return "Marker";
+    case GL_DEBUG_TYPE_PUSH_GROUP: return "Gruppe betreten";
+    case GL_DEBUG_TYPE_POP_GROUP: return "Gruppe verlassen";
+    default: return "Unbekannt";
+    }
+}
+
+void GL_APIENTRY DebugMessageCallback(const GLenum source, const GLenum type, const GLuint id,
+                                      const GLenum severity, const GLsizei length,
+                                      const GLchar* message, const void* /*userParam*/) {
+    std::string_view text;
+    if (message != nullptr) {
+        text = (length >= 0) ? std::string_view(message, static_cast<std::size_t>(length))
+                             : std::string_view(message);
+    }
+
+    const char* sourceName = DebugSourceName(source);
+    const char* typeName = DebugTypeName(type);
+
+    switch (severity) {
+    case GL_DEBUG_SEVERITY_HIGH:
+        SLOGE << "OpenGL [" << sourceName << "][" << typeName << "] id=" << id << ": " << text;
+        break;
+    case GL_DEBUG_SEVERITY_MEDIUM:
+        SLOGW << "OpenGL [" << sourceName << "][" << typeName << "] id=" << id << ": " << text;
+        break;
+    case GL_DEBUG_SEVERITY_LOW:
+    case GL_DEBUG_SEVERITY_NOTIFICATION:
+    default:
+        SLOGD << "OpenGL [" << sourceName << "][" << typeName << "] id=" << id << ": " << text;
+        break;
+    }
 }
 
 } // namespace
@@ -675,6 +733,18 @@ void (GL_APIENTRY *glViewportArrayv)(GLuint first, GLsizei count, const GLfloat 
 void (GL_APIENTRY *glViewportIndexedf)(GLuint index, GLfloat x, GLfloat y, GLfloat w, GLfloat h) = nullptr;
 void (GL_APIENTRY *glViewportIndexedfv)(GLuint index, const GLfloat *v) = nullptr;
 void (GL_APIENTRY *glWaitSync)(GLsync sync, GLbitfield flags, GLuint64 timeout) = nullptr;
+
+void EnableDebugOutput(const bool synchronous) {
+    if (glDebugMessageCallback == nullptr || glEnable == nullptr) return;
+
+    glEnable(GL_DEBUG_OUTPUT);
+
+    if (synchronous) {
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+    }
+
+    glDebugMessageCallback(&DebugMessageCallback, nullptr);
+}
 
 LoadReport Load() {
     LoadReport report;
@@ -1344,6 +1414,10 @@ LoadReport Load() {
     GL_LOAD(glWaitSync);
 
 #undef GL_LOAD
+
+#ifndef NDEBUG
+    EnableDebugOutput();
+#endif
 
     return report;
 }

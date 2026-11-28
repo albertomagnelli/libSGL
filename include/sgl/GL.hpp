@@ -4226,6 +4226,19 @@ struct LoadReport {
  */
 LoadReport Load();
 
+/**
+ * Aktiviert die OpenGL-Debug-Ausgabe und installiert den sgl-Debug-Callback.
+ *
+ * Setzt GL_DEBUG_OUTPUT (und optional GL_DEBUG_OUTPUT_SYNCHRONOUS) und leitet
+ * Meldungen an den sgl-Logger weiter. Ohne glDebugMessageCallback (z. B. bei
+ * OpenGL 4.1 auf macOS) passiert nichts.
+ *
+ * Wird in Debug-Builds automatisch am Ende von gl::Load() aufgerufen.
+ *
+ * \param synchronous Meldungen sofort im aufrufenden Thread zustellen.
+ */
+void EnableDebugOutput(bool synchronous = true);
+
 // ---------------------------------------------------------------------------
 // Funktionszeiger
 // ---------------------------------------------------------------------------

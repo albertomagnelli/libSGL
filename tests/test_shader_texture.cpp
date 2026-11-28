@@ -36,6 +36,12 @@ struct GlTestContext {
         this->window = std::move(*window);
         this->window->makeContextCurrent();
         gl::Load();
+
+#ifndef NDEBUG
+        if (gl::glDebugMessageCallback != nullptr) {
+            REQUIRE(gl::glIsEnabled(GL_DEBUG_OUTPUT) == GL_TRUE);
+        }
+#endif
     }
 
     ~GlTestContext() {
