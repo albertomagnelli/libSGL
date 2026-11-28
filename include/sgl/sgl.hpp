@@ -25,6 +25,7 @@
 #include "sgl/Native.hpp"
 #include "sgl/Noise.hpp"
 #include "sgl/Shader.hpp"
+#include "sgl/Shapes.hpp"
 #include "sgl/Sprite.hpp"
 #include "sgl/Texture.hpp"
 #include "sgl/Time.hpp"

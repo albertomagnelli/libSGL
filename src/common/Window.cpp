@@ -1,5 +1,6 @@
 #include "sgl/Window.hpp"
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 
@@ -21,6 +22,11 @@ std::once_flag g_defaultFontOnce;
 Window* ActiveWindow() {
     if (g_actualWindow != nullptr) return g_actualWindow;
     return GetCurrentWindow();
+}
+
+u64 NextWindowId() {
+    static std::atomic<u64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
 }
 
 } // namespace
@@ -61,6 +67,11 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
             SLOGW << "OpenGL: " << report.loaded << "/" << report.total
                   << " Funktionen konnten geladen werden.";
         }
+
+        if (gl::glViewport != nullptr) {
+            const ivec2 framebuffer = window->getFramebufferSize();
+            gl::glViewport(0, 0, framebuffer.x, framebuffer.y);
+        }
     }
 
     std::call_once(g_defaultFontOnce, [] {
@@ -71,7 +82,7 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
 }
 
 Window::Window(std::unique_ptr<detail::WindowBackend> backend)
-    : m_backend(std::move(backend)) {
+    : m_backend(std::move(backend)), m_windowId(NextWindowId()) {
     m_backend->setEvents(this);
 }
 

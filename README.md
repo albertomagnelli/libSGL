@@ -67,6 +67,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - 2D-Sprites: Textur, Atlas-Ausschnitt, Tint, Rotation und pixelgenaue
   Kollision (`sgl::Sprite`); animierte Atlanten mit benannten Animationen,
   Tempo und Kollision pro Rahmen (`sgl::AnimatedSprite`)
+- 2D-Shapes: gebatchte Rechtecke (auch mit runden Ecken), Kreise, Ellipsen,
+  Dreiecke, Linien und (konkave) Polygone in Pixelkoordinaten. Die Tiefe
+  ergibt sich automatisch aus der Zeichenreihenfolge; Depth-Test und
+  `glMultiDrawElements` (`BeginShapes`/`EndShapes`, `Draw*` in `sgl::Shapes`)
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve

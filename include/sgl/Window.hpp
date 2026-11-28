@@ -254,6 +254,7 @@ public:
     Window& operator=(const Window&) = delete;
 
     // Kontext
+    [[nodiscard]] u64   getWindowId() const noexcept { return m_windowId; }
     void                makeContextCurrent();
     void                swapBuffers() const;
     void                setSwapInterval(i32 interval) const;
@@ -395,6 +396,7 @@ private:
     explicit Window(std::unique_ptr<detail::WindowBackend> backend);
 
     std::unique_ptr<detail::WindowBackend> m_backend;
+    u64         m_windowId{0};
     std::string m_title;
     void* m_userPointer = nullptr;
     Modifiers m_modifiers{Modifiers::None};
