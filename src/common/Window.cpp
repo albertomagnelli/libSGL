@@ -6,11 +6,22 @@
 #include "backend/Backend.hpp"
 #include "common/Internal.hpp"
 #include "sgl/Font.hpp"
+#include "sgl/GL.hpp"
+#include "sgl/Log.hpp"
+
+#if defined(_WIN32) && defined(CreateWindow)
+#  undef CreateWindow
+#endif
 
 namespace sgl {
 namespace {
 
 std::once_flag g_defaultFontOnce;
+
+Window* ActiveWindow() {
+    if (g_actualWindow != nullptr) return g_actualWindow;
+    return GetCurrentWindow();
+}
 
 } // namespace
 
@@ -39,6 +50,17 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
 
     if (window->isFocused()) {
         g_actualWindow = window.get();
+    }
+
+    // OpenGL sofort verfuegbar machen: Kontext aktuell schalten und
+    // Funktionszeiger laden. NoApi-Fenster haben bewusst keinen GL-Kontext.
+    if (hints.clientApi != ClientApi::NoApi) {
+        window->makeContextCurrent();
+
+        if (const gl::LoadReport report = gl::Load(); !report.isComplete()) {
+            SLOGW << "OpenGL: " << report.loaded << "/" << report.total
+                  << " Funktionen konnten geladen werden.";
+        }
     }
 
     std::call_once(g_defaultFontOnce, [] {
@@ -183,7 +205,13 @@ void Window::setOpacity(const f32 opacity) const {
 }
 
 void Window::setSizeLimits(const ivec2 minimum, const ivec2 maximum) const {
+    m_sizeLimitsMin = minimum;
+    m_sizeLimitsMax = maximum;
     m_backend->setSizeLimits(minimum, maximum);
+}
+
+bool Window::isFullscreen() const {
+    return m_backend->isFullscreen();
 }
 
 void Window::setAspectRatio(const i32 numerator, const i32 denominator) const {
@@ -427,8 +455,7 @@ void Window::onMouseButton(const MouseButton button, const KeyAction action, con
     m_modifiers = mods;
 
     if (g_actualWindow == this) {
-        const std::size_t index = static_cast<std::size_t>(button);
-        if (index < g_inputStats.mouseButtonDown.size()) {
+        if (const auto index = static_cast<std::size_t>(button); index < g_inputStats.mouseButtonDown.size()) {
             g_inputStats.mouseButtonDown[index] = action != KeyAction::Release;
         }
         g_inputStats.modifiers = mods;
@@ -461,6 +488,299 @@ void Window::onDrop(std::vector<std::string> paths) {
     if (m_dropCallback) {
         m_dropCallback(std::span<const std::string>(paths));
     }
+}
+
+// ─── Freie Fensterfunktionen ────────────────────────────────────────────────
+
+std::expected<std::unique_ptr<Window>, Error> InitWindow(const WindowHints& hints) {
+    if (auto initialized = Init(); !initialized) {
+        return std::unexpected(std::move(initialized.error()));
+    }
+
+    return Window::Create(hints);
+}
+
+std::expected<std::unique_ptr<Window>, Error> CreateWindow(const i32 width, const i32 height,
+                                                           const std::string_view title) {
+    WindowHints hints;
+    hints.width = width;
+    hints.height = height;
+    hints.title = std::string(title);
+    hints.contextVersionMajor = 4;
+    hints.contextVersionMinor = 6;
+    hints.contextProfile = ContextProfile::Core;
+    hints.contextForwardCompat = false;
+
+    if (auto result = InitWindow(hints)) return result;
+
+    // Aeltere/Software-Treiber bieten oft nur OpenGL 3.3.
+    hints.contextVersionMajor = 3;
+    hints.contextVersionMinor = 3;
+    return InitWindow(hints);
+}
+
+bool IsWindowReady() { return ActiveWindow() != nullptr; }
+
+bool WindowShouldClose() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isCloseRequested();
+}
+
+void SetWindowShouldClose(const bool close) {
+    if (const Window* window = ActiveWindow()) window->setCloseRequested(close);
+}
+
+void CloseWindow() { SetWindowShouldClose(true); }
+
+bool IsWindowFocused() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isFocused();
+}
+
+bool IsWindowMinimized() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isIconified();
+}
+
+bool IsWindowMaximized() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isMaximized();
+}
+
+bool IsWindowHidden() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && !window->isVisible();
+}
+
+bool IsWindowHovered() {
+    Window* window = ActiveWindow();
+    return window != nullptr && window->isHovered();
+}
+
+bool IsWindowFullscreen() {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isFullscreen();
+}
+
+bool IsWindowState(const WindowAttrib attribute) {
+    const Window* window = ActiveWindow();
+    return window != nullptr && window->isAttrib(attribute);
+}
+
+void SetWindowState(const WindowAttrib attribute) {
+    if (const Window* window = ActiveWindow()) window->setAttrib(attribute, true);
+}
+
+void ClearWindowState(const WindowAttrib attribute) {
+    if (const Window* window = ActiveWindow()) window->setAttrib(attribute, false);
+}
+
+void SetWindowTitle(const std::string_view title) {
+    if (Window* window = ActiveWindow()) window->setTitle(title);
+}
+
+void SetWindowPosition(const ivec2 position) {
+    if (const Window* window = ActiveWindow()) window->setPosition(position);
+}
+
+void SetWindowSize(const ivec2 size) {
+    if (const Window* window = ActiveWindow()) window->setSize(size);
+}
+
+void SetWindowOpacity(const f32 opacity) {
+    if (const Window* window = ActiveWindow()) window->setOpacity(opacity);
+}
+
+void SetWindowMinSize(const ivec2 size) {
+    if (const Window* window = ActiveWindow()) window->setSizeLimits(size, window->getMaxSizeLimits());
+}
+
+void SetWindowMaxSize(const ivec2 size) {
+    if (const Window* window = ActiveWindow()) window->setSizeLimits(window->getMinSizeLimits(), size);
+}
+
+void SetWindowSizeLimits(const ivec2 minimum, const ivec2 maximum) {
+    if (const Window* window = ActiveWindow()) window->setSizeLimits(minimum, maximum);
+}
+
+void SetWindowIcon(const std::span<const WindowIcon> icons) {
+    if (const Window* window = ActiveWindow()) window->setIcon(icons);
+}
+
+void SetWindowMonitor(const Monitor& monitor) {
+    if (const Window* window = ActiveWindow()) window->setMonitor(monitor);
+}
+
+void SetWindowMonitor(const Monitor& monitor, const ivec2 position, const ivec2 size,
+                      const i32 refreshRate) {
+    if (const Window* window = ActiveWindow()) window->setMonitor(monitor, position, size, refreshRate);
+}
+
+void SetWindowMonitor(const i32 monitor) {
+    const Window* window = ActiveWindow();
+    if (window == nullptr) return;
+
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor >= 0 && static_cast<std::size_t>(monitor) < monitors.size()) {
+        window->setMonitor(monitors[static_cast<std::size_t>(monitor)]);
+    }
+}
+
+void ShowWindow() {
+    if (const Window* window = ActiveWindow()) window->show();
+}
+
+void HideWindow() {
+    if (const Window* window = ActiveWindow()) window->hide();
+}
+
+void SwapBuffers() {
+    if (const Window* window = ActiveWindow()) window->swapBuffers();
+}
+
+void SetWindowFocused() {
+    if (const Window* window = ActiveWindow()) window->focus();
+}
+
+void MinimizeWindow() {
+    if (const Window* window = ActiveWindow()) window->iconify();
+}
+
+void MaximizeWindow() {
+    if (const Window* window = ActiveWindow()) window->maximize();
+}
+
+void RestoreWindow() {
+    if (const Window* window = ActiveWindow()) window->restore();
+}
+
+void RequestWindowAttention() {
+    if (const Window* window = ActiveWindow()) window->requestAttention();
+}
+
+void ToggleFullscreen() {
+    const Window* window = ActiveWindow();
+    if (window == nullptr) return;
+
+    if (window->isFullscreen()) {
+        window->setMonitor(Monitor{});
+    } else if (const std::optional<Monitor> monitor = window->getMonitor()) {
+        window->setMonitor(*monitor);
+    }
+}
+
+void SetClipboardText(const std::string_view text) {
+    if (const Window* window = ActiveWindow()) window->setClipboardString(text);
+}
+
+std::string GetClipboardText() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getClipboardString() : std::string{};
+}
+
+i32 GetScreenWidth() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getSize().x : 0;
+}
+
+i32 GetScreenHeight() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getSize().y : 0;
+}
+
+i32 GetRenderWidth() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getFramebufferSize().x : 0;
+}
+
+i32 GetRenderHeight() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getFramebufferSize().y : 0;
+}
+
+ivec2 GetWindowPosition() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getPosition() : ivec2(0);
+}
+
+vec2 GetWindowScaleDPI() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getContentScale() : vec2(1.0f);
+}
+
+NativeHandle GetWindowHandle() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getNativeHandle() : NativeHandle{};
+}
+
+i32 GetMonitorCount() { return static_cast<i32>(GetMonitors().size()); }
+
+i32 GetCurrentMonitor() {
+    const Window* window = ActiveWindow();
+    if (window == nullptr) return -1;
+
+    const std::optional<Monitor> current = window->getMonitor();
+    if (!current) return -1;
+
+    const std::vector<Monitor> monitors = GetMonitors();
+    for (std::size_t i = 0; i < monitors.size(); ++i) {
+        if (monitors[i] == *current) return static_cast<i32>(i);
+    }
+
+    return monitors.empty() ? -1 : 0;
+}
+
+ivec2 GetMonitorPosition(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return ivec2(0);
+
+    return monitors[static_cast<std::size_t>(monitor)].getPosition();
+}
+
+i32 GetMonitorWidth(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return 0;
+
+    const Monitor& target = monitors[static_cast<std::size_t>(monitor)];
+    const VideoMode mode = target.getVideoMode();
+    return mode.size.x > 0 ? mode.size.x : target.getWorkarea().size.x;
+}
+
+i32 GetMonitorHeight(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return 0;
+
+    const Monitor& target = monitors[static_cast<std::size_t>(monitor)];
+    const VideoMode mode = target.getVideoMode();
+    return mode.size.y > 0 ? mode.size.y : target.getWorkarea().size.y;
+}
+
+i32 GetMonitorPhysicalWidth(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return 0;
+
+    return monitors[static_cast<std::size_t>(monitor)].getPhysicalSize().x;
+}
+
+i32 GetMonitorPhysicalHeight(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return 0;
+
+    return monitors[static_cast<std::size_t>(monitor)].getPhysicalSize().y;
+}
+
+i32 GetMonitorRefreshRate(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return 0;
+
+    return monitors[static_cast<std::size_t>(monitor)].getVideoMode().refreshRate;
+}
+
+std::string GetMonitorName(const i32 monitor) {
+    const std::vector<Monitor> monitors = GetMonitors();
+    if (monitor < 0 || static_cast<std::size_t>(monitor) >= monitors.size()) return {};
+
+    return monitors[static_cast<std::size_t>(monitor)].getName();
 }
 
 } // namespace sgl

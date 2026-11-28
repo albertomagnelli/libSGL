@@ -68,6 +68,7 @@ public:
     [[nodiscard]] virtual std::vector<WindowIcon> getIcon() const { return {}; }
     virtual void setMonitor(const Monitor&, ivec2, ivec2, i32) {}
     [[nodiscard]] virtual Monitor getMonitor() const { return {}; }
+    [[nodiscard]] virtual bool isFullscreen() const { return false; }
     virtual void setInputMode(InputMode, i32) {}
     [[nodiscard]] virtual i32 getInputMode(InputMode) const {
         return static_cast<i32>(CursorMode::Normal);

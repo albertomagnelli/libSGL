@@ -15,8 +15,7 @@ std::expected<void, Error> Init(const InitOptions& options) {
         return {};
     }
 
-    Error error;
-    if (!detail::InitPlatform(options, error)) {
+    if (Error error; !detail::InitPlatform(options, error)) {
         if (!error.isError()) {
             error = detail::MakeError(ErrorCode::PlatformError, "Initialisierung fehlgeschlagen.");
         }
@@ -32,7 +31,7 @@ void Terminate() {
     detail::ResetInputStats();
 }
 
-void SetInitHint(InitHint hint, i64 value) {
+void SetInitHint(const InitHint hint, i64 value) {
     if (detail::IsInitialized()) {
         ReportError(ErrorCode::InvalidValue, "initHint muss vor sgl::Init() aufgerufen werden.");
         return;
@@ -64,12 +63,12 @@ void SetInitHint(InitHint hint, i64 value) {
     }
 }
 
-void SetInitHint(InitHint hint, bool value) {
+void SetInitHint(const InitHint hint, const bool value) {
     SetInitHint(hint, static_cast<i64>(value ? 1 : 0));
 }
 
 Version GetVersion() {
-    return Version{SGL_VERSION_MAJOR, SGL_VERSION_MINOR, SGL_VERSION_PATCH};
+    return Version{.major = SGL_VERSION_MAJOR, .minor = SGL_VERSION_MINOR, .revision = SGL_VERSION_PATCH};
 }
 
 std::string GetVersionString() {
@@ -77,11 +76,11 @@ std::string GetVersionString() {
 }
 
 Platform GetPlatform() {
-    auto* backend = detail::GetBackend();
+    const auto* backend = detail::GetBackend();
     return backend ? backend->getPlatform() : Platform::Null;
 }
 
-bool IsPlatformSupported(Platform platform) {
+bool IsPlatformSupported(const Platform platform) {
     switch (platform) {
     case Platform::Any:
         return true;

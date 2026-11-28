@@ -310,6 +310,7 @@ public:
     [[nodiscard]] std::vector<WindowIcon> getIcon() const override { return m_icon; }
     void setMonitor(const Monitor& monitor, ivec2 position, ivec2 size, i32 refreshRate) override;
     [[nodiscard]] Monitor getMonitor() const override;
+    [[nodiscard]] bool isFullscreen() const override { return m_fullscreen; }
     void setInputMode(InputMode mode, i32 value) override;
     [[nodiscard]] i32 getInputMode(InputMode mode) const override;
     [[nodiscard]] bool isRawMouseMotionSupported() const override { return true; }

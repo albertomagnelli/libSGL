@@ -17,6 +17,13 @@
 #include "Native.hpp"
 #include "Types.hpp"
 
+// windows.h definiert CreateWindow als Makro (CreateWindowA/W). Da sgl eine
+// gleichnamige freie Funktion anbietet, wird das Makro hier aufgehoben.
+// Die Win32-API bleibt ueber CreateWindowA/CreateWindowW erreichbar.
+#if defined(_WIN32) && defined(CreateWindow)
+#  undef CreateWindow
+#endif
+
 namespace sgl {
 
 enum class WindowAttrib : i32 {
@@ -151,6 +158,93 @@ struct WindowEvents {
 
 WindowHints GetDefaultWindowHints();
 
+/**
+ * Initialisiert sgl (falls noetig), erzeugt ein Fenster, macht seinen Kontext
+ * aktuell und laedt die OpenGL-Funktionszeiger (gl::Load). Danach steht
+ * OpenGL sofort zur Verfuegung.
+ *
+ * Hinweis: Nicht `CreateWindow` genannt, weil windows.h diesen Namen als
+ * Makro definiert (CreateWindowA/W).
+ */
+[[nodiscard]] std::expected<std::unique_ptr<Window>, Error> InitWindow(
+    const WindowHints& hints = {});
+
+/**
+ * Raylib-aehnliche Kurzform: erzeugt ein Fenster mit Breite, Hoehe und Titel
+ * (OpenGL 4.6 Core, Fallback auf 3.3 Core), macht den Kontext aktuell und
+ * laedt die OpenGL-Funktionszeiger.
+ *
+ * Unter Windows wird das windows.h-Makro CreateWindow in diesem Header
+ * aufgehoben; die Win32-API bleibt ueber CreateWindowA/W erreichbar.
+ */
+[[nodiscard]] std::expected<std::unique_ptr<Window>, Error> CreateWindow(
+    i32 width, i32 height, std::string_view title);
+
+// ─── Freie Fensterfunktionen (raylib-aehnlich) ──────────────────────────────
+//
+// Arbeiten auf g_actualWindow (Eingabefokus), sonst auf GetCurrentWindow()
+// (aktueller OpenGL-Kontext). Ohne Fenster sind Getter neutral und Setter
+// ohne Wirkung.
+
+bool IsWindowReady();
+bool WindowShouldClose();
+void SetWindowShouldClose(bool close);
+void CloseWindow();  // setzt nur das Close-Flag; der Besitzer zerstoert das Fenster
+
+bool IsWindowFocused();
+bool IsWindowMinimized();
+bool IsWindowMaximized();
+bool IsWindowHidden();
+bool IsWindowHovered();
+bool IsWindowFullscreen();
+
+bool IsWindowState(WindowAttrib attribute);
+void SetWindowState(WindowAttrib attribute);
+void ClearWindowState(WindowAttrib attribute);
+
+void SetWindowTitle(std::string_view title);
+void SetWindowPosition(ivec2 position);
+void SetWindowSize(ivec2 size);
+void SetWindowOpacity(f32 opacity);
+void SetWindowMinSize(ivec2 size);
+void SetWindowMaxSize(ivec2 size);
+void SetWindowSizeLimits(ivec2 minimum, ivec2 maximum);
+void SetWindowIcon(std::span<const WindowIcon> icons);
+void SetWindowMonitor(const Monitor& monitor);
+void SetWindowMonitor(const Monitor& monitor, ivec2 position, ivec2 size, i32 refreshRate);
+void SetWindowMonitor(i32 monitor);
+
+void ShowWindow();
+void HideWindow();
+void SwapBuffers();
+void SetWindowFocused();
+void MinimizeWindow();
+void MaximizeWindow();
+void RestoreWindow();
+void RequestWindowAttention();
+void ToggleFullscreen();
+
+void        SetClipboardText(std::string_view text);
+std::string GetClipboardText();
+
+i32          GetScreenWidth();
+i32          GetScreenHeight();
+i32          GetRenderWidth();
+i32          GetRenderHeight();
+ivec2        GetWindowPosition();
+vec2         GetWindowScaleDPI();
+NativeHandle GetWindowHandle();
+
+i32          GetMonitorCount();
+i32          GetCurrentMonitor();
+ivec2        GetMonitorPosition(i32 monitor);
+i32          GetMonitorWidth(i32 monitor);
+i32          GetMonitorHeight(i32 monitor);
+i32          GetMonitorPhysicalWidth(i32 monitor);
+i32          GetMonitorPhysicalHeight(i32 monitor);
+i32          GetMonitorRefreshRate(i32 monitor);
+std::string  GetMonitorName(i32 monitor);
+
 class Window final : public detail::WindowEvents {
 public:
     static std::expected<std::unique_ptr<Window>, Error> Create(const WindowHints& hints = {});
@@ -201,6 +295,7 @@ public:
     [[nodiscard]] bool isDecorated() const { return isAttrib(WindowAttrib::Decorated); }
     void setDecorated(const bool value) const { setAttrib(WindowAttrib::Decorated, value); }
     [[nodiscard]] bool isFocused() const { return isAttrib(WindowAttrib::Focused); }
+    [[nodiscard]] bool isFullscreen() const;
     [[nodiscard]] bool isIconified() const { return isAttrib(WindowAttrib::Iconified); }
     [[nodiscard]] bool isMaximized() const { return isAttrib(WindowAttrib::Maximized); }
     [[nodiscard]] bool isHovered() const { return isAttrib(WindowAttrib::Hovered); }
@@ -221,6 +316,8 @@ public:
     void setOpacity(f32 opacity) const;
 
     void                                  setSizeLimits(ivec2 minimum, ivec2 maximum) const;
+    [[nodiscard]] ivec2                   getMinSizeLimits() const noexcept { return m_sizeLimitsMin; }
+    [[nodiscard]] ivec2                   getMaxSizeLimits() const noexcept { return m_sizeLimitsMax; }
     void                                  setAspectRatio(i32 numerator, i32 denominator) const;
     void                                  setIcon(std::span<const WindowIcon> images) const;
     [[nodiscard]] std::vector<WindowIcon> getIcon() const;
@@ -301,6 +398,8 @@ private:
     std::string m_title;
     void* m_userPointer = nullptr;
     Modifiers m_modifiers{Modifiers::None};
+    mutable ivec2 m_sizeLimitsMin{0, 0};
+    mutable ivec2 m_sizeLimitsMax{0, 0};
 
     std::function<void()> m_closeCallback;
     std::function<void(ivec2)> m_sizeCallback;

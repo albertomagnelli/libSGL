@@ -45,7 +45,7 @@ void SetCurrentWindow(Window* window) {
     g_currentWindow = window;
 }
 
-std::unique_ptr<Backend> CreatePlatformBackend(Platform platform, Error& error) {
+std::unique_ptr<Backend> CreatePlatformBackend(const Platform platform, Error& error) {
     if (platform == Platform::Any) {
         std::vector<Platform> candidates;
 #if defined(SGL_HAS_WAYLAND) && SGL_HAS_WAYLAND
@@ -67,7 +67,7 @@ std::unique_ptr<Backend> CreatePlatformBackend(Platform platform, Error& error) 
         candidates.push_back(Platform::Null);
 
         Error lastError;
-        for (Platform candidate : candidates) {
+        for (const Platform candidate : candidates) {
             Error candidateError;
             if (auto backend = CreatePlatformBackend(candidate, candidateError)) {
                 return backend;

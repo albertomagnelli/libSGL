@@ -203,7 +203,7 @@ public:
     [[nodiscard]] GLXContext getGLXContext() const { return m_glxContext; }
     [[nodiscard]] GLXWindow getGLXWindow() const { return m_glxWindow; }
     [[nodiscard]] Display* getDisplay() const { return GetX11State().display; }
-    [[nodiscard]] bool isFullscreen() const { return m_fullscreen; }
+    [[nodiscard]] bool isFullscreen() const override { return m_fullscreen; }
 
     void setClipboardText(std::string text) { m_clipboardText = std::move(text); }
     [[nodiscard]] const std::string& getClipboardText() const { return m_clipboardText; }
