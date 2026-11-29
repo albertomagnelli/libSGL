@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <cstdio>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -42,11 +43,30 @@ auto main() -> i32 {
     std::unique_ptr<Window> window = CreateWindow(1280, 720, "3D Scratch").value();
     glClearColor(0.04f, 0.05f, 0.08f, 1.0f);
 
+    Font3d textFont;
+    if (const std::filesystem::path path = FindSystemFont(); !path.empty()) {
+        try {
+            textFont = Font3d::FromFile(path);
+        } catch (const std::exception&) {
+            // Ohne Systemschrift bleibt der 3D-Text aus.
+        }
+    }
+
     Batch3d batch;
     BeginBatch3d(&batch);
 
     // Boden
     DrawBox(vec3(0.0f, -0.62f, 0.0f), vec3(18.0f, 0.15f, 18.0f), Color{90, 96, 108, 255});
+
+    // Hintergrundplatte und 3D-Text aus Font3d.
+    DrawPlane(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, -4.0f)) *
+                  glm::rotate(mat4(1.0f), glm::radians(90.0f), vec3(1.0f, 0.0f, 0.0f)) *
+                  glm::scale(mat4(1.0f), vec3(10.0f, 4.0f, 1.0f)),
+              Color{36, 46, 64, 255});
+
+    if (textFont.isValid()) {
+        DrawText(textFont, "libSGL · Render3d", vec3(-4.2f, 1.2f, -3.8f), 0.55f, 0.12f, WHITE);
+    }
 
     // Alle Primitive in einem Raster.
     const std::array<Color, 9> colors = {

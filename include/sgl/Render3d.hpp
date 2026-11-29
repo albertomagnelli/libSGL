@@ -27,11 +27,14 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "Camera3d.hpp"
 #include "Color.hpp"
+#include "MeshFont.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -123,7 +126,7 @@ struct Render3dStats {
 class Batch3d {
 public:
     Batch3d() = default;
-    ~Batch3d() = default;
+    ~Batch3d();
 
     Batch3d(const Batch3d&) = delete;
     Batch3d& operator=(const Batch3d&) = delete;
@@ -153,7 +156,8 @@ public:
 private:
     friend struct detail::Batch3dAccess;
 
-    std::vector<Instance> m_instances;
+    std::vector<Instance>     m_instances;
+    std::vector<std::unique_ptr<Mesh>> m_textMeshes;
 };
 
 class Render3d {
@@ -200,6 +204,11 @@ void DrawMesh(const Mesh& mesh, const mat4& transform);
 
 // Prozedurale Einheitsprimitive. Zentriert im Ursprung, Ausdehnung 1
 // (Kegel/Zylinder von y = -0.5 bis y = +0.5).
+void DrawPlane(const mat4& transform, Color color);
+void DrawPlane(const mat4& transform, const Material& material);
+void DrawPlane(vec3 center, vec2 size, Color color);
+void DrawPlane(vec3 center, vec2 size, const Material& material);
+
 void DrawCube(const mat4& transform, Color color);
 void DrawCube(const mat4& transform, const Material& material);
 
@@ -231,5 +240,19 @@ void DrawKnot(const mat4& transform, Color color, u32 segments = 128,
               u32 tubeSegments = 16, u32 p = 2, u32 q = 3);
 void DrawKnot(const mat4& transform, const Material& material, u32 segments = 128,
               u32 tubeSegments = 16, u32 p = 2, u32 q = 3);
+
+// 3D-Text aus Font3d. Die Glyphen liegen in der XY-Ebene und schauen nach +Z,
+// position ist der Grundlinien-Startpunkt. size ist die Weltskalierung pro
+// EM-Einheit, depth die Extrusionstiefe in EM-Einheiten.
+void DrawText(const Font3d& font, std::string_view text, vec3 position, f32 size,
+              f32 depth, Color color, MeshQuality quality = MeshQuality::Normal);
+void DrawText(const Font3d& font, std::string_view text, const mat4& transform, f32 size,
+              f32 depth, Color color, MeshQuality quality = MeshQuality::Normal);
+void DrawText(const Font3d& font, std::string_view text, vec3 position, f32 size,
+              f32 depth, const Material& material,
+              MeshQuality quality = MeshQuality::Normal);
+void DrawText(const Font3d& font, std::string_view text, const mat4& transform, f32 size,
+              f32 depth, const Material& material,
+              MeshQuality quality = MeshQuality::Normal);
 
 }  // namespace sgl

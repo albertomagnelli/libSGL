@@ -45,6 +45,17 @@ vec3 SafeNormalize(const vec3 value, const vec3 fallback = vec3(0.0f, 1.0f, 0.0f
     return length > 1e-8f ? value / length : fallback;
 }
 
+Mesh BuildPlane() {
+    Mesh mesh;
+    mesh.setName("Plane");
+
+    constexpr f32 h = 0.5f;
+    AddQuad(mesh, {-h, 0.0f, -h}, {h, 0.0f, -h}, {h, 0.0f, h}, {-h, 0.0f, h},
+            {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+
+    return mesh;
+}
+
 Mesh BuildCube() {
     Mesh mesh;
     mesh.setName("Cube");
@@ -377,6 +388,7 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
 
 Mesh Build(const PrimitiveKey& key) {
     switch (key.type) {
+    case PrimitiveType::Plane: return BuildPlane();
     case PrimitiveType::Cube: return BuildCube();
     case PrimitiveType::Tetrahedron: return BuildTetrahedron();
     case PrimitiveType::Sphere: return BuildSphere(key.a, key.b);

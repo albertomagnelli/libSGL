@@ -12,6 +12,7 @@
 namespace sgl::detail {
 
 enum class PrimitiveType : u8 {
+    Plane,
     Cube,
     Tetrahedron,
     Sphere,

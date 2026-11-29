@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <sgl/Context.hpp>
+#include <sgl/Font.hpp>
 #include <sgl/GL.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Material.hpp>
@@ -65,6 +67,11 @@ struct Batch3dAccess {
         instance.overrideMaterial.metallic = metallic;
         instance.overrideMaterial.roughness = roughness;
         batch.m_instances.push_back(instance);
+    }
+
+    static const Mesh* AddTextMesh(Batch3d& batch, Mesh mesh) {
+        batch.m_textMeshes.push_back(std::make_unique<Mesh>(std::move(mesh)));
+        return batch.m_textMeshes.back().get();
     }
 };
 
@@ -2119,7 +2126,12 @@ mat4 BoxTransform(const vec3 center, const vec3 size) {
 
 // ─── Batch3d ────────────────────────────────────────────────────────────────
 
-void Batch3d::clear() { m_instances.clear(); }
+Batch3d::~Batch3d() = default;
+
+void Batch3d::clear() {
+    m_instances.clear();
+    m_textMeshes.clear();
+}
 
 Batch3d& GetDefaultBatch3d() {
     static Batch3d batch;
@@ -2195,6 +2207,102 @@ const Render3dStats& GetLastRender3dStats() { return GetDefaultRender3d().getSta
 
 void DrawMesh(const Mesh& mesh, const mat4& transform) {
     Collect3d([&] { detail::Batch3dAccess::AddMesh(*g_collectingBatch, mesh, transform); });
+}
+
+namespace {
+
+Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 size,
+                   const f32 depth, const MeshQuality quality) {
+    Mesh mesh;
+    mesh.setName("Font3d text");
+
+    f32 penX = 0.0f;
+    f32 baseline = 0.0f;
+    std::optional<u32> previous;
+
+    const f32 spaceAdvance = font.advance(' ') * size;
+
+    for (const u32 codepoint : DecodeUtf8(text)) {
+        if (codepoint == '\n') {
+            penX = 0.0f;
+            baseline -= font.getLineHeight() * size;
+            previous.reset();
+            continue;
+        }
+        if (codepoint == '\r') continue;
+        if (codepoint == '\t') {
+            penX += spaceAdvance * 4.0f;
+            previous.reset();
+            continue;
+        }
+
+        if (previous.has_value()) penX += font.kerning(*previous, codepoint) * size;
+
+        const GlyphMesh3d glyph = font.glyphMesh3d(codepoint, depth, quality);
+        if (!glyph.isEmpty()) {
+            const u32 base = static_cast<u32>(mesh.getVertices().size());
+
+            for (std::size_t i = 0; i < glyph.positions.size(); ++i) {
+                MeshVertex vertex;
+                const vec3& position = glyph.positions[i];
+                const vec3 normal = i < glyph.normals.size() ? glyph.normals[i]
+                                                             : vec3(0.0f, 0.0f, 1.0f);
+                vertex.setPosition(vec3(penX + position.x * size, baseline + position.y * size,
+                                        position.z * size));
+                vertex.setNormal(normal);
+                vertex.setUv(vec2(0.0f));
+                mesh.getVertices().push_back(vertex);
+            }
+
+            for (const u32 index : glyph.indices) mesh.getIndices().push_back(base + index);
+        }
+
+        penX += font.advance(codepoint) * size;
+        previous = codepoint;
+    }
+
+    return mesh;
+}
+
+void DrawTextMesh(const Font3d& font, const std::string_view text, const mat4& transform,
+                  const f32 size, const f32 depth, const Color color, const Material* material,
+                  const MeshQuality quality) {
+    if (!font.isValid() || size <= 0.0f || depth <= 0.0f) return;
+
+    Collect3d([&] {
+        Mesh mesh = BuildTextMesh(font, text, size, depth, quality);
+        if (mesh.getIndices().empty()) return;
+
+        const Mesh* stored =
+            detail::Batch3dAccess::AddTextMesh(*g_collectingBatch, std::move(mesh));
+
+        if (material != nullptr) {
+            detail::Batch3dAccess::AddMaterial(*g_collectingBatch, *stored, transform, *material);
+        } else {
+            detail::Batch3dAccess::AddColored(*g_collectingBatch, *stored, transform, color, 0.0f,
+                                              0.6f);
+        }
+    });
+}
+
+}  // namespace
+
+void DrawPlane(const mat4& transform, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Plane}, transform, color);
+}
+
+void DrawPlane(const mat4& transform, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Plane}, transform, material);
+}
+
+void DrawPlane(const vec3 center, const vec2 size, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Plane},
+                         BoxTransform(center, vec3(size.x, 1.0f, size.y)), color);
+}
+
+void DrawPlane(const vec3 center, const vec2 size, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Plane},
+                          BoxTransform(center, vec3(size.x, 1.0f, size.y)), material);
 }
 
 void DrawCube(const mat4& transform, const Color color) {
@@ -2276,6 +2384,28 @@ void DrawKnot(const mat4& transform, const Material& material, const u32 segment
               const u32 tubeSegments, const u32 p, const u32 q) {
     DrawMaterialPrimitive({detail::PrimitiveType::Knot, segments, tubeSegments, p, q}, transform,
                           material);
+}
+
+void DrawText(const Font3d& font, const std::string_view text, const vec3 position,
+              const f32 size, const f32 depth, const Color color, const MeshQuality quality) {
+    DrawText(font, text, glm::translate(mat4(1.0f), position), size, depth, color, quality);
+}
+
+void DrawText(const Font3d& font, const std::string_view text, const mat4& transform,
+              const f32 size, const f32 depth, const Color color, const MeshQuality quality) {
+    DrawTextMesh(font, text, transform, size, depth, color, nullptr, quality);
+}
+
+void DrawText(const Font3d& font, const std::string_view text, const vec3 position,
+              const f32 size, const f32 depth, const Material& material,
+              const MeshQuality quality) {
+    DrawText(font, text, glm::translate(mat4(1.0f), position), size, depth, material, quality);
+}
+
+void DrawText(const Font3d& font, const std::string_view text, const mat4& transform,
+              const f32 size, const f32 depth, const Material& material,
+              const MeshQuality quality) {
+    DrawTextMesh(font, text, transform, size, depth, WHITE, &material, quality);
 }
 
 }  // namespace sgl

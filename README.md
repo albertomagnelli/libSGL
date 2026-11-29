@@ -89,9 +89,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Schatten-Richtungslichtquelle mit Simple- oder 3-Kaskaden-Shadowmapping
   (4096/2048/1024), bis zu 16 zusätzliche Punkt-/Spot-/Richtungslichter,
   CPU-/GPU-Frustumculling über Compute + SSBOs, Bindless-Texturen mit
-  Materialgruppen-Fallback sowie prozedurale Primitive (Cube, Box, Tetraeder,
-  Sphere, Cone, Cylinder, Pyramid, Torus, Knot) in Color- und
-  Material-Varianten.
+  Materialgruppen-Fallback sowie prozedurale Primitive (Plane, Cube, Box,
+  Tetraeder, Sphere, Cone, Cylinder, Pyramid, Torus, Knot) in Color- und
+  Material-Varianten. 3D-Text kommt über `DrawText(const Font3d&, ...)` dazu.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve

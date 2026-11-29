@@ -1,8 +1,9 @@
 # 3D-Beispiel
 
 `sgl_example_3d_scratch` zeigt `Batch3d`/`Render3d` mit einer vollständig
-prozeduralen Szene: Boden, Würfel, Quader, Tetraeder, Kugel, Kegel, Zylinder,
-Pyramide, Torus und Torusknoten sowie 16 zusätzliche Lichter.
+prozeduralen Szene: Boden, Hintergrundplatte, 3D-Text aus `Font3d`, Würfel,
+Quader, Tetraeder, Kugel, Kegel, Zylinder, Pyramide, Torus und Torusknoten
+sowie 16 zusätzliche Lichter.
 
 ## Steuerung
 

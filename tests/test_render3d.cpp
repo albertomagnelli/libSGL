@@ -378,3 +378,79 @@ TEST_CASE("Render3d Schatten und Bindless-Pfad", "[gl][render3d]") {
     }
     REQUIRE(bindlessLit > 10);
 }
+
+TEST_CASE("Render3d DrawPlane und Font3d-Text", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const std::filesystem::path fontPath = FindSystemFont();
+    if (fontPath.empty()) {
+        SKIP("Keine Systemschrift gefunden.");
+    }
+
+    Font3d font;
+    try {
+        font = Font3d::FromFile(fontPath);
+    } catch (const std::exception&) {
+        SKIP("Font3d konnte nicht geladen werden.");
+    }
+    REQUIRE(font.isValid());
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(160, 160, options);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawPlane(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, -1.0f)) *
+                  glm::rotate(mat4(1.0f), glm::radians(90.0f), vec3(1.0f, 0.0f, 0.0f)) *
+                  glm::scale(mat4(1.0f), vec3(4.0f, 4.0f, 1.0f)),
+              Color{40, 90, 220, 255});
+    Material textMaterial;
+    textMaterial.setAlbedo(Color{255, 255, 255, 255});
+    textMaterial.setEmissive(Color{255, 255, 255, 255});
+    textMaterial.setMetallic(0.0f);
+    textMaterial.setRoughness(1.0f);
+
+    DrawText(font, "3D", vec3(-0.5f, -0.3f, 0.0f), 0.8f, 0.1f, textMaterial);
+    EndBatch3d();
+
+    REQUIRE(batch.getInstanceCount() == 2);
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 0.0f, 5.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    target.bind();
+    target.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Image image = target.readPixels();
+
+    i32 bluePixels = 0;
+    i32 whitePixels = 0;
+    for (i32 y = 0; y < 160; ++y) {
+        for (i32 x = 0; x < 160; ++x) {
+            const std::array<u8, 4> pixel = image.getPixel(x, y);
+            if (pixel[2] > 80 && pixel[2] > pixel[0] + 30) ++bluePixels;
+            if (pixel[0] > 140 && pixel[1] > 140 && pixel[2] > 140 &&
+                std::abs(pixel[0] - pixel[2]) < 40) ++whitePixels;
+        }
+    }
+
+    REQUIRE(bluePixels > 1000);
+    REQUIRE(whitePixels > 20);
+}
