@@ -111,6 +111,8 @@ struct PointShadowSettings {
     u32  pcfKernel{3};       // 1 = ein Tap, 3 = 3x3
     f32  depthBias{0.002f};
     f32  normalBias{0.03f};
+    // 1 = voller Schatten, 0 = Punktlicht-Schatten komplett ausgeblendet.
+    f32  strength{1.0f};
 };
 
 struct Render3dSettings {

@@ -529,6 +529,17 @@ TEST_CASE("Render3d Punktlicht-Schatten verdunkelt den Boden", "[gl][render3d]")
 
         INFO("Lichttyp " << static_cast<int>(type) << ", verdunkelte Pixel: " << darkened);
         REQUIRE(darkened > 200);
+
+        settings.pointShadows.strength = 0.0f;
+        const Image faded = render(true);
+        i32 fadedDarkened = 0;
+        for (i32 y = 0; y < size; ++y) {
+            for (i32 x = 0; x < size; ++x) {
+                if (luminance(without, x, y) - luminance(faded, x, y) > 60) ++fadedDarkened;
+            }
+        }
+        REQUIRE(fadedDarkened < 10);
+        settings.pointShadows.strength = 1.0f;
     }
 }
 

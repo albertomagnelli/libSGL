@@ -511,6 +511,7 @@ layout(binding = 19) uniform samplerCubeShadow uPointShadow5;
 layout(binding = 20) uniform samplerCubeShadow uPointShadow6;
 layout(binding = 21) uniform samplerCubeShadow uPointShadow7;
 uniform vec4 uPointShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = Winkel-Offset
+uniform float uPointShadowStrength;
 
 float PointShadowTap(const int slot, const vec3 direction, const float reference) {
     if (slot == 0) return texture(uPointShadow0, vec4(direction, reference));
@@ -657,7 +658,7 @@ void main() {
         if (i == uLights.uShadowLightIndex) {
             radiance *= mix(1.0, ShadowFactor(vWorldPos, N), uShadowStrength);
         } else {
-            radiance *= PointShadowFactor(i, vWorldPos, N);
+            radiance *= mix(1.0, PointShadowFactor(i, vWorldPos, N), uPointShadowStrength);
         }
 
         if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoSample.rgb);
@@ -773,7 +774,7 @@ void main() {
         if (i == uLights.uShadowLightIndex) {
             radiance *= mix(1.0, ShadowFactor(world.xyz, N), uShadowStrength);
         } else {
-            radiance *= PointShadowFactor(i, world.xyz, N);
+            radiance *= mix(1.0, PointShadowFactor(i, world.xyz, N), uPointShadowStrength);
         }
 
         if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoMetallic.rgb);
@@ -2007,6 +2008,8 @@ void ApplyPointShadowUniforms(Shader& shader, const Render3dSettings& settings) 
     shader.setUniform("uPointShadowParams",
                       vec4(settings.pointShadows.depthBias, settings.pointShadows.normalBias,
                            radius, 0.0f));
+    shader.setUniform("uPointShadowStrength",
+                      std::clamp(settings.pointShadows.strength, 0.0f, 1.0f));
 }
 
 void BindPointShadowMaps(Render3dDevice& device) {
@@ -2588,7 +2591,11 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     }
 
     stats.instances = frame.instanceMatrices.size();
-    stats.lights = 1 + std::min<u32>(settings.lightCount, 16);
+    u32 activeLights = settings.shadowLight.intensity > 0.0f ? 1u : 0u;
+    for (u32 i = 0; i < std::min<u32>(settings.lightCount, 16); ++i) {
+        if (settings.lights[i].intensity > 0.0f) ++activeLights;
+    }
+    stats.lights = activeLights;
     stats.pointShadows = pointShadowCount;
     stats.samples = static_cast<u32>(device->hdr.samples);
 
