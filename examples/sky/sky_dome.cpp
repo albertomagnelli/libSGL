@@ -1,0 +1,255 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// sky_dome – prozeduraler Himmel mit Render3d
+//
+// Zeigt SkyDome (Atmosphaere, Sonne/Mond, Sterne, volumetrische Wolken) hinter
+// einer kleinen 3D-Szene. Der Himmel wird von Render3d in das HDR-Ziel
+// gezeichnet und mit der Szene zusammen tonemappt.
+//
+//   ./sgl_example_sky_dome
+//   ./sgl_example_sky_dome --frame /tmp/sky_dome.png
+//
+//   + / - : Tageszeit
+//   C     : Wolken an/aus
+//   P     : Forward/Deferred
+//   X     : MSAA 1x/2x/4x/8x
+//   Esc   : beenden
+// ─────────────────────────────────────────────────────────────────────────────
+
+#include <sgl/sgl.hpp>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+using namespace sgl;
+using namespace gl;
+
+namespace {
+
+SampleCount NextSampleCount(const SampleCount current) {
+    switch (current) {
+        case SampleCount::One: return SampleCount::Two;
+        case SampleCount::Two: return SampleCount::Four;
+        case SampleCount::Four: return SampleCount::Eight;
+        default: return SampleCount::One;
+    }
+}
+
+SampleCount SampleCountFromInt(const i32 value) {
+    switch (value) {
+        case 8: return SampleCount::Eight;
+        case 4: return SampleCount::Four;
+        case 2: return SampleCount::Two;
+        default: return SampleCount::One;
+    }
+}
+
+void BuildScene(Batch3d& batch) {
+    BeginBatch3d(&batch);
+
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(120.0f, 0.1f, 120.0f),
+            Color{70, 74, 82, 255});
+
+    DrawSphere(glm::translate(mat4(1.0f), vec3(0.0f, 1.25f, 0.0f)) *
+                   glm::scale(mat4(1.0f), vec3(1.2f)),
+               Color{215, 210, 200, 255}, 48, 24);
+
+    DrawCube(glm::translate(mat4(1.0f), vec3(-2.6f, 0.75f, 0.4f)) *
+                 glm::scale(mat4(1.0f), vec3(1.5f)),
+             Color{180, 95, 70, 255});
+
+    DrawTorus(glm::translate(mat4(1.0f), vec3(2.7f, 0.8f, -0.3f)) *
+                  glm::rotate(mat4(1.0f), glm::radians(90.0f), vec3(1.0f, 0.0f, 0.0f)) *
+                  glm::scale(mat4(1.0f), vec3(2.2f)),
+              Color{90, 150, 210, 255}, 48, 20);
+
+    EndBatch3d();
+}
+
+Render3dSettings MakeSettings(const SkyDome& sky, const RenderPath path, const SampleCount msaa,
+                              const bool shadows) {
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 2.4f, 10.0f);
+    settings.camera.target = vec3(0.0f, 2.6f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Pbr;
+    settings.path = path;
+    settings.shadows.mode = shadows ? ShadowMode::Simple : ShadowMode::None;
+    settings.shadows.pcfKernel = 3;
+    settings.shadowLight.color = vec3(1.0f, 0.94f, 0.84f);
+    settings.shadowLight.intensity = 2.4f;
+
+    const vec3 sun = sky.SunDirection();
+    const vec3 moon = sky.MoonDirection();
+    if (sun.y > 0.05f) {
+        settings.shadowLight.direction = -sun;
+    } else {
+        settings.shadowLight.direction = -moon;
+        settings.shadowLight.intensity = 0.7f;
+        settings.shadowLight.color = vec3(0.7f, 0.8f, 1.0f);
+    }
+
+    // Schwaches Fill aus der Gegenrichtung, damit die Objekte bei tiefer
+    // Sonne nicht komplett im Dunkeln stehen.
+    settings.lightCount = 1;
+    settings.lights[0].type = LightType::Directional;
+    settings.lights[0].direction = vec3(0.2f, -1.0f, 0.35f);
+    settings.lights[0].color = vec3(0.55f, 0.65f, 0.95f);
+    settings.lights[0].intensity = 0.5f;
+
+    settings.skyDome = &sky;
+    settings.exposure = 1.1f;
+    settings.clearColor = Color{10, 12, 18, 255};
+    settings.gpuCulling = true;
+    settings.bindlessTextures = true;
+    settings.msaaSamples = msaa;
+    return settings;
+}
+
+void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
+                 const char* status) {
+    BeginFrame3d(settings);
+    SubmitBatch3d(batch);
+    EndFrame3d();
+
+    BeginBatch2d(&ui);
+    DrawText(status, vec2(18.0f, 18.0f), 20.0f, WHITE);
+    EndBatch2d();
+    BeginRender2d(&ui);
+    EndRender2d();
+}
+
+}  // namespace
+
+auto main(int argc, char** argv) -> i32 {
+    std::filesystem::path framePath;
+    SampleCount msaa = SampleCount::Four;
+    bool deferred = false;
+    for (i32 i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
+            framePath = argv[++i];
+        } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
+            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+        } else if (std::strcmp(argv[i], "--deferred") == 0) {
+            deferred = true;
+        }
+    }
+
+    std::unique_ptr<Window> window;
+    if (!framePath.empty()) {
+        WindowHints hints;
+        hints.width = 1280;
+        hints.height = 720;
+        hints.title = "sgl SkyDome";
+        hints.visible = false;
+        hints.contextVersionMajor = 4;
+        hints.contextVersionMinor = 6;
+        hints.contextProfile = ContextProfile::Core;
+        auto created = InitWindow(hints);
+        if (!created) {
+            std::fprintf(stderr, "Fenster: %s\n", created.error().message.c_str());
+            return 1;
+        }
+        window = std::move(*created);
+    } else {
+        window = CreateWindow(1280, 720, "sgl SkyDome").value();
+    }
+
+    glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+
+    SkyDome sky;
+    SkyDome::Config config;
+    config.timeOfDay = 16.8f;
+    config.noiseSize = 64;
+    config.cloudSteps = 48;
+    config.cloudScale = 2200.0f;
+    config.cloudCoverage = 0.5f;
+    config.hdrOutput = true;
+    if (!sky.Create(config)) {
+        std::fprintf(stderr, "SkyDome konnte nicht erzeugt werden.\n");
+        return 1;
+    }
+
+    Batch3d batch;
+    BuildScene(batch);
+
+    Batch2d ui;
+    RenderPath path = deferred ? RenderPath::Deferred : RenderPath::Forward;
+    bool clouds = true;
+    bool shadows = true;
+    f32 timeOfDay = config.timeOfDay;
+
+    const auto status = [&]() {
+        static char text[192] = {};
+        std::snprintf(text, sizeof(text),
+                      "SkyDome  |  %.2f h  |  %s  |  Wolken %s  |  MSAA %s",
+                      sky.TimeOfDay(), path == RenderPath::Deferred ? "Deferred" : "Forward",
+                      clouds ? "an" : "aus", ToString(msaa));
+        return text;
+    };
+
+    if (!framePath.empty()) {
+        sky.Update(1.0f);
+        const Render3dSettings settings = MakeSettings(sky, path, msaa, shadows);
+
+        FramebufferOptions options;
+        options.isDepth = true;
+        Framebuffer target(1280, 720, options);
+
+        target.bind();
+        target.setViewport();
+        RenderScene(batch, settings, ui, status());
+        Framebuffer::BindDefault();
+
+        Image image = target.readPixels();
+        image.flipVertically();
+        ImageIO::Save(image, framePath);
+        sky.Unload();
+        window.reset();
+        Terminate();
+        return 0;
+    }
+
+    f64 lastTime = GetTime();
+
+    while (!WindowShouldClose()) {
+        if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
+        if (IsKeyPressed(Key::P)) {
+            path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
+        }
+        if (IsKeyPressed(Key::X)) msaa = NextSampleCount(msaa);
+        if (IsKeyPressed(Key::C)) {
+            clouds = !clouds;
+            sky.SetCloudsVisible(clouds);
+        }
+        if (IsKeyDown(Key::Equal) || IsKeyDown(Key::KPAdd)) {
+            timeOfDay = std::min(timeOfDay + 0.05f, 24.0f);
+            sky.SetTimeOfDay(timeOfDay);
+        }
+        if (IsKeyDown(Key::Minus) || IsKeyDown(Key::KPSubtract)) {
+            timeOfDay = std::max(timeOfDay - 0.05f, 0.0f);
+            sky.SetTimeOfDay(timeOfDay);
+        }
+
+        const f64 now = GetTime();
+        sky.Update(static_cast<f32>(now - lastTime));
+        lastTime = now;
+
+        const Render3dSettings settings = MakeSettings(sky, path, msaa, shadows);
+
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        RenderScene(batch, settings, ui, status());
+
+        PollEvents();
+        SwapBuffers();
+    }
+
+    sky.Unload();
+    window.reset();
+    Terminate();
+    return 0;
+}

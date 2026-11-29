@@ -18,6 +18,7 @@ add_executable(sgl_tests
     test_audio.cpp
     test_framebuffer.cpp
     test_render3d.cpp
+    test_sky.cpp
 )
 
 target_link_libraries(sgl_tests PRIVATE sgl::sgl sgl_catch2)

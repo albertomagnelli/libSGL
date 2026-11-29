@@ -49,6 +49,8 @@ namespace sgl {
 
 class Mesh;
 class Material;
+class SkyDome;
+class Skybox;
 
 namespace detail {
 struct Batch3dAccess;
@@ -125,6 +127,11 @@ struct Render3dSettings {
     RenderPath   path{RenderPath::Forward};
     ShadowSettings shadows;
     PointShadowSettings pointShadows;
+
+    // Optionaler Himmel. Wird in das HDR-Ziel gezeichnet, bevor die Szene
+    // laeuft; Render3d tonemappt ihn zusammen mit der Szene.
+    const SkyDome* skyDome{nullptr};
+    const Skybox*  skybox{nullptr};
     bool         frustumCulling{true};
     bool         gpuCulling{true};
     bool         bindlessTextures{true};

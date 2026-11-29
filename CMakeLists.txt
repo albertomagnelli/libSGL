@@ -78,6 +78,8 @@ set(SGL_SOURCES
     src/gl/Model.cpp
     src/gl/Render2d.cpp
     src/gl/Render3d.cpp
+    src/gl/SkyDome.cpp
+    src/gl/Skybox.cpp
     src/gl/Primitives3d.cpp
     src/gl/ModelObj.cpp
     src/gl/TinyObjLoaderImpl.cpp
@@ -352,6 +354,7 @@ if(SGL_BUILD_EXAMPLES)
     add_subdirectory(examples/font)
     add_subdirectory(examples/audio)
     add_subdirectory(examples/model)
+    add_subdirectory(examples/sky)
 endif()
 
 # ---------------------------------------------------------------------------

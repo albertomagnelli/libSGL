@@ -1,0 +1,55 @@
+# Himmel-Beispiele
+
+Beide Beispiele binden einen Himmel über `Render3dSettings` ein. Render3d
+zeichnet ihn in das HDR-Ziel, bevor die Szene läuft, und tonemappt ihn
+zusammen mit der Geometrie. Das funktioniert in Forward und Deferred (im
+Deferred-Pfad lässt der Lighting-Pass die Hintergrundpixel aus).
+
+## `sgl_example_sky_dome`
+
+Prozeduraler Himmel mit Atmosphäre, Sonne/Mond, Sternen und volumetrischen
+Wolken. Die Sonnenrichtung dient gleichzeitig als Richtung des Schattenlichts.
+
+```bash
+./build/examples/sky/sgl_example_sky_dome
+./build/examples/sky/sgl_example_sky_dome --frame /tmp/sky_dome.png
+./build/examples/sky/sgl_example_sky_dome --deferred --msaa 4
+```
+
+`+`/`-` ändert die Tageszeit, `C` schaltet die Wolken, `P` Forward/Deferred,
+`X` MSAA.
+
+## `sgl_example_sky_box`
+
+Cube-Map-Himmel aus `resources/sky` (right/left/…) bzw. `resources/day`
+(posx/negx/…).
+
+```bash
+./build/examples/sky/sgl_example_sky_box
+./build/examples/sky/sgl_example_sky_box --frame /tmp/sky_box.png
+```
+
+`1`/`2` wechselt den Skybox-Satz, `P` Forward/Deferred, `X` MSAA.
+
+## API
+
+```cpp
+SkyDome sky;
+sky.Create();
+sky.SetTimeOfDay(17.5f);
+
+Render3dSettings settings;
+settings.skyDome = &sky;          // oder settings.skybox = &box;
+BeginFrame3d(settings);
+SubmitBatch3d(scene);
+EndFrame3d();
+```
+
+`HdrOutput` ist standardmäßig `true`; die Klassen liefern dann lineare Werte
+und Render3d übernimmt Exposure und Tonemap. Mit `SetHdrOutput(false)` liefern
+sie fertig tonemapptes LDR (für die Nutzung ohne Render3d).
+
+## Assets
+
+`resources/sky` und `resources/day` liegen neben diesem README. Der Pfad wird
+im Beispiel über `SGL_SKY_RESOURCES` gesetzt.

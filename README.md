@@ -269,7 +269,14 @@ Punktlichter ohne Directional Light, inklusive Cube-Shadow-Maps pro Licht.
 ./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
 ./build/examples/3d/sgl_example_3d_primitives all --frame /tmp/primitives.png
 ./build/examples/3d/sgl_example_3d_point_lights --frame /tmp/point_lights.png
+./build/examples/sky/sgl_example_sky_dome --frame /tmp/sky_dome.png
+./build/examples/sky/sgl_example_sky_box --frame /tmp/sky_box.png
 ```
+
+Unter `examples/sky/` zeigen `sgl_example_sky_dome` und
+`sgl_example_sky_box` den prozeduralen Himmel bzw. eine Cube-Map-Skybox hinter
+einer 3D-Szene. Beide werden über `Render3dSettings::skyDome`/`skybox` in das
+HDR-Ziel gezeichnet und mit Forward/Deferred kombiniert.
 
 Mehrere Batches lassen sich in einem Frame kombinieren. Bei 3D teilen sie
 sich Tiefe, Schatten und Lichter; bei 2D liegt jeder weitere Batch über dem

@@ -24,6 +24,8 @@
 #include <sgl/Material.hpp>
 #include <sgl/Model.hpp>
 #include <sgl/Shader.hpp>
+#include <sgl/SkyDome.hpp>
+#include <sgl/Skybox.hpp>
 #include <sgl/Texture.hpp>
 #include <sgl/Window.hpp>
 
@@ -713,12 +715,14 @@ uniform sampler2D uDepth;
 uniform mat4 uInverseViewProjection;
 uniform vec2 uNearFar;
 uniform vec4 uClearColor;
+uniform int  uSkyActive;
 
 void main() {
     const float depth = SAMPLE_GBUFFER(uDepth).r;
     if (depth >= 1.0) {
-        // Im Deferred-Pfad schreibt der Lighting-Pass jedes Pixel; der
-        // Hintergrund bekommt dieselbe Farbe wie im Forward-Pfad.
+        // Mit Himmel bleibt der bereits gezeichnete Himmel stehen.
+        if (uSkyActive != 0) discard;
+        // Ohne Himmel bekommt der Hintergrund dieselbe Farbe wie im Forward-Pfad.
         fragColor = uClearColor;
         return;
     }
@@ -1913,6 +1917,20 @@ void DrawIndirect(const FrameBuffers3d& buffers, const u32 first, const u32 coun
                                 sizeof(DrawElementsIndirectCommand));
 }
 
+bool HasSky(const Render3dSettings& settings) {
+    if (settings.skyDome != nullptr && settings.skyDome->IsValid()) return true;
+    return settings.skybox != nullptr && settings.skybox->IsValid();
+}
+
+void DrawSky(const Render3dSettings& settings, const mat4& inverseViewProjection,
+             const vec3& cameraPosition) {
+    if (settings.skyDome != nullptr && settings.skyDome->IsValid()) {
+        settings.skyDome->Draw(inverseViewProjection, cameraPosition);
+    } else if (settings.skybox != nullptr && settings.skybox->IsValid()) {
+        settings.skybox->Draw(inverseViewProjection, cameraPosition);
+    }
+}
+
 void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
     shader.setUniform("uShadowMatrices", shadow.matrices.data(), 3);
     shader.setUniform("uShadowSplits", shadow.splits);
@@ -2210,9 +2228,6 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     RenderTarget3d& target = device.hdr;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     glViewport(0, 0, target.width, target.height);
-    glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
-                 settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     Shader& shader = device.bindlessActive ? device.forwardBindless : device.forwardClassic;
     if (!shader.isValid()) return;
@@ -2318,9 +2333,6 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     RenderTarget3d& target = device.hdr;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     glViewport(0, 0, target.width, target.height);
-    glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
-                 settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
     if (!shader.isValid()) return;
@@ -2333,6 +2345,7 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     shader.setUniform("uClearColor",
                       vec4(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
                            settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f));
+    shader.setUniform("uSkyActive", HasSky(settings) ? 1 : 0);
     ApplyShadowUniforms(shader, shadow);
     ApplyPointShadowUniforms(shader, settings);
 
@@ -2493,6 +2506,20 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
 
     RenderPointShadowPass(*device, frame, settings, pointShadowLights, pointShadowCount,
                           settings.gpuCulling, stats);
+
+    // HDR-Ziel einmal vorbereiten: Clear, dann optional den Himmel.
+    {
+        RenderTarget3d& target = device->hdr;
+        glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        glViewport(0, 0, target.width, target.height);
+        glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
+                     settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        if (HasSky(settings)) {
+            DrawSky(settings, glm::inverse(viewProjection), cameraPosition);
+        }
+    }
 
     const bool useGpu = settings.gpuCulling && settings.frustumCulling;
     const bool culling = settings.frustumCulling;
