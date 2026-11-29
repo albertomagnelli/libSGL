@@ -31,6 +31,20 @@ rendert ein PNG.
 `1`–`9` und `K` wählen ein Primitiv, `0`/`A` alle, `S` schaltet den Schatten.
 `--msaa 4` aktiviert Multisample-Antialiasing für die Ausgabe.
 
+## `sgl_example_3d_point_lights`
+
+Acht farbige Punktlichter in einem Ring beleuchten eine Kugel und den Boden.
+Es gibt bewusst kein Directional Light und keine Schatten; der
+Directional-Anteil ist auf Intensität 0 gesetzt.
+
+```bash
+./build/examples/3d/sgl_example_3d_point_lights
+./build/examples/3d/sgl_example_3d_point_lights --frame /tmp/point_lights.png
+./build/examples/3d/sgl_example_3d_point_lights --deferred --msaa 4
+```
+
+`M` wechselt MSAA, `P` Forward/Deferred, `1`/`2`/`3` Flat/Phong/PBR.
+
 ## `sgl_example_3d_scratch`
 
 `sgl_example_3d_scratch` zeigt `Batch3d`/`Render3d` mit einer vollständig

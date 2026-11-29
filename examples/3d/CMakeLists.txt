@@ -21,3 +21,11 @@ target_include_directories(sgl_example_3d_primitives PRIVATE ${CMAKE_CURRENT_SOU
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(sgl_example_3d_primitives PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(sgl_example_3d_point_lights 3d_point_lights.cpp)
+target_link_libraries(sgl_example_3d_point_lights PRIVATE sgl::sgl)
+target_include_directories(sgl_example_3d_point_lights PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(sgl_example_3d_point_lights PRIVATE -Wall -Wextra -Wpedantic)
+endif()
