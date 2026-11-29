@@ -2451,7 +2451,7 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
 
     FrameData frame;
     BuildFrameData(*device, batches, frame);
-    if (frame.commands.empty()) return stats;
+    if (frame.commands.empty() && !HasSky(settings)) return stats;
 
     UploadFrameBuffers(*device, frame);
 
@@ -2663,7 +2663,7 @@ void Render3d::endFrame() {
         return;
     }
 
-    if (!m_frameBatches.empty()) {
+    if (!m_frameBatches.empty() || HasSky(m_frameSettings)) {
         m_stats = RenderFrame(m_frameBatches, m_frameSettings);
     }
 

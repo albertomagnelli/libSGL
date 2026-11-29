@@ -74,6 +74,8 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
     config.hdrOutput = true;
     REQUIRE(sky.Create(config));
     REQUIRE(sky.IsValid());
+    // Wolken sind aus: kein Compute-Volumen noetig.
+    REQUIRE(sky.NoiseTexture() == 0);
 
     Batch3d batch;
     BeginBatch3d(&batch);
@@ -117,6 +119,22 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
         REQUIRE(Luminance(corner) > 20);
         REQUIRE(center != corner);
     }
+
+    // Auch ohne Geometrie muss der Himmel gerendert werden.
+    Batch3d empty;
+    BeginBatch3d(&empty);
+    EndBatch3d();
+
+    target.bind();
+    target.setViewport();
+    BeginFrame3d(settings);
+    SubmitBatch3d(empty);
+    EndFrame3d();
+    Framebuffer::BindDefault();
+
+    const Image skyOnly = target.readPixels();
+    REQUIRE(Luminance(skyOnly.getPixel(2, 2)) > 20);
+    REQUIRE(GetLastRender3dStats().instances == 0);
 
     sky.Unload();
 }

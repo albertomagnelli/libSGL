@@ -535,6 +535,12 @@ void main()
 
   // 3D-Noise fuer die Wolkenschicht, per Compute-Shader erzeugt
   GLuint CreateNoiseVolume(const i32 size) {
+    if (glDispatchCompute == nullptr || glBindImageTexture == nullptr ||
+        glTextureStorage3D == nullptr) {
+      SLOGE << "SkyDome: Compute-Shader oder 3D-Texturen werden nicht unterstuetzt";
+      return 0;
+    }
+
     const GLuint compute = CompileStage(GL_COMPUTE_SHADER, NoiseComputeShader);
 
     if (compute == 0) return 0;
@@ -665,14 +671,18 @@ bool SkyDome::Create(const Config &config) {
 
   glCreateVertexArrays(1, &m_vertexArray);
 
-  m_noiseTexture = CreateNoiseVolume(m_config.noiseSize);
+  // Ohne sichtbare Wolken wird kein Volumen erzeugt; das spart Speicher und
+  // funktioniert auch auf Treibern ohne Compute-Shader.
+  if (m_config.clouds && m_config.cloudOpacity > 0.0f) {
+    m_noiseTexture = CreateNoiseVolume(m_config.noiseSize);
 
-  if (m_noiseTexture == 0) {
-    SLOGE << "SkyDome: Wolkenvolumen laesst sich nicht erzeugen";
+    if (m_noiseTexture == 0) {
+      SLOGE << "SkyDome: Wolkenvolumen laesst sich nicht erzeugen";
 
-    Unload();
+      Unload();
 
-    return false;
+      return false;
+    }
   }
 
   SetTimeOfDay(m_config.timeOfDay);
@@ -695,7 +705,7 @@ void SkyDome::Unload() {
   m_noiseTexture = 0;
 }
 
-bool SkyDome::IsValid() const { return (m_program != 0) && (m_noiseTexture != 0); }
+bool SkyDome::IsValid() const { return m_program != 0; }
 
 void SkyDome::Update(const f32 deltaTime) {
   m_animationTime += deltaTime;
@@ -794,7 +804,7 @@ void SkyDome::Draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition
   glUniform2f(m_uniforms.cloudWind, m_config.cloudWind.x, m_config.cloudWind.y);
   glUniform1i(m_uniforms.cloudSteps, m_config.cloudSteps);
 
-  glBindTextureUnit(0, m_noiseTexture);
+  if (m_noiseTexture != 0) glBindTextureUnit(0, m_noiseTexture);
   glUniform1i(m_uniforms.cloudNoise, 0);
 
   glBindVertexArray(m_vertexArray);

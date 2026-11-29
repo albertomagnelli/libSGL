@@ -174,7 +174,7 @@ Skybox::~Skybox() { Unload(); }
 
 Skybox::Skybox(Skybox &&other) noexcept
     : m_texture(other.m_texture), m_vertexArray(other.m_vertexArray), m_shader(other.m_shader), m_size(other.m_size),
-      m_loadedFaces(other.m_loadedFaces), m_brightness(other.m_brightness) {
+      m_loadedFaces(other.m_loadedFaces), m_brightness(other.m_brightness), m_hdrOutput(other.m_hdrOutput) {
   other.m_texture     = 0;
   other.m_vertexArray = 0;
   other.m_shader      = 0;
@@ -193,6 +193,7 @@ Skybox &Skybox::operator=(Skybox &&other) noexcept {
   m_size        = other.m_size;
   m_loadedFaces = other.m_loadedFaces;
   m_brightness  = other.m_brightness;
+  m_hdrOutput   = other.m_hdrOutput;
 
   other.m_texture     = 0;
   other.m_vertexArray = 0;
