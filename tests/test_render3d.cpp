@@ -707,6 +707,68 @@ TEST_CASE("Render3d rendert mehrere Batches in einem Frame", "[gl][render3d]") {
     settings.shadows.strength = 1.0f;
 }
 
+TEST_CASE("Render3d Mesh-Pool vertraegt kurzlebige Meshes", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 96;
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 0.0f, 3.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Flat;
+    settings.shadows.mode = ShadowMode::None;
+    settings.pointShadows.enabled = false;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    const auto makeMesh = [] {
+        Mesh mesh;
+        MeshVertex a;
+        MeshVertex b;
+        MeshVertex c;
+        a.setPosition(vec3(-0.6f, -0.6f, 0.0f));
+        b.setPosition(vec3(0.6f, -0.6f, 0.0f));
+        c.setPosition(vec3(0.0f, 0.6f, 0.0f));
+        a.setNormal(vec3(0.0f, 0.0f, 1.0f));
+        b.setNormal(vec3(0.0f, 0.0f, 1.0f));
+        c.setNormal(vec3(0.0f, 0.0f, 1.0f));
+        mesh.setVertices({a, b, c});
+        mesh.setIndices({0, 1, 2});
+        return mesh;
+    };
+
+    // Jede Runde besitzt ein neues Mesh, das nach dem Rendern zerstoert wird.
+    // Der Pool darf danach keine Zeiger auf das alte Mesh mehr halten.
+    for (i32 iteration = 0; iteration < 4; ++iteration) {
+        auto mesh = std::make_unique<Mesh>(makeMesh());
+
+        Batch3d batch;
+        BeginBatch3d(&batch);
+        DrawMesh(*mesh, mat4(1.0f));
+        EndBatch3d();
+
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+
+        REQUIRE(GetLastRender3dStats().instances == 1);
+        mesh.reset();
+    }
+}
+
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
     Batch3d batch;
     BeginBatch3d(&batch);

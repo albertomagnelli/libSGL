@@ -1114,36 +1114,49 @@ void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes) {
 }
 
 void EnsureMeshes(Render3dDevice& device, const std::vector<const Mesh*>& meshes) {
-    bool rebuild = false;
+    GeometryPool3d& pool = device.pool;
 
-    for (const Mesh* mesh : meshes) {
-        if (mesh == nullptr) continue;
-
-        const auto found = device.pool.meshes.find(mesh);
-        if (found == device.pool.meshes.end()) {
-            rebuild = true;
-            break;
+    // Der Pool enthaelt nur noch die Meshes des aktuellen Frames. Frueher
+    // wurden Meshes ueber Frames hinweg akkumuliert; dadurch hielten die
+    // rohen Zeiger auch nach dem Ende ihrer Lebensdauer (Textmeshes,
+    // temporaere Meshes) und RebuildPool konnte sie dereferenzieren.
+    bool rebuild = pool.order.size() != meshes.size();
+    if (!rebuild) {
+        for (std::size_t i = 0; i < meshes.size(); ++i) {
+            if (pool.order[i] != meshes[i]) {
+                rebuild = true;
+                break;
+            }
         }
+    }
 
-        const MeshEntry3d& entry = found->second;
-        if (entry.vertexData != mesh->getVertices().data() ||
-            entry.vertexCount != mesh->getVertices().size() ||
-            entry.indexData != mesh->getIndices().data() ||
-            entry.indexCountCpu != mesh->getIndices().size()) {
-            rebuild = true;
-            break;
+    if (!rebuild) {
+        for (const Mesh* mesh : meshes) {
+            if (mesh == nullptr) {
+                rebuild = true;
+                break;
+            }
+
+            const auto found = pool.meshes.find(mesh);
+            if (found == pool.meshes.end()) {
+                rebuild = true;
+                break;
+            }
+
+            const MeshEntry3d& entry = found->second;
+            if (entry.vertexData != mesh->getVertices().data() ||
+                entry.vertexCount != mesh->getVertices().size() ||
+                entry.indexData != mesh->getIndices().data() ||
+                entry.indexCountCpu != mesh->getIndices().size()) {
+                rebuild = true;
+                break;
+            }
         }
     }
 
     if (!rebuild) return;
 
-    std::vector<const Mesh*> all = device.pool.order;
-    for (const Mesh* mesh : meshes) {
-        if (mesh != nullptr && std::find(all.begin(), all.end(), mesh) == all.end()) {
-            all.push_back(mesh);
-        }
-    }
-    RebuildPool(device.pool, all);
+    RebuildPool(pool, meshes);
 }
 
 void EnsureBuffer(const u32 buffer, const void* data, const std::size_t size) {
