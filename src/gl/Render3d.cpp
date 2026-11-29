@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -212,6 +213,18 @@ struct Bindless3d {
 };
 
 struct FrameBuffers3d {
+    struct Capacity {
+        std::size_t instanceMatrices{0};
+        std::size_t instanceCommands{0};
+        std::size_t boundsMin{0};
+        std::size_t boundsMax{0};
+        std::size_t commandInfo{0};
+        std::size_t commands{0};
+        std::size_t visibleIndices{0};
+        std::size_t counters{0};
+        std::size_t materials{0};
+    } capacity;
+
     u32 instanceMatrices{0};
     u32 instanceCommands{0};
     u32 boundsMin{0};
@@ -225,6 +238,8 @@ struct FrameBuffers3d {
     u32 shadowUbo{0};
     u32 frustumUbo{0};
 };
+
+struct FrameData;
 
 struct Render3dDevice {
     u64 contextId{0};
@@ -259,6 +274,7 @@ struct Render3dDevice {
     u32 pointShadowActive{0};
 
     FrameBuffers3d buffers;
+    std::unique_ptr<FrameData> frame;
     u32 emptyVao{0};
     bool warnedMsaaFallback{false};
 };
@@ -290,6 +306,8 @@ struct FrameData {
     std::vector<u32>         visible;
     std::vector<CommandGroup> groups;
     std::vector<const Mesh*> uniqueMeshes;
+    std::vector<const Batch3d::Instance*> sorted;
+    std::unordered_set<const Mesh*> meshSet;
 };
 
 // ─── Shader-Quellen ─────────────────────────────────────────────────────────
@@ -1163,17 +1181,19 @@ void EnsureMeshes(Render3dDevice& device, const std::vector<const Mesh*>& meshes
     RebuildPool(pool, meshes);
 }
 
-void EnsureBuffer(const u32 buffer, const void* data, const std::size_t size) {
+void EnsureBuffer(const u32 buffer, std::size_t& capacity, const void* data,
+                  const std::size_t size) {
     if (buffer == 0 || size == 0) return;
 
-    GLint64 capacity = 0;
-    glGetNamedBufferParameteri64v(buffer, GL_BUFFER_SIZE, &capacity);
-
-    if (capacity >= static_cast<GLint64>(size)) {
-        glNamedBufferSubData(buffer, 0, static_cast<GLsizeiptr>(size), data);
-    } else {
-        glNamedBufferData(buffer, static_cast<GLsizeiptr>(size), data, GL_DYNAMIC_DRAW);
+    if (capacity >= size) {
+        if (data != nullptr) {
+            glNamedBufferSubData(buffer, 0, static_cast<GLsizeiptr>(size), data);
+        }
+        return;
     }
+
+    glNamedBufferData(buffer, static_cast<GLsizeiptr>(size), data, GL_DYNAMIC_DRAW);
+    capacity = size;
 }
 
 u32 CreateBuffer() {
@@ -1523,28 +1543,43 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
     return binding;
 }
 
+void ClearFrameData(FrameData& frame) {
+    frame.instanceMatrices.clear();
+    frame.instanceCommands.clear();
+    frame.boundsMin.clear();
+    frame.boundsMax.clear();
+    frame.commandInfo.clear();
+    frame.commands.clear();
+    frame.materials.clear();
+    frame.commandMaterial.clear();
+    frame.visible.clear();
+    frame.groups.clear();
+    frame.uniqueMeshes.clear();
+    frame.sorted.clear();
+    frame.meshSet.clear();
+}
+
 void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
                     FrameData& frame) {
-    frame = {};
+    ClearFrameData(frame);
 
     std::size_t totalInstances = 0;
     for (const Batch3d* batch : batches) {
         if (batch != nullptr) totalInstances += batch->getInstanceCount();
     }
 
-    std::vector<const Batch3d::Instance*> sorted;
-    sorted.reserve(totalInstances);
+    frame.sorted.reserve(totalInstances);
     for (const Batch3d* batch : batches) {
         if (batch == nullptr) continue;
         for (const Batch3d::Instance& instance : detail::Batch3dAccess::Instances(*batch)) {
             if (instance.mesh != nullptr && !instance.mesh->getVertices().empty() &&
                 !instance.mesh->getIndices().empty()) {
-                sorted.push_back(&instance);
+                frame.sorted.push_back(&instance);
             }
         }
     }
 
-    std::stable_sort(sorted.begin(), sorted.end(),
+    std::stable_sort(frame.sorted.begin(), frame.sorted.end(),
                      [](const Batch3d::Instance* a, const Batch3d::Instance* b) {
                          if (a->material != b->material) {
                              return std::less<const Material*>{}(a->material, b->material);
@@ -1556,9 +1591,8 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
                          return false;
                      });
 
-    for (const Batch3d::Instance* instance : sorted) {
-        if (std::find(frame.uniqueMeshes.begin(), frame.uniqueMeshes.end(), instance->mesh) ==
-            frame.uniqueMeshes.end()) {
+    for (const Batch3d::Instance* instance : frame.sorted) {
+        if (frame.meshSet.insert(instance->mesh).second) {
             frame.uniqueMeshes.push_back(instance->mesh);
         }
     }
@@ -1568,8 +1602,8 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
     std::size_t instanceIndex = 0;
     std::size_t current = 0;
 
-    while (current < sorted.size()) {
-        const Batch3d::Instance* first = sorted[current];
+    while (current < frame.sorted.size()) {
+        const Batch3d::Instance* first = frame.sorted[current];
         std::size_t end = current + 1;
 
         const auto sameGroup = [first](const Batch3d::Instance* other) {
@@ -1580,7 +1614,7 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
             return true;
         };
 
-        while (end < sorted.size() && sameGroup(sorted[end])) ++end;
+        while (end < frame.sorted.size() && sameGroup(frame.sorted[end])) ++end;
 
         const auto meshEntry = device.pool.meshes.find(first->mesh);
         if (meshEntry == device.pool.meshes.end()) {
@@ -1624,7 +1658,7 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
         frame.commandMaterial.push_back(static_cast<u32>(materialIndex));
 
         for (std::size_t i = current; i < end; ++i) {
-            frame.instanceMatrices.push_back(sorted[i]->transform);
+            frame.instanceMatrices.push_back(frame.sorted[i]->transform);
             frame.instanceCommands.push_back(commandIndex);
             ++instanceIndex;
         }
@@ -1641,28 +1675,24 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
 void UploadFrameBuffers(Render3dDevice& device, FrameData& frame) {
     FrameBuffers3d& buffers = device.buffers;
 
-    EnsureBuffer(buffers.instanceMatrices, frame.instanceMatrices.data(),
-                 frame.instanceMatrices.size() * sizeof(mat4));
-    EnsureBuffer(buffers.instanceCommands, frame.instanceCommands.data(),
-                 frame.instanceCommands.size() * sizeof(u32));
-    EnsureBuffer(buffers.boundsMin, frame.boundsMin.data(),
+    EnsureBuffer(buffers.instanceMatrices, buffers.capacity.instanceMatrices,
+                 frame.instanceMatrices.data(), frame.instanceMatrices.size() * sizeof(mat4));
+    EnsureBuffer(buffers.instanceCommands, buffers.capacity.instanceCommands,
+                 frame.instanceCommands.data(), frame.instanceCommands.size() * sizeof(u32));
+    EnsureBuffer(buffers.boundsMin, buffers.capacity.boundsMin, frame.boundsMin.data(),
                  frame.boundsMin.size() * sizeof(vec4));
-    EnsureBuffer(buffers.boundsMax, frame.boundsMax.data(),
+    EnsureBuffer(buffers.boundsMax, buffers.capacity.boundsMax, frame.boundsMax.data(),
                  frame.boundsMax.size() * sizeof(vec4));
-    EnsureBuffer(buffers.commandInfo, frame.commandInfo.data(),
+    EnsureBuffer(buffers.commandInfo, buffers.capacity.commandInfo, frame.commandInfo.data(),
                  frame.commandInfo.size() * sizeof(uvec4));
-    EnsureBuffer(buffers.commands, frame.commands.data(),
+    EnsureBuffer(buffers.commands, buffers.capacity.commands, frame.commands.data(),
                  frame.commands.size() * sizeof(DrawElementsIndirectCommand));
-    EnsureBuffer(buffers.visibleIndices, frame.visible.data(),
+    EnsureBuffer(buffers.visibleIndices, buffers.capacity.visibleIndices, frame.visible.data(),
                  frame.visible.size() * sizeof(u32));
-    EnsureBuffer(buffers.materials, frame.materials.data(),
+    EnsureBuffer(buffers.materials, buffers.capacity.materials, frame.materials.data(),
                  frame.materials.size() * sizeof(MaterialRecord));
-
-    if (buffers.counters != 0) {
-        glNamedBufferData(buffers.counters,
-                          static_cast<GLsizeiptr>(frame.commands.size() * sizeof(u32)),
-                          nullptr, GL_DYNAMIC_DRAW);
-    }
+    EnsureBuffer(buffers.counters, buffers.capacity.counters, nullptr,
+                 frame.commands.size() * sizeof(u32));
 }
 
 void CullCpu(FrameData& frame, const Frustum& frustum, Render3dStats& stats) {
@@ -1692,7 +1722,7 @@ void CullCpu(FrameData& frame, const Frustum& frustum, Render3dStats& stats) {
 }
 
 void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
-             Render3dStats& stats) {
+             Render3dStats& stats, const bool collectCpuStats) {
     FrameBuffers3d& buffers = device.buffers;
 
     const GLuint zero = 0;
@@ -1734,8 +1764,9 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
     // waehrend er als GL_DRAW_INDIRECT_BUFFER verwendet wird.
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, 0);
 
-    // Statistik auf der CPU, damit kein Readback nötig ist.
-    CullCpu(frame, frustum, stats);
+    // Statistik auf der CPU, damit kein Readback nötig ist. In Schatten-Pässen
+    // wird sie übersprungen, weil sie pro Face doppelt cullen würde.
+    if (collectCpuStats) CullCpu(frame, frustum, stats);
     stats.gpuCulling = true;
 }
 
@@ -1752,27 +1783,29 @@ void CullAll(Render3dDevice& device, FrameData& frame, Render3dStats& stats) {
     stats.culled = 0;
     stats.gpuCulling = false;
 
-    EnsureBuffer(device.buffers.visibleIndices, frame.visible.data(),
-                 frame.visible.size() * sizeof(u32));
-    EnsureBuffer(device.buffers.commands, frame.commands.data(),
+    EnsureBuffer(device.buffers.visibleIndices, device.buffers.capacity.visibleIndices,
+                 frame.visible.data(), frame.visible.size() * sizeof(u32));
+    EnsureBuffer(device.buffers.commands, device.buffers.capacity.commands, frame.commands.data(),
                  frame.commands.size() * sizeof(DrawElementsIndirectCommand));
 }
 
 void Cull(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
-          const bool culling, const bool useGpu, Render3dStats& stats) {
+          const bool culling, const bool useGpu, Render3dStats& stats,
+          const bool collectCpuStats = true) {
     if (!culling) {
         CullAll(device, frame, stats);
         return;
     }
 
     if (useGpu && device.cull.isValid() && device.finalize.isValid()) {
-        CullGpu(device, frame, frustum, stats);
+        CullGpu(device, frame, frustum, stats, collectCpuStats);
     } else {
         CullCpu(frame, frustum, stats);
         stats.gpuCulling = false;
-        EnsureBuffer(device.buffers.visibleIndices, frame.visible.data(),
-                     frame.visible.size() * sizeof(u32));
-        EnsureBuffer(device.buffers.commands, frame.commands.data(),
+        EnsureBuffer(device.buffers.visibleIndices, device.buffers.capacity.visibleIndices,
+                     frame.visible.data(), frame.visible.size() * sizeof(u32));
+        EnsureBuffer(device.buffers.commands, device.buffers.capacity.commands,
+                     frame.commands.data(),
                      frame.commands.size() * sizeof(DrawElementsIndirectCommand));
     }
 }
@@ -2113,7 +2146,7 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
 
     Render3dStats shadowStats;
     Cull(device, frame, Frustum::FromViewProjection(shadow.matrices[cascade]),
-         settings.frustumCulling, useGpu, shadowStats);
+         settings.frustumCulling, useGpu, shadowStats, false);
     shader.use();
 
     glBindVertexArray(device.pool.vao);
@@ -2191,7 +2224,7 @@ void RenderPointShadowPass(
             shader.setUniform("uViewProjection", viewProjection);
 
             Cull(device, frame, Frustum::FromViewProjection(viewProjection),
-                 settings.frustumCulling, useGpu, stats);
+                 settings.frustumCulling, useGpu, stats, false);
             shader.use();
 
             glBindVertexArray(device.pool.vao);
@@ -2449,7 +2482,8 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &savedDraw);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &savedRead);
 
-    FrameData frame;
+    if (device->frame == nullptr) device->frame = std::make_unique<FrameData>();
+    FrameData& frame = *device->frame;
     BuildFrameData(*device, batches, frame);
     if (frame.commands.empty() && !HasSky(settings)) return stats;
 
