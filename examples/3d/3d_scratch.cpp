@@ -21,6 +21,8 @@
 
 #include <sgl/sgl.hpp>
 
+#include "example_helpers.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,15 +37,6 @@ using namespace gl;
 
 namespace {
 
-SampleCount NextSampleCount(const SampleCount current) {
-    switch (current) {
-        case SampleCount::One: return SampleCount::Two;
-        case SampleCount::Two: return SampleCount::Four;
-        case SampleCount::Four: return SampleCount::Eight;
-        default: return SampleCount::One;
-    }
-}
-
 enum class ShadowCycle : i32 { None = 0, Simple = 1, Cascaded = 2 };
 
 Color LightColor(const i32 index) {
@@ -51,15 +44,6 @@ Color LightColor(const i32 index) {
 }
 
 }  // namespace
-
-SampleCount SampleCountFromInt(const i32 value) {
-    switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
-    }
-}
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
@@ -69,7 +53,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         }
@@ -232,7 +216,7 @@ auto main(int argc, char** argv) -> i32 {
         if (IsKeyPressed(Key::D)) settings.path = RenderPath::Deferred;
         if (IsKeyPressed(Key::C)) settings.gpuCulling = !settings.gpuCulling;
         if (IsKeyPressed(Key::B)) settings.bindlessTextures = !settings.bindlessTextures;
-        if (IsKeyPressed(Key::M)) settings.msaaSamples = NextSampleCount(settings.msaaSamples);
+        if (IsKeyPressed(Key::M)) settings.msaaSamples = examples::NextSampleCount(settings.msaaSamples);
         if (IsKeyPressed(Key::S)) {
             shadowMode = (shadowMode + 1) % 3;
             shadowCycle = static_cast<ShadowCycle>(shadowMode);

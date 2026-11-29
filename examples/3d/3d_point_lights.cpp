@@ -18,6 +18,8 @@
 
 #include <sgl/sgl.hpp>
 
+#include "example_helpers.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
@@ -35,24 +37,6 @@ namespace {
 constexpr u32 kLightCount = 8;
 constexpr f32 kRingRadius = 2.7f;
 constexpr f32 kLightHeight = 2.9f;
-
-SampleCount NextSampleCount(const SampleCount current) {
-    switch (current) {
-        case SampleCount::One: return SampleCount::Two;
-        case SampleCount::Two: return SampleCount::Four;
-        case SampleCount::Four: return SampleCount::Eight;
-        default: return SampleCount::One;
-    }
-}
-
-SampleCount SampleCountFromInt(const i32 value) {
-    switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
-    }
-}
 
 vec3 ToVec3(const Color& color) {
     return {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f};
@@ -171,7 +155,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         } else if (std::strcmp(argv[i], "--no-shadows") == 0) {
@@ -247,7 +231,7 @@ auto main(int argc, char** argv) -> i32 {
     while (!WindowShouldClose()) {
         if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
         if (IsKeyPressed(Key::T)) pointShadows = !pointShadows;
-        if (IsKeyPressed(Key::M)) msaa = NextSampleCount(msaa);
+        if (IsKeyPressed(Key::M)) msaa = examples::NextSampleCount(msaa);
         if (IsKeyPressed(Key::P)) {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
         }

@@ -10,6 +10,8 @@
 
 #include <sgl/sgl.hpp>
 
+#include "example_helpers.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
@@ -56,15 +58,6 @@ const char* NameOf(const Primitive primitive) {
         if (value == primitive) return name.data();
     }
     return "all";
-}
-
-SampleCount SampleCountFromInt(const i32 value) {
-    switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
-    }
 }
 
 Primitive FromName(const std::string_view name) {
@@ -209,7 +202,7 @@ auto main(int argc, char** argv) -> i32 {
         if (arg == "--frame" && i + 1 < argc) {
             framePath = argv[++i];
         } else if (arg == "--msaa" && i + 1 < argc) {
-            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (!arg.empty() && arg.front() != '-') {
             selected = FromName(arg);
         }

@@ -16,6 +16,8 @@
 
 #include <sgl/sgl.hpp>
 
+#include "example_helpers.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdio>
@@ -26,24 +28,6 @@ using namespace sgl;
 using namespace gl;
 
 namespace {
-
-SampleCount NextSampleCount(const SampleCount current) {
-    switch (current) {
-        case SampleCount::One: return SampleCount::Two;
-        case SampleCount::Two: return SampleCount::Four;
-        case SampleCount::Four: return SampleCount::Eight;
-        default: return SampleCount::One;
-    }
-}
-
-SampleCount SampleCountFromInt(const i32 value) {
-    switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
-    }
-}
 
 void RenderScene(Batch3d& ground, Batch3d& cube, const Render3dSettings& settings,
                  Batch2d& ui, const char* status) {
@@ -70,7 +54,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         }
@@ -170,7 +154,7 @@ auto main(int argc, char** argv) -> i32 {
             settings.shadows.mode = shadows ? ShadowMode::Simple : ShadowMode::None;
         }
         if (IsKeyPressed(Key::M)) {
-            settings.msaaSamples = NextSampleCount(settings.msaaSamples);
+            settings.msaaSamples = examples::NextSampleCount(settings.msaaSamples);
         }
         if (IsKeyPressed(Key::P)) {
             settings.path = settings.path == RenderPath::Deferred ? RenderPath::Forward

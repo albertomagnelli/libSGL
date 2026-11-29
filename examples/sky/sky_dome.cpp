@@ -18,6 +18,8 @@
 
 #include <sgl/sgl.hpp>
 
+#include "example_helpers.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -31,35 +33,9 @@ using namespace gl;
 
 namespace {
 
-SampleCount NextSampleCount(const SampleCount current) {
-    switch (current) {
-    case SampleCount::One:
-        return SampleCount::Two;
-    case SampleCount::Two:
-        return SampleCount::Four;
-    case SampleCount::Four:
-        return SampleCount::Eight;
-    default:
-        return SampleCount::One;
-    }
-}
-
 f32 SmoothStep(const f32 edge0, const f32 edge1, const f32 value) {
     const f32 t = std::clamp((value - edge0) / (edge1 - edge0), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
-}
-
-SampleCount SampleCountFromInt(const i32 value) {
-    switch (value) {
-    case 8:
-        return SampleCount::Eight;
-    case 4:
-        return SampleCount::Four;
-    case 2:
-        return SampleCount::Two;
-    default:
-        return SampleCount::One;
-    }
 }
 
 void BuildScene(Batch3d& batch) {
@@ -152,7 +128,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         } else if (std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
@@ -244,7 +220,7 @@ auto main(int argc, char** argv) -> i32 {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
         }
         if (IsKeyPressed(Key::X))
-            msaa = NextSampleCount(msaa);
+            msaa = examples::NextSampleCount(msaa);
         if (IsKeyPressed(Key::C)) {
             clouds = !clouds;
             sky.setCloudsVisible(clouds);
