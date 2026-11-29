@@ -16,8 +16,13 @@ Wolken. Die Sonnenrichtung dient gleichzeitig als Richtung des Schattenlichts.
 ./build/examples/sky/sgl_example_sky_dome --deferred --msaa 4
 ```
 
-`+`/`-` ändert die Tageszeit, `C` schaltet die Wolken, `P` Forward/Deferred,
-`X` MSAA.
+`+`/`-` ändert die Tageszeit, `C` schaltet die Wolken, `S` die Schatten,
+`P` Forward/Deferred, `X` MSAA. `--time 17.5` setzt die Startzeit für
+`--frame`.
+
+Die Schatten hängen am Sonnenstand: `ShadowSettings::strength` wird mit dem
+Tageslicht weich von 1 auf 0 geblendet, beim Sonnenaufgang entsprechend wieder
+auf 1. Nachts übernimmt der Mond als eigenes, schattenloses Licht.
 
 ## `sgl_example_sky_box`
 

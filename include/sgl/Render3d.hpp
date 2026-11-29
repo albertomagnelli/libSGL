@@ -96,6 +96,8 @@ struct ShadowSettings {
     f32                splitLambda{0.5f};
     f32                depthBias{0.0035f};
     f32                normalBias{0.05f};
+    // 1 = voller Schatten, 0 = Schatten komplett ausgeblendet.
+    f32                strength{1.0f};
     bool               pcf{true};
     u32                pcfKernel{3};
 };

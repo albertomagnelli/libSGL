@@ -441,6 +441,7 @@ uniform sampler2DShadow uShadowMap2;
 uniform mat4  uShadowMatrices[3];
 uniform vec4  uShadowSplits;  // x,y,z = Split-Distanzen, w = Kaskaden
 uniform vec4  uShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = PCF, w = Radius
+uniform float uShadowStrength;
 
 float Pcf(sampler2DShadow map, const vec3 coordinate, const vec2 texel) {
     const int radius = int(uShadowParams.w);
@@ -635,7 +636,7 @@ void main() {
         if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
 
         if (i == uLights.uShadowLightIndex) {
-            radiance *= ShadowFactor(vWorldPos, N);
+            radiance *= mix(1.0, ShadowFactor(vWorldPos, N), uShadowStrength);
         } else {
             radiance *= PointShadowFactor(i, vWorldPos, N);
         }
@@ -751,7 +752,7 @@ void main() {
         if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
 
         if (i == uLights.uShadowLightIndex) {
-            radiance *= ShadowFactor(world.xyz, N);
+            radiance *= mix(1.0, ShadowFactor(world.xyz, N), uShadowStrength);
         } else {
             radiance *= PointShadowFactor(i, world.xyz, N);
         }
@@ -1774,6 +1775,7 @@ struct ShadowUniforms {
     std::array<mat4, 3> matrices{};
     vec4 splits{0.0f};
     vec4 params{0.0f};
+    f32  strength{1.0f};
     u32  count{0};
 };
 
@@ -1935,6 +1937,7 @@ void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
     shader.setUniform("uShadowMatrices", shadow.matrices.data(), 3);
     shader.setUniform("uShadowSplits", shadow.splits);
     shader.setUniform("uShadowParams", shadow.params);
+    shader.setUniform("uShadowStrength", shadow.strength);
     shader.setUniform("uShadowMap0", 6);
     shader.setUniform("uShadowMap1", 7);
     shader.setUniform("uShadowMap2", 8);
@@ -2062,6 +2065,7 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
             : 0.0f;
     shadow.params = vec4(settings.shadows.depthBias, settings.shadows.normalBias,
                          settings.shadows.pcf ? 1.0f : 0.0f, pcfRadius);
+    shadow.strength = std::clamp(settings.shadows.strength, 0.0f, 1.0f);
 }
 
 void RenderShadowPass(Render3dDevice& device, FrameData& frame,

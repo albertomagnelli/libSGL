@@ -10,6 +10,7 @@
 //
 //   + / - : Tageszeit
 //   C     : Wolken an/aus
+//   S     : Schatten an/aus
 //   P     : Forward/Deferred
 //   X     : MSAA 1x/2x/4x/8x
 //   Esc   : beenden
@@ -37,6 +38,11 @@ SampleCount NextSampleCount(const SampleCount current) {
         case SampleCount::Four: return SampleCount::Eight;
         default: return SampleCount::One;
     }
+}
+
+f32 SmoothStep(const f32 edge0, const f32 edge1, const f32 value) {
+    const f32 t = std::clamp((value - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
 }
 
 SampleCount SampleCountFromInt(const i32 value) {
@@ -81,25 +87,30 @@ Render3dSettings MakeSettings(const SkyDome& sky, const RenderPath path, const S
     settings.shadows.mode = shadows ? ShadowMode::Simple : ShadowMode::None;
     settings.shadows.pcfKernel = 3;
     settings.shadowLight.color = vec3(1.0f, 0.94f, 0.84f);
-    settings.shadowLight.intensity = 2.4f;
 
     const vec3 sun = sky.SunDirection();
     const vec3 moon = sky.MoonDirection();
-    if (sun.y > 0.05f) {
-        settings.shadowLight.direction = -sun;
-    } else {
-        settings.shadowLight.direction = -moon;
-        settings.shadowLight.intensity = 0.7f;
-        settings.shadowLight.color = vec3(0.7f, 0.8f, 1.0f);
-    }
 
-    // Schwaches Fill aus der Gegenrichtung, damit die Objekte bei tiefer
-    // Sonne nicht komplett im Dunkeln stehen.
-    settings.lightCount = 1;
+    // 0 = Sonne unter dem Horizont, 1 = voller Tag. Damit blenden die
+    // Schatten beim Sonnenuntergang weich aus und beim Sonnenaufgang ein.
+    const f32 daylight = SmoothStep(-0.12f, 0.12f, sun.y);
+
+    settings.shadowLight.direction = -sun;
+    settings.shadowLight.intensity = 2.4f * daylight;
+    settings.shadows.strength = daylight;
+
+    // Nachts übernimmt der Mond als eigenes, schattenloses Licht; ein
+    // schwaches Fill haelt die Objekte auch in der Daemmerung sichtbar.
+    settings.lightCount = 2;
     settings.lights[0].type = LightType::Directional;
-    settings.lights[0].direction = vec3(0.2f, -1.0f, 0.35f);
-    settings.lights[0].color = vec3(0.55f, 0.65f, 0.95f);
-    settings.lights[0].intensity = 0.5f;
+    settings.lights[0].direction = -moon;
+    settings.lights[0].color = vec3(0.70f, 0.80f, 1.0f);
+    settings.lights[0].intensity = 0.7f * (1.0f - daylight);
+
+    settings.lights[1].type = LightType::Directional;
+    settings.lights[1].direction = vec3(0.2f, -1.0f, 0.35f);
+    settings.lights[1].color = vec3(0.55f, 0.65f, 0.95f);
+    settings.lights[1].intensity = 0.5f;
 
     settings.skyDome = &sky;
     settings.exposure = 1.1f;
@@ -129,6 +140,7 @@ auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
     SampleCount msaa = SampleCount::Four;
     bool deferred = false;
+    f32 startTime = 16.8f;
     for (i32 i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
@@ -136,6 +148,8 @@ auto main(int argc, char** argv) -> i32 {
             msaa = SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
+        } else if (std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
+            startTime = static_cast<f32>(std::atof(argv[++i]));
         }
     }
 
@@ -163,7 +177,7 @@ auto main(int argc, char** argv) -> i32 {
 
     SkyDome sky;
     SkyDome::Config config;
-    config.timeOfDay = 16.8f;
+    config.timeOfDay = std::clamp(startTime, 0.0f, 24.0f);
     config.noiseSize = 64;
     config.cloudSteps = 48;
     config.cloudScale = 2200.0f;
@@ -186,9 +200,9 @@ auto main(int argc, char** argv) -> i32 {
     const auto status = [&]() {
         static char text[192] = {};
         std::snprintf(text, sizeof(text),
-                      "SkyDome  |  %.2f h  |  %s  |  Wolken %s  |  MSAA %s",
+                      "SkyDome  |  %.2f h  |  %s  |  Wolken %s  |  Schatten %s  |  MSAA %s",
                       sky.TimeOfDay(), path == RenderPath::Deferred ? "Deferred" : "Forward",
-                      clouds ? "an" : "aus", ToString(msaa));
+                      clouds ? "an" : "aus", shadows ? "an" : "aus", ToString(msaa));
         return text;
     };
 
@@ -226,6 +240,7 @@ auto main(int argc, char** argv) -> i32 {
             clouds = !clouds;
             sky.SetCloudsVisible(clouds);
         }
+        if (IsKeyPressed(Key::S)) shadows = !shadows;
         if (IsKeyDown(Key::Equal) || IsKeyDown(Key::KPAdd)) {
             timeOfDay = std::min(timeOfDay + 0.05f, 24.0f);
             sky.SetTimeOfDay(timeOfDay);

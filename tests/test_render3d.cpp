@@ -684,15 +684,27 @@ TEST_CASE("Render3d rendert mehrere Batches in einem Frame", "[gl][render3d]") {
         return static_cast<i32>(pixel[0]) + pixel[1] + pixel[2];
     };
 
-    i32 darkened = 0;
-    for (i32 y = 0; y < size; ++y) {
-        for (i32 x = 0; x < size; ++x) {
-            if (luminance(without, x, y) - luminance(with, x, y) > 60) ++darkened;
+    const auto darkenedPixels = [&](const Image& a, const Image& b) {
+        i32 count = 0;
+        for (i32 y = 0; y < size; ++y) {
+            for (i32 x = 0; x < size; ++x) {
+                if (luminance(a, x, y) - luminance(b, x, y) > 60) ++count;
+            }
         }
-    }
+        return count;
+    };
 
+    const i32 darkened = darkenedPixels(without, with);
     INFO("Verdunkelte Pixel: " << darkened);
     REQUIRE(darkened > 200);
+
+    // Shadow-Strength 0 blendet die Schatten komplett aus (Sonnenuntergang).
+    settings.shadows.strength = 0.0f;
+    const Image faded = render(ShadowMode::Simple);
+    const i32 fadedDarkened = darkenedPixels(without, faded);
+    INFO("Verdunkelte Pixel bei Strength 0: " << fadedDarkened);
+    REQUIRE(fadedDarkened < 10);
+    settings.shadows.strength = 1.0f;
 }
 
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
