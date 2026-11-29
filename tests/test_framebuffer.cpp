@@ -117,7 +117,12 @@ TEST_CASE("Sprite zeichnet in ein Framebuffer", "[gl][framebuffer][sprite]") {
     framebuffer.setViewport();
     framebuffer.clear(Color(0, 0, 0, 255));
 
+    BeginBatch2d();
     DrawSprite(sprite, vec2(16.0f, 16.0f), 0.0f);
+    EndBatch2d();
+
+    BeginRender2d();
+    EndRender2d();
 
     Framebuffer::BindDefault();
 

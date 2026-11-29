@@ -30,6 +30,29 @@ auto main() -> i32 {
     customFont = Font2d::FromFile(path);
   }
 
+  // Prozedurale Textur fuer DrawTexture/DrawSprite. Textur und Sprite muessen
+  // bis zum Rendern des Batches am Leben bleiben.
+  Image spriteImage(96, 96, ImageFormat::Rgba);
+  for (i32 y = 0; y < 96; ++y) {
+    for (i32 x = 0; x < 96; ++x) {
+      const bool even = (((x / 12) + (y / 12)) % 2) == 0;
+      spriteImage.setChannel(x, y, 0, even ? 255 : 60);
+      spriteImage.setChannel(x, y, 1, 170);
+      spriteImage.setChannel(x, y, 2, even ? 60 : 255);
+      spriteImage.setChannel(x, y, 3, 255);
+    }
+  }
+
+  TextureOptions spriteOptions;
+  spriteOptions.minFilter = TextureFilter::Nearest;
+  spriteOptions.magFilter = TextureFilter::Nearest;
+  spriteOptions.mipmaps   = MipmapMode::None;
+  const Texture2d spriteTexture = Texture2d::FromImage(spriteImage, spriteOptions);
+
+  Sprite sprite;
+  sprite.loadFromImage(spriteImage);
+  sprite.setTint(Color{255, 200, 220, 255});
+
   // Sammlung: die Tiefe kommt aus der Reihenfolge (spaeter = vorne).
   BeginBatch2d(&batch);
 
@@ -64,6 +87,15 @@ auto main() -> i32 {
       {1000.0f, 675.0f}, {1100.0f, 700.0f}, {1180.0f, 690.0f},
   }};
   DrawCatmullRomSpline(std::span<const vec2>(catmull), Color{90, 255, 160, 255}, 3.0f);
+
+  // Textur, gedreht um die Mitte.
+  DrawTexture(spriteTexture, Rectangle{0.0f, 0.0f, 96.0f, 96.0f},
+              Rectangle{1080.0f, 500.0f, 120.0f, 120.0f}, vec2{0.5f, 0.5f}, 25.0f, WHITE);
+
+  // Sprite mit Tint und Rotation um seinen Ursprung (Standard: Mitte).
+  if (sprite.isValid()) {
+    DrawSprite(sprite, vec2{700.0f, 520.0f}, -15.0f);
+  }
 
   // Text mit dem Default-Font2d (scharfes Mesh aus den eingebetteten TTF-Daten).
   DrawText("Default-Font2d: scharfes Mesh", vec2{600.0f, 40.0f}, 28.0f, WHITE);

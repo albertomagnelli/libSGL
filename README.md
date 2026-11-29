@@ -65,9 +65,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   (Linux evdev, Windows XInput, macOS IOKit HID)
 - Bildverarbeitung: PNG/JPG/BMP/TGA laden und speichern, Spiegeln, Drehen,
   Skalieren, Formatkonvertierung (`sgl::Image`); Datei-I/O über `sgl::ImageIO`
-- 2D-Sprites: Textur, Atlas-Ausschnitt, Tint, Rotation und pixelgenaue
-  Kollision (`sgl::Sprite`); animierte Atlanten mit benannten Animationen,
-  Tempo und Kollision pro Rahmen (`sgl::AnimatedSprite`)
+- 2D-Sprites: Textur, Atlas-Ausschnitt, Tint, Flip, Rotation und pixelgenaue
+  Kollision (`sgl::Sprite`); Zeichnen gebatcht über `DrawSprite`/`DrawTexture`
+  in `Render2d`; animierte Atlanten mit benannten Animationen, Tempo und
+  Kollision pro Rahmen (`sgl::AnimatedSprite`)
 - 2D-Rendering: gebatchte Rechtecke (auch mit runden Ecken), Kreise, Ellipsen,
   Dreiecke, Linien und (konkave) Polygone in Pixelkoordinaten. Sammlung und
   Rendering sind getrennt (`Batch2d`, `Render2d`, `BeginBatch2d`/`EndBatch2d`,
@@ -77,7 +78,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Bitmap-/SDF-`Font`, auch gemischt mit Formen im selben Batch. Splines:
   `DrawBezierSpline` (kubisch, Kontrollpunkte ausserhalb der Kurve) und
   `DrawCatmullRomSpline` (alle Punkte liegen auf der Kurve), Linienstärke
-  jeweils default 1.0.
+  jeweils default 1.0. Texturen und Sprites kommen mit Quelle, Tint, Ursprung
+  und Rotation über `DrawTexture(...)` bzw. `DrawSprite(...)` in denselben
+  Batch.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve

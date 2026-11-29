@@ -38,6 +38,8 @@
 namespace sgl {
 
 class Font;
+class Sprite;
+class Texture2d;
 
 namespace detail {
 struct Batch2dAccess;
@@ -74,12 +76,13 @@ private:
     };
 
     struct Command {
-        u32         firstVertex;
-        u32         vertexCount;
-        u32         firstIndex;
-        u32         indexCount;
-        bool        lines;
-        const Font* texture;
+        u32              firstVertex;
+        u32              vertexCount;
+        u32              firstIndex;
+        u32              indexCount;
+        bool             lines;
+        const Font*      font;
+        const Texture2d* texture;
     };
 
     std::vector<Vertex>  m_vertices;
@@ -100,11 +103,14 @@ public:
     void begin(Batch2d* batch = nullptr);
     void end();
 
-    [[nodiscard]] Batch2d* getBatch() const noexcept { return m_batch; }
+    [[nodiscard]] Batch2d* getBatch() const noexcept {
+        return m_activeBatch != nullptr ? m_activeBatch : m_batch;
+    }
     [[nodiscard]] bool isActive() const noexcept { return m_active; }
 
 private:
     Batch2d* m_batch{nullptr};
+    Batch2d* m_activeBatch{nullptr};
     bool     m_active{false};
 };
 
@@ -163,6 +169,26 @@ void DrawPolygonLines(std::span<const vec2> points, Color color, f32 thickness =
 void DrawPolygonLines(std::span<const vec2> outline,
                       std::span<const std::span<const vec2>> holes, Color color,
                       f32 thickness = 1.0f);
+
+// ── Texturen und Sprites ────────────────────────────────────────────────────
+//
+// DrawTexture: destination.x/y ist die linke obere Ecke vor der Rotation.
+// DrawSprite: position ist der Bezugspunkt (Sprite::getOrigin()); Quelle, Tint
+// und Flip kommen aus dem Sprite. origin ist normiert (0..1) und der Punkt, um
+// den gedreht wird. rotationDegrees ist in Grad, positiv gegen den
+// Uhrzeigersinn (bei y nach unten). Textur und Sprite muessen bis zum
+// EndRender2d() des Batches am Leben bleiben.
+
+void DrawTexture(const Texture2d& texture, vec2 position, Color tint = WHITE);
+
+void DrawTexture(const Texture2d& texture, Rectangle source, vec2 position,
+                 Color tint = WHITE);
+
+void DrawTexture(const Texture2d& texture, Rectangle source, Rectangle destination,
+                 vec2 origin, f32 rotationDegrees, Color tint = WHITE);
+
+// Quelle, Ursprung, Tint und Flip kommen aus dem Sprite.
+void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationDegrees = 0.0f);
 
 // ── Text ────────────────────────────────────────────────────────────────────
 //

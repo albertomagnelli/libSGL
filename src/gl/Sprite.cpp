@@ -3,150 +3,25 @@
 //
 // Sprite: Textur, Deckungsform und Darstellung eines 2D-Bildes.
 // Die Kollisionsform entsteht aus dem Alphakanal und liegt lokal (unrotiert);
-// gezeichnet wird ueber einen gemeinsamen Shader und ein Quad-VAO.
+// gezeichnet wird ueber Render2d (DrawSprite/DrawTexture).
 //
 #include <sgl/Sprite.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include <utility>
-#include <vector>
 
 #include <sgl/Context.hpp>
 #include <sgl/GL.hpp>
 #include <sgl/Log.hpp>
-#include <sgl/Shader.hpp>
 
 namespace sgl {
 
 using namespace gl;
 
 namespace {
-  constexpr f32 DegreesToRadians = 3.14159265358979323846f / 180.0f;
-
   bool HasCurrentContext() {
     return GetCurrentWindow() != nullptr && gl::glCreateTextures != nullptr;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Zeichner je OpenGL-Kontext: Shader, Quad und Uniforms werden geteilt, aber
-  // GL-Objekte gelten nur im Kontext, in dem sie entstanden sind. Bei mehreren
-  // Fenstern (Tests, zweite Ansicht) gibt es daher einen Zeichner pro Kontext.
-  // ---------------------------------------------------------------------------
-  struct SpriteRenderer {
-    Window     *context{};
-    Shader      shader;
-    u32         vertexArray{};
-    u32         vertexBuffer{};
-  };
-
-  // Bewusst nie freigegeben: GL-Objekte duerfen nicht nach dem Kontext zerstoert
-  // werden, und sgl meldet das Ende eines Fensters nicht an den Zeichner.
-  std::vector<std::unique_ptr<SpriteRenderer>> &Renderers() {
-    static auto *renderers = new std::vector<std::unique_ptr<SpriteRenderer>>();
-    return *renderers;
-  }
-
-  // Pixelkoordinaten (y nach unten), Drehung um den Ursprung des Sprites
-  constexpr const char *SpriteVertexShader = R"(
-layout(location = 0) in vec2 aCorner;
-
-uniform vec2  uViewport;
-uniform vec2  uPosition;  // Pixel, y nach unten
-uniform vec2  uSize;      // Pixel
-uniform vec2  uOrigin;    // Pixel innerhalb des Sprites (Bezugspunkt)
-uniform float uRotation;  // Radiant, positiv gegen den Uhrzeigersinn
-uniform vec2  uFlip;
-
-out vec2 uv;
-
-void main() {
-  // Ecke relativ zum Bezugspunkt, mit y nach unten
-  vec2 local = (aCorner * uSize) - uOrigin;
-  local.x *= uFlip.x;
-  local.y *= uFlip.y;
-
-  const float c = cos(uRotation);
-  const float s = sin(uRotation);
-
-  // y zeigt nach unten -> diese Matrix dreht positiv gegen den Uhrzeigersinn
-  const vec2 rotated = vec2((local.x * c) + (local.y * s), (-local.x * s) + (local.y * c));
-  const vec2 pixel   = uPosition + rotated;
-
-  uv = aCorner;
-  gl_Position = vec4(((pixel.x / uViewport.x) * 2.0) - 1.0, 1.0 - ((pixel.y / uViewport.y) * 2.0), 0.0, 1.0);
-}
-)";
-
-  constexpr const char *SpriteFragmentShader = R"(
-in vec2 uv;
-out vec4 fragColor;
-
-uniform sampler2D uTexture;
-uniform vec2 uUvMin;
-uniform vec2 uUvMax;
-uniform vec4 uTint;
-
-void main() {
-  const vec2 texcoord = mix(uUvMin, uUvMax, uv);
-  const vec4 texel    = texture(uTexture, texcoord);
-
-  fragColor = vec4(texel.rgb * uTint.rgb, texel.a * uTint.a);
-}
-)";
-
-  SpriteRenderer *RendererForCurrentContext() {
-    Window *current = GetCurrentWindow();
-
-    if ((current == nullptr) || (gl::glCreateVertexArrays == nullptr)) {
-      SLOGE << "DrawSprite: kein aktiver OpenGL-Kontext (Window noetig)";
-
-      return nullptr;
-    }
-
-    for (const std::unique_ptr<SpriteRenderer> &renderer : Renderers()) {
-      if (renderer->context == current) return renderer.get();
-    }
-
-    auto renderer = std::make_unique<SpriteRenderer>();
-
-    renderer->context = current;
-
-    std::vector<StageSource> stages;
-    StageSource vertex;
-    vertex.stage       = ShaderStage::Vertex;
-    vertex.source      = SpriteVertexShader;
-    vertex.debugName   = "sprite vertex";
-    StageSource fragment;
-    fragment.stage     = ShaderStage::Fragment;
-    fragment.source    = SpriteFragmentShader;
-    fragment.debugName = "sprite fragment";
-    stages.push_back(std::move(vertex));
-    stages.push_back(std::move(fragment));
-
-    renderer->shader = Shader::FromSources(std::move(stages));
-
-    if (!renderer->shader.isValid()) {
-      SLOGE << "DrawSprite: Sprite-Shader laesst sich nicht bauen: " << renderer->shader.getLastError();
-
-      return nullptr;
-    }
-
-    const f32 corners[8] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-
-    glCreateVertexArrays(1, &renderer->vertexArray);
-    glCreateBuffers(1, &renderer->vertexBuffer);
-    glNamedBufferData(renderer->vertexBuffer, sizeof(corners), corners, GL_STATIC_DRAW);
-
-    glVertexArrayVertexBuffer(renderer->vertexArray, 0, renderer->vertexBuffer, 0, sizeof(f32) * 2);
-    glEnableVertexArrayAttrib(renderer->vertexArray, 0);
-    glVertexArrayAttribFormat(renderer->vertexArray, 0, 2, GL_FLOAT, GL_FALSE, 0);
-    glVertexArrayAttribBinding(renderer->vertexArray, 0, 0);
-
-    Renderers().push_back(std::move(renderer));
-
-    return Renderers().back().get();
   }
 }  // namespace
 
@@ -452,59 +327,6 @@ bool Sprite::collidesWith(const Sprite &other, const vec2 &position, const f32 r
 // -----------------------------------------------------------------------------
 // Freie Funktionen
 // -----------------------------------------------------------------------------
-void DrawSprite(const Sprite &sprite, const vec2 position, const f32 rotationAngle) {
-  if (!sprite.isValid()) return;
-
-  SpriteRenderer *renderer = RendererForCurrentContext();
-
-  if (renderer == nullptr) return;
-
-  const Texture2d &texture = sprite.getTexture();
-
-  if ((texture.getWidth() <= 0) || (texture.getHeight() <= 0)) return;
-
-  GLint viewport[4] = {};
-  glGetIntegerv(GL_VIEWPORT, viewport);
-
-  const f32 screenWidth  = static_cast<f32>(viewport[2]);
-  const f32 screenHeight = static_cast<f32>(viewport[3]);
-
-  Shader &shader = renderer->shader;
-
-  shader.use();
-  shader.setUniform("uViewport", vec2(screenWidth, screenHeight));
-  shader.setUniform("uPosition", position);
-  shader.setUniform("uSize", sprite.getSize());
-  shader.setUniform("uOrigin",
-                    vec2(sprite.getOrigin().x * static_cast<f32>(sprite.getWidth()),
-                         sprite.getOrigin().y * static_cast<f32>(sprite.getHeight())));
-  shader.setUniform("uRotation", rotationAngle * DegreesToRadians);
-  shader.setUniform("uFlip", vec2(sprite.isFlippedX() ? -1.0f : 1.0f, sprite.isFlippedY() ? -1.0f : 1.0f));
-  shader.setUniform("uTint", sprite.getTint().toVec4());
-
-  const f32 textureWidth  = static_cast<f32>(texture.getWidth());
-  const f32 textureHeight = static_cast<f32>(texture.getHeight());
-
-  shader.setUniform("uUvMin", vec2(static_cast<f32>(sprite.getSourceX()) / textureWidth,
-                                   static_cast<f32>(sprite.getSourceY()) / textureHeight));
-  shader.setUniform("uUvMax", vec2(static_cast<f32>(sprite.getSourceX() + sprite.getWidth()) / textureWidth,
-                                   static_cast<f32>(sprite.getSourceY() + sprite.getHeight()) / textureHeight));
-  shader.setUniform("uTexture", 0);
-
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_CULL_FACE);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-  texture.use(0);
-
-  glBindVertexArray(renderer->vertexArray);
-  glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-  glBindVertexArray(0);
-
-  glDisable(GL_BLEND);
-}
-
 Sprite LoadSpriteFromTexture(const Texture2d &texture) {
   Sprite sprite;
   if (!sprite.loadFromTexture(texture)) return Sprite{};

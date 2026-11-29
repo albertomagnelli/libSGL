@@ -13,6 +13,7 @@
 #include <sgl/GL.hpp>
 #include <sgl/Image.hpp>
 #include <sgl/Log.hpp>
+#include <sgl/Render2d.hpp>
 
 #include "common/Json.hpp"
 

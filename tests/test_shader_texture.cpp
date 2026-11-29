@@ -891,3 +891,236 @@ TEST_CASE("Bezier- und Catmull-Rom-Splines zeichnen", "[gl][splines]") {
         REQUIRE(thickPixels > thinPixels);
     }
 }
+
+TEST_CASE("DrawTexture und DrawSprite zeichnen gebatchte Texturen", "[gl][sprites]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x >= 64);
+    REQUIRE(size.y >= 64);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    const auto readScreenPixel = [&](const i32 x, const i32 screenY) {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(x, size.y - 1 - screenY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        return pixel;
+    };
+
+    const auto renderBatch = [&](Batch2d& batch) {
+        EndBatch2d();
+        BeginRender2d(&batch);
+        EndRender2d();
+    };
+
+    // 4x4-Textur mit vier farbigen Quadranten.
+    Image quadrants(4, 4, ImageFormat::Rgba);
+    for (i32 y = 0; y < 4; ++y) {
+        for (i32 x = 0; x < 4; ++x) {
+            const bool right = x >= 2;
+            const bool bottom = y >= 2;
+            u8 r = 0;
+            u8 g = 0;
+            u8 b = 0;
+            if (!right && !bottom) {
+                r = 255;
+            } else if (right && !bottom) {
+                g = 255;
+            } else if (!right && bottom) {
+                b = 255;
+            } else {
+                r = 255;
+                g = 255;
+                b = 255;
+            }
+            quadrants.setChannel(x, y, 0, r);
+            quadrants.setChannel(x, y, 1, g);
+            quadrants.setChannel(x, y, 2, b);
+            quadrants.setChannel(x, y, 3, 255);
+        }
+    }
+
+    TextureOptions options;
+    options.minFilter = TextureFilter::Nearest;
+    options.magFilter = TextureFilter::Nearest;
+    options.mipmaps   = MipmapMode::None;
+    options.wrapS     = TextureWrap::ClampToEdge;
+    options.wrapT     = TextureWrap::ClampToEdge;
+
+    const Texture2d texture = Texture2d::FromImage(quadrants, options);
+    REQUIRE(texture.isValid());
+
+    // Ganze Textur achsenparallel: 32x32 bei (8,8).
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawTexture(texture, Rectangle{0.0f, 0.0f, 4.0f, 4.0f},
+                    Rectangle{8.0f, 8.0f, 32.0f, 32.0f}, vec2(0.0f), 0.0f, WHITE);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> topLeft = readScreenPixel(16, 16);
+        REQUIRE(topLeft[0] > 200);
+        REQUIRE(topLeft[1] < 50);
+
+        const std::array<u8, 4> topRight = readScreenPixel(36, 16);
+        REQUIRE(topRight[0] < 50);
+        REQUIRE(topRight[1] > 200);
+
+        const std::array<u8, 4> bottomRight = readScreenPixel(36, 36);
+        REQUIRE(bottomRight[0] > 200);
+        REQUIRE(bottomRight[1] > 200);
+        REQUIRE(bottomRight[2] > 200);
+    }
+
+    // Atlas-Ausschnitt: nur der gruene Quadrant.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawTexture(texture, Rectangle{2.0f, 0.0f, 2.0f, 2.0f},
+                    Rectangle{8.0f, 8.0f, 16.0f, 16.0f}, vec2(0.0f), 0.0f, WHITE);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(16, 16);
+        REQUIRE(pixel[0] < 50);
+        REQUIRE(pixel[1] > 200);
+    }
+
+    // Rotation 90 Grad: das breite Rechteck wird hochkant.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawTexture(texture, Rectangle{0.0f, 0.0f, 4.0f, 2.0f},
+                    Rectangle{8.0f, 8.0f, 32.0f, 8.0f}, vec2(0.5f, 0.5f), 90.0f, WHITE);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        // Ohne Rotation waere (24,24) ausserhalb des 32x8-Rechtecks.
+        const std::array<u8, 4> pixel = readScreenPixel(24, 24);
+        REQUIRE((pixel[0] + pixel[1] + pixel[2]) > 30);
+    }
+
+    // Tint multipliziert die Texturfarbe.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawTexture(texture, Rectangle{0.0f, 0.0f, 4.0f, 4.0f},
+                    Rectangle{8.0f, 8.0f, 32.0f, 32.0f}, vec2(0.0f), 0.0f,
+                    Color{0, 255, 0, 255});
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(36, 36);
+        REQUIRE(pixel[0] < 50);
+        REQUIRE(pixel[1] > 200);
+        REQUIRE(pixel[2] < 50);
+    }
+
+    // Ursprung: Rotation um die linke obere Ecke statt um die Mitte.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawTexture(texture, Rectangle{0.0f, 0.0f, 4.0f, 2.0f},
+                    Rectangle{16.0f, 16.0f, 16.0f, 8.0f}, vec2(0.0f, 0.0f), 90.0f, WHITE);
+        renderBatch(batch);
+
+        const std::array<u8, 4> inside = readScreenPixel(20, 4);
+        REQUIRE((inside[0] + inside[1] + inside[2]) > 30);
+        const std::array<u8, 4> outside = readScreenPixel(20, 20);
+        REQUIRE((outside[0] + outside[1] + outside[2]) < 30);
+    }
+
+    // DrawSprite: Quelle, Tint, Flip und Rotation aus dem Sprite.
+    {
+        Image halves(32, 32, ImageFormat::Rgba);
+        for (i32 y = 0; y < 32; ++y) {
+            for (i32 x = 0; x < 32; ++x) {
+                halves.setChannel(x, y, 0, x < 16 ? 255 : 0);
+                halves.setChannel(x, y, 1, x < 16 ? 0 : 255);
+                halves.setChannel(x, y, 2, 0);
+                halves.setChannel(x, y, 3, 255);
+            }
+        }
+
+        Sprite sprite;
+        REQUIRE(sprite.loadFromImage(halves));
+        REQUIRE(sprite.isValid());
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawSprite(sprite, vec2(32.0f, 32.0f));
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> left = readScreenPixel(24, 32);
+        REQUIRE(left[0] > 200);
+        REQUIRE(left[1] < 50);
+
+        const std::array<u8, 4> right = readScreenPixel(40, 32);
+        REQUIRE(right[0] < 50);
+        REQUIRE(right[1] > 200);
+
+        // FlipX vertauscht die UVs.
+        sprite.setFlip(true, false);
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d flipped;
+        BeginBatch2d(&flipped);
+        DrawSprite(sprite, vec2(32.0f, 32.0f));
+        renderBatch(flipped);
+
+        const std::array<u8, 4> flippedLeft = readScreenPixel(24, 32);
+        REQUIRE(flippedLeft[1] > 200);
+        const std::array<u8, 4> flippedRight = readScreenPixel(40, 32);
+        REQUIRE(flippedRight[0] > 200);
+    }
+
+    // Shape + Textur + Text im selben Batch.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{0.0f, 0.0f, 64.0f, 64.0f}, Color{0, 0, 40, 255});
+        DrawTexture(texture, Rectangle{0.0f, 0.0f, 4.0f, 4.0f},
+                    Rectangle{4.0f, 4.0f, 16.0f, 16.0f}, vec2(0.0f), 0.0f, WHITE);
+        DrawText("A", vec2(4.0f, 28.0f), 14.0f, WHITE);
+        REQUIRE(batch.getCommandCount() == 3);
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(12, 12);
+        REQUIRE((pixel[0] + pixel[1] + pixel[2]) > 30);
+    }
+
+    // Ohne Batch und mit ungueltiger Textur wird nichts gesammelt.
+    {
+        Batch2d batch;
+        DrawTexture(texture, vec2(0.0f), WHITE);
+        REQUIRE(batch.isEmpty());
+
+        BeginBatch2d(&batch);
+        DrawTexture(Texture2d{}, vec2(0.0f), WHITE);
+        EndBatch2d();
+        REQUIRE(batch.isEmpty());
+    }
+}

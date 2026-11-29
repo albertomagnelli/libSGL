@@ -7,7 +7,11 @@
 //   walker.play("laufen");
 //   walker.setSpeed(0.5f);        // halbe Geschwindigkeit
 //   walker.update(GetFrameTime());
+//   BeginBatch2d();
 //   DrawAnimatedSprite(walker, {x, y}, winkel);
+//   EndBatch2d();
+//   BeginRender2d();
+//   EndRender2d();
 //
 // Metadaten: Aseprite-Export (frames als Objekt oder Array, frameTags mit
 // direction forward/reverse/pingpong, duration in Millisekunden) sowie die

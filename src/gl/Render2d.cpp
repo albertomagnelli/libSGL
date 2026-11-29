@@ -20,6 +20,7 @@
 #include <sgl/GL.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Shader.hpp>
+#include <sgl/Sprite.hpp>
 #include <sgl/Texture.hpp>
 #include <sgl/Window.hpp>
 
@@ -54,11 +55,12 @@ struct Batch2dAccess {
 
     static void AddCommand(Batch2d& batch, const bool lines, const u32 firstVertex,
                            const u32 vertexCount, const u32 firstIndex, const u32 indexCount,
-                           const Font* texture = nullptr) {
+                           const Font* font = nullptr,
+                           const Texture2d* texture = nullptr) {
         if (indexCount == 0) return;
 
-        batch.m_commands.push_back(
-            Batch2d::Command{firstVertex, vertexCount, firstIndex, indexCount, lines, texture});
+        batch.m_commands.push_back(Batch2d::Command{firstVertex, vertexCount, firstIndex,
+                                                    indexCount, lines, font, texture});
     }
 
     static void SetDepth(Batch2d& batch, const std::size_t vertex, const f32 depth) {
@@ -85,7 +87,11 @@ struct Batch2dAccess {
         return batch.m_commands[command].lines;
     }
 
-    static const Font* CommandTexture(const Batch2d& batch, const std::size_t command) {
+    static const Font* CommandFont(const Batch2d& batch, const std::size_t command) {
+        return batch.m_commands[command].font;
+    }
+
+    static const Texture2d* CommandTexture(const Batch2d& batch, const std::size_t command) {
         return batch.m_commands[command].texture;
     }
 
@@ -124,9 +130,10 @@ u32 AddVertex(const vec2 position, const vec2 local, const Color color, const f3
 void AddIndex(const u32 index) { detail::Batch2dAccess::AddIndex(ActiveBatch(), index); }
 
 void AddCommand(const bool lines, const u32 firstVertex, const u32 vertexCount,
-                const u32 firstIndex, const u32 indexCount, const Font* texture = nullptr) {
+                const u32 firstIndex, const u32 indexCount, const Font* font = nullptr,
+                const Texture2d* texture = nullptr) {
     detail::Batch2dAccess::AddCommand(ActiveBatch(), lines, firstVertex, vertexCount, firstIndex,
-                                      indexCount, texture);
+                                      indexCount, font, texture);
 }
 
 void WarnNoCollection() {
@@ -210,6 +217,14 @@ uniform sampler2D uTexture;
 out vec4 fragColor;
 
 void main() {
+    if (vMode > 3.5) {
+        const vec4 texel = texture(uTexture, vUv);
+        if (texel.a <= 0.0) discard;
+
+        fragColor = texel * vColor;
+        return;
+    }
+
     if (vMode > 2.5) {
         const float distance = texture(uTexture, vUv).r;
         const float smoothing = max(fwidth(distance) * 0.5, 0.001);
@@ -794,6 +809,68 @@ void AddTexturedQuad(const vec2 topLeft, const vec2 size, const vec2 uvMin, cons
     AddIndex(baseVertex + 3);
 }
 
+void AddSpriteQuad(const Texture2d& texture, const Rectangle source, const vec2 position,
+                   const vec2 size, const vec2 origin, const f32 rotationDegrees,
+                   const Color tint, const bool flipX, const bool flipY) {
+    const f32 textureWidth  = static_cast<f32>(texture.getWidth());
+    const f32 textureHeight = static_cast<f32>(texture.getHeight());
+
+    if ((textureWidth <= 0.0f) || (textureHeight <= 0.0f)) return;
+    if ((source.width <= 0.0f) || (source.height <= 0.0f)) return;
+    if ((size.x <= 0.0f) || (size.y <= 0.0f)) return;
+
+    vec2 uvMin(source.x / textureWidth, source.y / textureHeight);
+    vec2 uvMax((source.x + source.width) / textureWidth,
+               (source.y + source.height) / textureHeight);
+
+    if (flipX) std::swap(uvMin.x, uvMax.x);
+    if (flipY) std::swap(uvMin.y, uvMax.y);
+
+    const f32  rotation = rotationDegrees * kDegreesToRadians;
+    const f32  cosR     = std::cos(rotation);
+    const f32  sinR     = std::sin(rotation);
+    const vec2 originPx(origin.x * size.x, origin.y * size.y);
+
+    constexpr std::array<vec2, 4> corners = {
+        vec2(0.0f, 0.0f), vec2(1.0f, 0.0f), vec2(1.0f, 1.0f), vec2(0.0f, 1.0f),
+    };
+
+    const u32 baseVertex = static_cast<u32>(VertexCount());
+    const u32 baseIndex  = static_cast<u32>(IndexCount());
+
+    for (const vec2& corner : corners) {
+        const vec2 local = (corner * size) - originPx;
+        const vec2 rotated((local.x * cosR) + (local.y * sinR),
+                           (-local.x * sinR) + (local.y * cosR));
+        const vec2 uv = uvMin + ((uvMax - uvMin) * corner);
+
+        AddVertex(position + originPx + rotated, vec2(0.0f), tint, 4.0f, uv);
+    }
+
+    AddIndex(baseVertex + 0);
+    AddIndex(baseVertex + 1);
+    AddIndex(baseVertex + 2);
+    AddIndex(baseVertex + 0);
+    AddIndex(baseVertex + 2);
+    AddIndex(baseVertex + 3);
+
+    AddCommand(false, baseVertex, 4, baseIndex, 6, nullptr, &texture);
+}
+
+void AddSprite(const Sprite& sprite, const vec2 position, const f32 rotationDegrees) {
+    if (!sprite.isValid()) return;
+
+    // Beim Sprite ist position der Bezugspunkt (Drehpunkt), nicht die linke
+    // obere Ecke. AddSpriteQuad erwartet die linke obere Ecke.
+    const vec2 size   = sprite.getSize();
+    const vec2 origin = sprite.getOrigin();
+    const vec2 topLeft(position.x - (origin.x * size.x), position.y - (origin.y * size.y));
+
+    AddSpriteQuad(sprite.getTexture(), sprite.getSourceRect(), topLeft, size, origin,
+                  rotationDegrees, sprite.getTint(), sprite.isFlippedX(),
+                  sprite.isFlippedY());
+}
+
 void AddText(const Font& font, const std::string_view text, const vec2 position,
              const f32 pixelSize, const Color color) {
     if (!font.isValid() || (pixelSize <= 0.0f)) return;
@@ -996,7 +1073,8 @@ void RenderBatch(Batch2d& batch) {
         }
     };
 
-    const Font*               groupTexture = nullptr;
+    const Font*               groupFont = nullptr;
+    const Texture2d*          groupTexture = nullptr;
     GLenum                    groupPrimitive = 0;
     std::vector<GLsizei>      groupCounts;
     std::vector<const void*> groupOffsets;
@@ -1008,9 +1086,15 @@ void RenderBatch(Batch2d& batch) {
 
         bool canDraw = true;
 
-        if (groupTexture != nullptr) {
-            if (Texture2d* texture = FontTextureFor(*device, *groupTexture)) {
+        if (groupFont != nullptr) {
+            if (Texture2d* texture = FontTextureFor(*device, *groupFont)) {
                 texture->use(0);
+            } else {
+                canDraw = false;
+            }
+        } else if (groupTexture != nullptr) {
+            if (groupTexture->isValid()) {
+                groupTexture->use(0);
             } else {
                 canDraw = false;
             }
@@ -1026,12 +1110,14 @@ void RenderBatch(Batch2d& batch) {
     };
 
     for (std::size_t i = 0; i < commandCount; ++i) {
-        const Font*  texture = detail::Batch2dAccess::CommandTexture(batch, i);
-        const GLenum primitive =
+        const Font*      font = detail::Batch2dAccess::CommandFont(batch, i);
+        const Texture2d* texture = detail::Batch2dAccess::CommandTexture(batch, i);
+        const GLenum     primitive =
             detail::Batch2dAccess::CommandLines(batch, i) ? GL_LINES : GL_TRIANGLES;
 
-        if ((texture != groupTexture) || (primitive != groupPrimitive)) {
+        if ((font != groupFont) || (texture != groupTexture) || (primitive != groupPrimitive)) {
             flush();
+            groupFont = font;
             groupTexture = texture;
             groupPrimitive = primitive;
         }
@@ -1081,11 +1167,12 @@ void Render2d::begin(Batch2d* batch) {
         return;
     }
 
-    Batch2d* target = batch != nullptr ? batch : m_batch;
+    Batch2d* target = batch;
+    if (target == nullptr && m_batch != nullptr) target = m_batch;
     if (target == nullptr) target = &GetDefaultBatch2d();
 
-    m_batch = target;
-    m_active = true;
+    m_activeBatch = target;
+    m_active      = true;
 }
 
 void Render2d::end() {
@@ -1094,9 +1181,10 @@ void Render2d::end() {
         return;
     }
 
-    if (m_batch != nullptr && !m_batch->isEmpty()) RenderBatch(*m_batch);
+    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) RenderBatch(*m_activeBatch);
 
-    m_active = false;
+    m_activeBatch = nullptr;
+    m_active      = false;
 }
 
 void BeginBatch2d(Batch2d* batch) {
@@ -1241,6 +1329,43 @@ void DrawBezierSpline(const std::span<const vec2> points, const Color color,
 void DrawCatmullRomSpline(const std::span<const vec2> points, const Color color,
                           const f32 thickness, const i32 segmentsPerCurve) {
     Collect([&] { AddCatmullRomSpline(points, thickness, color, segmentsPerCurve); });
+}
+
+void DrawTexture(const Texture2d& texture, const vec2 position, const Color tint) {
+    if (!texture.isValid()) return;
+
+    const Rectangle source{0.0f, 0.0f, static_cast<f32>(texture.getWidth()),
+                           static_cast<f32>(texture.getHeight())};
+
+    DrawTexture(texture, source,
+                Rectangle{position.x, position.y, source.width, source.height}, vec2(0.0f),
+                0.0f, tint);
+}
+
+void DrawTexture(const Texture2d& texture, const Rectangle source, const vec2 position,
+                 const Color tint) {
+    if ((source.width <= 0.0f) || (source.height <= 0.0f)) return;
+
+    DrawTexture(texture, source,
+                Rectangle{position.x, position.y, source.width, source.height}, vec2(0.0f),
+                0.0f, tint);
+}
+
+void DrawTexture(const Texture2d& texture, const Rectangle source, const Rectangle destination,
+                 const vec2 origin, const f32 rotationDegrees, const Color tint) {
+    if (!texture.isValid()) return;
+
+    Collect([&] {
+        AddSpriteQuad(texture, source, vec2(destination.x, destination.y),
+                      vec2(destination.width, destination.height), origin, rotationDegrees, tint,
+                      false, false);
+    });
+}
+
+void DrawSprite(const Sprite& sprite, const vec2 position, const f32 rotationDegrees) {
+    if (!sprite.isValid()) return;
+
+    Collect([&] { AddSprite(sprite, position, rotationDegrees); });
 }
 
 void DrawRectangleLines(const Rectangle rectangle, const Color color, const f32 thickness) {

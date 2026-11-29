@@ -3,7 +3,13 @@
 // 2D-Bild mit Textur (GPU), Deckungsform (CPU) und Darstellungsdaten.
 //
 //   Sprite sprite = LoadSpriteFromImage(ImageIO::Load("figur.png"));
+//   BeginBatch2d();
 //   DrawSprite(sprite, {x, y}, 45.0f);   // Winkel in Grad, positiv gegen den Uhrzeigersinn
+//   EndBatch2d();
+//   BeginRender2d();
+//   EndRender2d();
+//
+// Gezeichnet wird ueber Render2d (DrawSprite/DrawTexture in Render2d.hpp).
 //
 // Die Kollisionsform wird einmalig aus dem Alphakanal gebaut und liegt in
 // lokalen Koordinaten -- sie ist damit unabhaengig von der Rotation des Sprites
@@ -104,10 +110,9 @@ class Sprite {
     u8    m_threshold{8};
 };
 
-// Freie Funktionen: Laden und Zeichnen.
+// Freie Funktionen: Laden.
 [[nodiscard]] Sprite LoadSpriteFromImage(const Image& image);
 [[nodiscard]] Sprite LoadSpriteFromTexture(const Texture2d& texture);
-void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationAngle);
 
 }  // namespace sgl
 
