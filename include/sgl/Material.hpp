@@ -111,6 +111,11 @@ public:
     [[nodiscard]] bool isDoubleSided() const noexcept { return m_doubleSided; }
     void setDoubleSided(bool value) noexcept { m_doubleSided = value; }
 
+    // Ob das Material in Schatten-Maps gerendert wird. Rein emissive
+    // Lichtquellen (Glühbirnen) setzen das auf false.
+    [[nodiscard]] bool castsShadow() const noexcept { return m_castsShadow; }
+    void setCastsShadow(bool value) noexcept { m_castsShadow = value; }
+
     [[nodiscard]] f32 getNormalScale() const noexcept { return m_normalScale; }
     void setNormalScale(f32 value) noexcept { m_normalScale = value; }
 
@@ -156,6 +161,7 @@ private:
     MaterialAlphaMode m_alphaMode{MaterialAlphaMode::Opaque};
     f32 m_alphaCutoff{0.5f};
     bool m_doubleSided{false};
+    bool m_castsShadow{true};
     f32 m_normalScale{1.0f};
     f32 m_occlusionStrength{1.0f};
     f32 m_emissiveStrength{1.0f};

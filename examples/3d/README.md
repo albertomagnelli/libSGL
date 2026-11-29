@@ -33,17 +33,23 @@ rendert ein PNG.
 
 ## `sgl_example_3d_point_lights`
 
-Acht farbige Punktlichter in einem Ring beleuchten eine Kugel und den Boden.
-Es gibt bewusst kein Directional Light und keine Schatten; der
-Directional-Anteil ist auf Intensität 0 gesetzt.
+Acht farbige Punktlichter in einem Ring beleuchten eine schwebende Kugel und
+den Boden. Es gibt bewusst kein Directional Light; jedes Punktlicht wirft
+einen Cube-Schatten.
 
 ```bash
 ./build/examples/3d/sgl_example_3d_point_lights
 ./build/examples/3d/sgl_example_3d_point_lights --frame /tmp/point_lights.png
 ./build/examples/3d/sgl_example_3d_point_lights --deferred --msaa 4
+./build/examples/3d/sgl_example_3d_point_lights --shadow-res 256
+./build/examples/3d/sgl_example_3d_point_lights --no-shadows
 ```
 
-`M` wechselt MSAA, `P` Forward/Deferred, `1`/`2`/`3` Flat/Phong/PBR.
+`T` schaltet die Punktlicht-Schatten, `M` MSAA, `P` Forward/Deferred,
+`1`/`2`/`3` Flat/Phong/PBR. Die Cube-Maps sind pro Licht 512×512 (per
+`--shadow-res` änderbar). Die emissiven Glühbirnen sind mit
+`Material::setCastsShadow(false)` vom Schattenwurf ausgenommen, weil sie im
+Lichtzentrum liegen.
 
 ## `sgl_example_3d_scratch`
 

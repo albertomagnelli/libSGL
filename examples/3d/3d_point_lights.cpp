@@ -2,13 +2,14 @@
 // 3d_point_lights – acht farbige Punktlichter ohne Directional Light
 //
 // Ein Ring aus acht Punktlichtern beleuchtet eine Kugel und den Boden. Der
-// Directional-Light-Anteil ist deaktiviert; Punktlichter werfen in diesem
-// Renderer keine Schatten, deshalb ist der Schattenmodus aus.
+// Directional-Light-Anteil ist deaktiviert; jedes Punktlicht wirft einen
+// Cube-Schatten auf Boden und Kugel.
 //
 //   ./sgl_example_3d_point_lights
 //   ./sgl_example_3d_point_lights --frame /tmp/point_lights.png
 //   ./sgl_example_3d_point_lights --deferred --msaa 4 --frame /tmp/pl.png
 //
+//   T : Punktlicht-Schatten an/aus
 //   M : MSAA 1x/2x/4x/8x
 //   P : Forward/Deferred
 //   1/2/3 : Flat/Phong/PBR
@@ -33,7 +34,7 @@ namespace {
 
 constexpr u32 kLightCount = 8;
 constexpr f32 kRingRadius = 2.7f;
-constexpr f32 kLightHeight = 2.2f;
+constexpr f32 kLightHeight = 2.9f;
 
 SampleCount NextSampleCount(const SampleCount current) {
     switch (current) {
@@ -54,7 +55,7 @@ SampleCount SampleCountFromInt(const i32 value) {
 }
 
 vec3 ToVec3(const Color& color) {
-    return vec3(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
+    return {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f};
 }
 
 struct LightSetup {
@@ -85,8 +86,8 @@ void BuildScene(Batch3d& batch, const LightSetup& lights,
             Color{58, 62, 72, 255});
 
     // Zentrale Kugel als Empfänger der acht Farben.
-    DrawSphere(glm::translate(mat4(1.0f), vec3(0.0f, 0.95f, 0.0f)) *
-                   glm::scale(mat4(1.0f), vec3(0.95f)),
+    DrawSphere(glm::translate(mat4(1.0f), vec3(0.0f, 1.35f, 0.0f)) *
+                   glm::scale(mat4(1.0f), vec3(0.9f)),
                Color{170, 172, 180, 255}, 48, 24);
 
     // Sichtbare Lichtquellen: rein emissive Kugeln in der jeweiligen Farbe.
@@ -96,6 +97,9 @@ void BuildScene(Batch3d& batch, const LightSetup& lights,
         bulbs[i].setEmissiveStrength(1.0f);
         bulbs[i].setMetallic(0.0f);
         bulbs[i].setRoughness(1.0f);
+        // Die Glühbirne sitzt im Lichtzentrum und würde die eigene Cube-Map
+        // komplett verdecken.
+        bulbs[i].setCastsShadow(false);
 
         DrawSphere(glm::translate(mat4(1.0f), lights.positions[i]) *
                        glm::scale(mat4(1.0f), vec3(0.14f)),
@@ -106,18 +110,24 @@ void BuildScene(Batch3d& batch, const LightSetup& lights,
 }
 
 Render3dSettings MakeSettings(const LightSetup& lights, const SampleCount msaa,
-                              const RenderPath path) {
+                              const RenderPath path, const bool pointShadows,
+                              const u32 shadowResolution) {
     Render3dSettings settings;
-    settings.camera.position = vec3(0.0f, 4.0f, 8.5f);
-    settings.camera.target = vec3(0.0f, 0.9f, 0.0f);
+    settings.camera.position = vec3(0.0f, 4.2f, 8.8f);
+    settings.camera.target = vec3(0.0f, 1.0f, 0.0f);
     settings.camera.fovYDegrees = 45.0f;
     settings.shading = ShadingModel::Pbr;
     settings.path = path;
 
-    // Kein Directional Light und keine Schatten: die Beleuchtung kommt
-    // ausschließlich aus den acht Punktlichtern.
+    // Kein Directional Light: die Beleuchtung kommt ausschließlich aus den
+    // acht Punktlichtern. Schatten laufen über Cube-Maps pro Licht.
     settings.shadows.mode = ShadowMode::None;
     settings.shadowLight.intensity = 0.0f;
+    settings.pointShadows.enabled = pointShadows;
+    settings.pointShadows.resolution = shadowResolution;
+    settings.pointShadows.pcfKernel = 3;
+    settings.pointShadows.depthBias = 0.0025f;
+    settings.pointShadows.normalBias = 0.03f;
 
     settings.lightCount = kLightCount;
     for (u32 i = 0; i < kLightCount; ++i) {
@@ -155,6 +165,8 @@ auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
     SampleCount msaa = SampleCount::Four;
     bool deferred = false;
+    bool pointShadows = true;
+    u32 shadowResolution = 512;
     for (i32 i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
@@ -162,6 +174,10 @@ auto main(int argc, char** argv) -> i32 {
             msaa = SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
+        } else if (std::strcmp(argv[i], "--no-shadows") == 0) {
+            pointShadows = false;
+        } else if (std::strcmp(argv[i], "--shadow-res") == 0 && i + 1 < argc) {
+            shadowResolution = static_cast<u32>(std::max(std::atoi(argv[++i]), 64));
         }
     }
 
@@ -200,15 +216,16 @@ auto main(int argc, char** argv) -> i32 {
     const auto updateStatus = [&]() {
         static char status[192] = {};
         std::snprintf(status, sizeof(status),
-                      "Shading %s  |  %s  |  %u Punktlichter  |  MSAA %s",
+                      "Shading %s  |  %s  |  %u Punktlichter  |  Schatten %s  |  MSAA %s",
                       shading == 0 ? "Flat" : shading == 1 ? "Phong" : "PBR",
                       path == RenderPath::Deferred ? "Deferred" : "Forward", kLightCount,
-                      ToString(msaa));
+                      pointShadows ? "an" : "aus", ToString(msaa));
         return status;
     };
 
     if (!framePath.empty()) {
-        const Render3dSettings settings = MakeSettings(lights, msaa, path);
+        const Render3dSettings settings =
+            MakeSettings(lights, msaa, path, pointShadows, shadowResolution);
 
         FramebufferOptions options;
         options.isDepth = true;
@@ -229,6 +246,7 @@ auto main(int argc, char** argv) -> i32 {
 
     while (!WindowShouldClose()) {
         if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
+        if (IsKeyPressed(Key::T)) pointShadows = !pointShadows;
         if (IsKeyPressed(Key::M)) msaa = NextSampleCount(msaa);
         if (IsKeyPressed(Key::P)) {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
@@ -237,7 +255,8 @@ auto main(int argc, char** argv) -> i32 {
         if (IsKeyPressed(Key::Num2)) shading = 1;
         if (IsKeyPressed(Key::Num3)) shading = 2;
 
-        Render3dSettings settings = MakeSettings(lights, msaa, path);
+        Render3dSettings settings =
+            MakeSettings(lights, msaa, path, pointShadows, shadowResolution);
         settings.shading = shading == 0   ? ShadingModel::Flat
                            : shading == 1 ? ShadingModel::Phong
                                           : ShadingModel::Pbr;

@@ -60,7 +60,12 @@ struct Light3d {
     f32       range{10.0f};
     f32       innerConeDegrees{20.0f};
     f32       outerConeDegrees{30.0f};
+    // Punkt-/Spotlichter duerfen eine Cube-Shadow-Map bekommen.
+    bool      castsShadow{true};
 };
+
+// Maximale Anzahl gleichzeitig schattenwerfender Punkt-/Spotlichter.
+inline constexpr u32 kMaxPointShadowLights = 8;
 
 struct DirectionalLight {
     vec3 direction{-0.4f, -1.0f, -0.3f};
@@ -86,6 +91,17 @@ struct ShadowSettings {
     u32                pcfKernel{3};
 };
 
+// Cube-Schatten fuer Punkt- und Spotlichter. Die Karte wird pro Licht als
+// Wuerfel mit sechs 90-Grad-Flaechen gerendert; die Tiefe ist linear
+// (Distanz / Reichweite).
+struct PointShadowSettings {
+    bool enabled{false};
+    u32  resolution{512};
+    u32  pcfKernel{3};       // 1 = ein Tap, 3 = 3x3
+    f32  depthBias{0.002f};
+    f32  normalBias{0.03f};
+};
+
 struct Render3dSettings {
     Camera3d camera;
 
@@ -101,6 +117,7 @@ struct Render3dSettings {
     ShadingModel shading{ShadingModel::Phong};
     RenderPath   path{RenderPath::Forward};
     ShadowSettings shadows;
+    PointShadowSettings pointShadows;
     bool         frustumCulling{true};
     bool         gpuCulling{true};
     bool         bindlessTextures{true};
@@ -118,6 +135,7 @@ struct Render3dStats {
     u64          drawCalls{0};
     u32          lights{0};
     u32          shadowCascades{0};
+    u32          pointShadows{0};
     u32          samples{1};
     RenderPath   path{RenderPath::Forward};
     ShadingModel shading{ShadingModel::Phong};

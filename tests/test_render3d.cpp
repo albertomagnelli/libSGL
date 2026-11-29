@@ -449,6 +449,170 @@ TEST_CASE("Render3d MSAA glaettet Kanten in Forward und Deferred", "[gl][render3
     REQUIRE(deferredFourIntermediate > deferredOneIntermediate * 3 + 40);
 }
 
+TEST_CASE("Render3d Punktlicht-Schatten verdunkelt den Boden", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 192;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(9.0f, 0.1f, 9.0f), Color{200, 200, 200, 255});
+    DrawBox(vec3(0.0f, 0.6f, 0.0f), vec3(1.2f, 1.2f, 1.2f), Color{230, 120, 80, 255});
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 4.5f, 6.0f);
+    settings.camera.target = vec3(0.0f, 0.2f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.shadowLight.intensity = 0.0f;
+    settings.pointShadows.resolution = 512;
+    settings.pointShadows.pcfKernel = 1;
+    settings.pointShadows.depthBias = 0.0025f;
+    settings.pointShadows.normalBias = 0.03f;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+    settings.clearColor = Color{0, 0, 0, 255};
+
+    settings.lightCount = 1;
+    settings.lights[0].position = vec3(3.0f, 2.5f, 0.0f);
+    settings.lights[0].color = vec3(1.0f, 1.0f, 1.0f);
+    settings.lights[0].intensity = 25.0f;
+    settings.lights[0].range = 10.0f;
+    settings.lights[0].direction = glm::normalize(vec3(-3.0f, -2.5f, 0.0f));
+    settings.lights[0].innerConeDegrees = 40.0f;
+    settings.lights[0].outerConeDegrees = 50.0f;
+
+    const auto render = [&](const bool shadows) {
+        settings.pointShadows.enabled = shadows;
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+        return target.readPixels();
+    };
+
+    const auto luminance = [](const Image& image, const i32 x, const i32 y) {
+        const auto pixel = image.getPixel(x, y);
+        return static_cast<i32>(pixel[0]) + pixel[1] + pixel[2];
+    };
+
+    for (const LightType type : {LightType::Point, LightType::Spot}) {
+        settings.lights[0].type = type;
+
+        const Image without = render(false);
+        REQUIRE(GetLastRender3dStats().pointShadows == 0);
+
+        const Image with = render(true);
+        REQUIRE(GetLastRender3dStats().pointShadows == 1);
+
+        i32 darkened = 0;
+        for (i32 y = 0; y < size; ++y) {
+            for (i32 x = 0; x < size; ++x) {
+                if (luminance(without, x, y) - luminance(with, x, y) > 60) ++darkened;
+            }
+        }
+
+        INFO("Lichttyp " << static_cast<int>(type) << ", verdunkelte Pixel: " << darkened);
+        REQUIRE(darkened > 200);
+    }
+}
+
+TEST_CASE("Render3d castsShadow steuert den Schattenwurf", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 192;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Material glow;
+    glow.setAlbedo(Color{0, 0, 0, 255});
+    glow.setEmissive(Color{255, 255, 255, 255});
+    glow.setMetallic(0.0f);
+    glow.setRoughness(1.0f);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(9.0f, 0.1f, 9.0f), Color{200, 200, 200, 255});
+    glow.setCastsShadow(false);
+    DrawBox(vec3(0.0f, 1.8f, 0.0f), vec3(3.0f, 0.2f, 3.0f), glow);
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 5.5f, 5.5f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.shadowLight.intensity = 0.0f;
+    settings.pointShadows.enabled = true;
+    settings.pointShadows.resolution = 256;
+    settings.pointShadows.pcfKernel = 1;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+    settings.clearColor = Color{0, 0, 0, 255};
+
+    settings.lightCount = 1;
+    settings.lights[0].type = LightType::Point;
+    settings.lights[0].position = vec3(0.0f, 3.0f, 0.0f);
+    settings.lights[0].color = vec3(1.0f);
+    settings.lights[0].intensity = 30.0f;
+    settings.lights[0].range = 9.0f;
+
+    const auto render = [&]() {
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+        return target.readPixels();
+    };
+
+    // Warmlauf, damit der erste Frame nicht in die Messung einfließt.
+    render();
+    const Image open = render();
+
+    glow.setCastsShadow(true);
+    const Image blocked = render();
+
+    const auto luminance = [](const Image& image, const i32 x, const i32 y) {
+        const auto pixel = image.getPixel(x, y);
+        return static_cast<i32>(pixel[0]) + pixel[1] + pixel[2];
+    };
+
+    i32 darkened = 0;
+    for (i32 y = size / 2; y < size; ++y) {
+        for (i32 x = 0; x < size; ++x) {
+            if (luminance(open, x, y) - luminance(blocked, x, y) > 100) ++darkened;
+        }
+    }
+
+    INFO("Durch das Material verdunkelte Pixel: " << darkened);
+    REQUIRE(darkened > 1500);
+}
+
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
     Batch3d batch;
     BeginBatch3d(&batch);

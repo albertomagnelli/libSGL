@@ -189,6 +189,12 @@ struct ShadowTarget3d {
     i32 height{0};
 };
 
+struct PointShadowTarget3d {
+    u32 cube{0};
+    u32 fbo{0};
+    i32 size{0};
+};
+
 struct Bindless3d {
     bool available{false};
 
@@ -236,6 +242,7 @@ struct Render3dDevice {
     Shader lighting;
     Shader lightingMsaa;
     Shader shadow;
+    Shader pointShadow;
     Shader tonemap;
     Shader cull;
     Shader finalize;
@@ -243,6 +250,9 @@ struct Render3dDevice {
     RenderTarget3d hdr;
     GBuffer3d     gbuffer;
     ShadowTarget3d shadows[3];
+    std::array<PointShadowTarget3d, kMaxPointShadowLights> pointShadows{};
+    u32 pointShadowFallback{0};
+    u32 pointShadowActive{0};
 
     FrameBuffers3d buffers;
     u32 emptyVao{0};
@@ -260,6 +270,7 @@ struct CommandGroup {
     Batch3d::MaterialOverride overrideMaterial{};
     u32                  firstCommand{0};
     u32                  commandCount{0};
+    bool                 castsShadow{true};
     MaterialBinding      binding{};
 };
 
@@ -467,6 +478,58 @@ float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
     if (cascade == 1) return Pcf(uShadowMap1, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap1, 0)));
     return Pcf(uShadowMap2, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap2, 0)));
 }
+
+layout(binding = 14) uniform samplerCubeShadow uPointShadow0;
+layout(binding = 15) uniform samplerCubeShadow uPointShadow1;
+layout(binding = 16) uniform samplerCubeShadow uPointShadow2;
+layout(binding = 17) uniform samplerCubeShadow uPointShadow3;
+layout(binding = 18) uniform samplerCubeShadow uPointShadow4;
+layout(binding = 19) uniform samplerCubeShadow uPointShadow5;
+layout(binding = 20) uniform samplerCubeShadow uPointShadow6;
+layout(binding = 21) uniform samplerCubeShadow uPointShadow7;
+uniform vec4 uPointShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = Winkel-Offset
+
+float PointShadowTap(const int slot, const vec3 direction, const float reference) {
+    if (slot == 0) return texture(uPointShadow0, vec4(direction, reference));
+    if (slot == 1) return texture(uPointShadow1, vec4(direction, reference));
+    if (slot == 2) return texture(uPointShadow2, vec4(direction, reference));
+    if (slot == 3) return texture(uPointShadow3, vec4(direction, reference));
+    if (slot == 4) return texture(uPointShadow4, vec4(direction, reference));
+    if (slot == 5) return texture(uPointShadow5, vec4(direction, reference));
+    if (slot == 6) return texture(uPointShadow6, vec4(direction, reference));
+    if (slot == 7) return texture(uPointShadow7, vec4(direction, reference));
+    return 1.0;
+}
+
+float PointShadowFactor(const int lightIndex, const vec3 worldPosition, const vec3 normal) {
+    const int slot = int(uLights.uLightSpot[lightIndex].z);
+    if (slot < 0) return 1.0;
+
+    const vec3 lightPosition = uLights.uLightPositionType[lightIndex].xyz;
+    const float range = max(uLights.uLightDirectionRange[lightIndex].w, 1e-4);
+    const vec3 offset = worldPosition + normal * uPointShadowParams.y - lightPosition;
+    const float distance = length(offset);
+    const float reference = distance / range - uPointShadowParams.x;
+    if (reference <= 0.0) return 1.0;
+
+    const vec3 direction = offset / max(distance, 1e-5);
+    const float radius = uPointShadowParams.z;
+    if (radius <= 0.0) return PointShadowTap(slot, direction, reference);
+
+    const vec3 tangent = normalize(cross(
+        abs(direction.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), direction));
+    const vec3 bitangent = cross(direction, tangent);
+
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const vec3 sampleDirection =
+                normalize(direction + (tangent * float(x) + bitangent * float(y)) * radius);
+            sum += PointShadowTap(slot, sampleDirection, reference);
+        }
+    }
+    return sum / 9.0;
+}
 )";
 
 const char* const kBindlessMaterial = R"(
@@ -568,11 +631,11 @@ void main() {
         const vec3 L = LightVector(i, vWorldPos, radiance);
         if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
 
-        float shadow = 1.0;
         if (i == uLights.uShadowLightIndex) {
-            shadow = ShadowFactor(vWorldPos, N);
+            radiance *= ShadowFactor(vWorldPos, N);
+        } else {
+            radiance *= PointShadowFactor(i, vWorldPos, N);
         }
-        radiance *= shadow;
 
         if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoSample.rgb);
         else if (uShading == 1) color += ShadePhong(N, V, L, radiance, albedoSample.rgb);
@@ -682,11 +745,11 @@ void main() {
         const vec3 L = LightVector(i, world.xyz, radiance);
         if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
 
-        float shadow = 1.0;
         if (i == uLights.uShadowLightIndex) {
-            shadow = ShadowFactor(world.xyz, N);
+            radiance *= ShadowFactor(world.xyz, N);
+        } else {
+            radiance *= PointShadowFactor(i, world.xyz, N);
         }
-        radiance *= shadow;
 
         if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoMetallic.rgb);
         else if (uShading == 1) color += ShadePhong(N, V, L, radiance, albedoMetallic.rgb);
@@ -736,6 +799,42 @@ void main() {
 
 const char* const kShadowFragment = R"(
 void main() {}
+)";
+
+const char* const kPointShadowVertex = R"(
+layout(location = 0) in vec3 aPosition;
+
+layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
+layout(std430, binding = 3) readonly buffer VisibleIndices { uint uVisibleIndices[]; };
+layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; };
+
+uniform mat4 uViewProjection;
+uniform uint uCommandIndex;
+
+out vec3 vWorldPosition;
+
+void main() {
+    const uint instanceIndex =
+        uVisibleIndices[uCommandInfo[uCommandIndex].z + uint(gl_InstanceID)];
+    const vec4 world = uInstanceMatrices[instanceIndex] * vec4(aPosition, 1.0);
+    vWorldPosition = world.xyz;
+    gl_Position = uViewProjection * world;
+}
+)";
+
+const char* const kPointShadowFragment = R"(
+in vec3 vWorldPosition;
+
+uniform vec3  uLightPosition;
+uniform float uRange;
+
+void main() {
+    // Lineare Tiefe (Distanz / Reichweite): Der Haupt-Shader vergleicht mit
+    // demselben Massstab und ist damit unabhaengig von der perspektivischen
+    // Tiefenverteilung.
+    gl_FragDepth = clamp(length(vWorldPosition - uLightPosition) / max(uRange, 1e-4),
+                         0.0, 1.0);
+}
 )";
 
 const char* const kCullCompute = R"(
@@ -1256,6 +1355,54 @@ void EnsureShadowTarget(ShadowTarget3d& target, const i32 resolution) {
     target.height = resolution;
 }
 
+void EnsurePointShadowTarget(PointShadowTarget3d& target, const i32 size) {
+    if (target.cube != 0 && target.size == size) return;
+
+    if (target.cube != 0) glDeleteTextures(1, &target.cube);
+    if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+    target = {};
+
+    glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &target.cube);
+    glTextureStorage2D(target.cube, 1, GL_DEPTH_COMPONENT24, size, size);
+    glTextureParameteri(target.cube, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(target.cube, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(target.cube, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.cube, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.cube, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.cube, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
+    glTextureParameteri(target.cube, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+    glCreateFramebuffers(1, &target.fbo);
+    glNamedFramebufferTextureLayer(target.fbo, GL_DEPTH_ATTACHMENT, target.cube, 0, 0);
+    glNamedFramebufferDrawBuffer(target.fbo, GL_NONE);
+    glNamedFramebufferReadBuffer(target.fbo, GL_NONE);
+
+    if (!FramebufferComplete(target.fbo)) {
+        SLOGW << "Render3d: Punktlicht-Schattenziel unvollstaendig";
+        glDeleteTextures(1, &target.cube);
+        glDeleteFramebuffers(1, &target.fbo);
+        target = {};
+        return;
+    }
+
+    target.size = size;
+}
+
+void CreatePointShadowFallback(Render3dDevice& device) {
+    glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &device.pointShadowFallback);
+    glTextureStorage2D(device.pointShadowFallback, 1, GL_DEPTH_COMPONENT24, 1, 1);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
+    glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+    const f32 one = 1.0f;
+    glClearTexImage(device.pointShadowFallback, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &one);
+}
+
 Render3dDevice* DeviceForCurrentContext() {
     Window* window = GetCurrentWindow();
     if (window == nullptr || glCreateTextures == nullptr) {
@@ -1275,6 +1422,7 @@ Render3dDevice* DeviceForCurrentContext() {
     LoadBindless(device->bindless);
     device->bindlessActive = device->bindless.available;
     EnsureSharedTextures(*device);
+    CreatePointShadowFallback(*device);
 
     if (device->bindless.available) {
         device->whiteHandle = HandleFor(*device, device->white);
@@ -1417,6 +1565,7 @@ void BuildFrameData(Render3dDevice& device, const Batch3d& batch, FrameData& fra
         CommandGroup group;
         group.mesh = first->mesh;
         group.material = first->material;
+        group.castsShadow = first->material == nullptr || first->material->castsShadow();
         if (first->material == nullptr) group.overrideMaterial = first->overrideMaterial;
         group.firstCommand = commandIndex;
         group.commandCount = 1;
@@ -1662,6 +1811,15 @@ void EnsureShaders(Render3dDevice& device) {
         device.shadow = Shader::FromSource(source);
     }
 
+    if (!device.pointShadow.isValid()) {
+        std::string source;
+        source += "#pragma stage vertex\n";
+        source += kPointShadowVertex;
+        source += "\n#pragma stage fragment\n";
+        source += kPointShadowFragment;
+        device.pointShadow = Shader::FromSource(source);
+    }
+
     if (!device.tonemap.isValid()) {
         std::string source;
         source += "#pragma stage vertex\n";
@@ -1679,7 +1837,9 @@ void EnsureShaders(Render3dDevice& device) {
     }
 }
 
-void UploadLights(Render3dDevice& device, const Render3dSettings& settings) {
+void UploadLights(Render3dDevice& device, const Render3dSettings& settings,
+                  const std::array<u32, kMaxPointShadowLights>& pointShadowLights,
+                  const u32 pointShadowCount) {
     FrameBuffers3d& buffers = device.buffers;
 
     LightBlock block{};
@@ -1691,7 +1851,7 @@ void UploadLights(Render3dDevice& device, const Render3dSettings& settings) {
     block.positionType[0] = vec4(0.0f);
     block.directionRange[0] = vec4(shadowDirection, 0.0f);
     block.colorIntensity[0] = vec4(settings.shadowLight.color, settings.shadowLight.intensity);
-    block.spot[0] = vec4(0.0f);
+    block.spot[0] = vec4(0.0f, 0.0f, -1.0f, 0.0f);  // kein Cube-Schatten
 
     const u32 extra = std::min<u32>(settings.lightCount, 16);
     for (u32 i = 0; i < extra; ++i) {
@@ -1701,11 +1861,19 @@ void UploadLights(Render3dDevice& device, const Render3dSettings& settings) {
                                    ? glm::normalize(light.direction)
                                    : vec3(0.0f, -1.0f, 0.0f);
 
+        f32 shadowSlot = -1.0f;
+        for (u32 slot = 0; slot < pointShadowCount; ++slot) {
+            if (pointShadowLights[slot] == i) {
+                shadowSlot = static_cast<f32>(slot);
+                break;
+            }
+        }
+
         block.positionType[index] = vec4(light.position, static_cast<f32>(light.type));
         block.directionRange[index] = vec4(direction, light.range);
         block.colorIntensity[index] = vec4(light.color, light.intensity);
         block.spot[index] = vec4(std::cos(glm::radians(light.innerConeDegrees)),
-                                 std::cos(glm::radians(light.outerConeDegrees)), 0.0f, 0.0f);
+                                 std::cos(glm::radians(light.outerConeDegrees)), shadowSlot, 0.0f);
     }
 
     block.lightCount = static_cast<i32>(1 + extra);
@@ -1749,6 +1917,24 @@ void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
 void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
     for (u32 i = 0; i < 3; ++i) {
         glBindTextureUnit(6 + i, i < shadow.count ? device.shadows[i].depth : 0);
+    }
+}
+
+void ApplyPointShadowUniforms(Shader& shader, const Render3dSettings& settings) {
+    const f32 radius =
+        settings.pointShadows.pcfKernel >= 3
+            ? 2.0f / static_cast<f32>(std::max<u32>(settings.pointShadows.resolution, 1))
+            : 0.0f;
+    shader.setUniform("uPointShadowParams",
+                      vec4(settings.pointShadows.depthBias, settings.pointShadows.normalBias,
+                           radius, 0.0f));
+}
+
+void BindPointShadowMaps(Render3dDevice& device) {
+    for (u32 i = 0; i < kMaxPointShadowLights; ++i) {
+        glBindTextureUnit(14 + i, i < device.pointShadowActive
+                                       ? device.pointShadows[i].cube
+                                       : device.pointShadowFallback);
     }
 }
 
@@ -1886,6 +2072,7 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     glBindVertexArray(device.pool.vao);
 
     for (const CommandGroup& group : frame.groups) {
+        if (!group.castsShadow) continue;
         const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
         if (command.instanceCount == 0 || command.indexCount == 0) continue;
 
@@ -1896,6 +2083,81 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     glBindVertexArray(0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     stats.shadowCascades = shadow.count;
+}
+
+void RenderPointShadowPass(
+    Render3dDevice& device, FrameData& frame, const Render3dSettings& settings,
+    const std::array<u32, kMaxPointShadowLights>& lights, const u32 count,
+    const bool useGpu, Render3dStats& stats) {
+    if (count == 0) return;
+
+    Shader& shader = device.pointShadow;
+    if (!shader.isValid()) return;
+
+    const i32 size =
+        static_cast<i32>(std::clamp<u32>(settings.pointShadows.resolution, 64u, 2048u));
+    constexpr f32 nearPlane = 0.05f;
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    shader.use();
+    BindFrameBuffers(device.buffers);
+
+    const std::array<vec3, 6> faceDirections = {
+        vec3(1.0f, 0.0f, 0.0f),  vec3(-1.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f),
+        vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f),  vec3(0.0f, 0.0f, -1.0f)};
+    const std::array<vec3, 6> faceUps = {
+        vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f),
+        vec3(0.0f, 0.0f, -1.0f), vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, -1.0f, 0.0f)};
+
+    for (u32 slot = 0; slot < count; ++slot) {
+        EnsurePointShadowTarget(device.pointShadows[slot], size);
+        PointShadowTarget3d& target = device.pointShadows[slot];
+        if (target.cube == 0) continue;
+
+        const Light3d& light = settings.lights[lights[slot]];
+        const f32 farPlane = std::max(light.range, nearPlane + 0.1f);
+        const mat4 projection =
+            glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        glViewport(0, 0, size, size);
+
+        shader.use();
+        shader.setUniform("uLightPosition", light.position);
+        shader.setUniform("uRange", farPlane);
+
+        for (u32 face = 0; face < 6; ++face) {
+            glNamedFramebufferTextureLayer(target.fbo, GL_DEPTH_ATTACHMENT, target.cube, 0,
+                                           static_cast<GLint>(face));
+            glClear(GL_DEPTH_BUFFER_BIT);
+
+            const mat4 view = glm::lookAt(light.position,
+                                          light.position + faceDirections[face],
+                                          faceUps[face]);
+            const mat4 viewProjection = projection * view;
+            shader.setUniform("uViewProjection", viewProjection);
+
+            Cull(device, frame, Frustum::FromViewProjection(viewProjection),
+                 settings.frustumCulling, useGpu, stats);
+            shader.use();
+
+            glBindVertexArray(device.pool.vao);
+            for (const CommandGroup& group : frame.groups) {
+                if (!group.castsShadow) continue;
+                const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
+                if (command.instanceCount == 0 || command.indexCount == 0) continue;
+                shader.setUniform("uCommandIndex", group.firstCommand);
+                DrawIndirect(device.buffers, group.firstCommand, 1);
+            }
+            glBindVertexArray(0);
+        }
+    }
 }
 
 void BindClassicMaterial(Shader& shader, Render3dDevice& device,
@@ -1952,10 +2214,12 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     shader.setUniform("uCameraPosition", cameraPosition);
     shader.setUniform("uShading", static_cast<i32>(settings.shading));
     ApplyShadowUniforms(shader, shadow);
+    ApplyPointShadowUniforms(shader, settings);
 
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, device.buffers.lightUbo);
     BindFrameBuffers(device.buffers);
     BindShadowMaps(device, shadow);
+    BindPointShadowMaps(device);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -2062,6 +2326,7 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
                       vec4(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
                            settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f));
     ApplyShadowUniforms(shader, shadow);
+    ApplyPointShadowUniforms(shader, settings);
 
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, device.buffers.lightUbo);
 
@@ -2075,6 +2340,7 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     shader.setUniform("uDepth", 12);
 
     BindShadowMaps(device, shadow);
+    BindPointShadowMaps(device);
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -2187,7 +2453,19 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
         }
     }
 
-    UploadLights(*device, settings);
+    std::array<u32, kMaxPointShadowLights> pointShadowLights{};
+    u32 pointShadowCount = 0;
+    if (settings.pointShadows.enabled) {
+        const u32 candidates = std::min<u32>(settings.lightCount, 16);
+        for (u32 i = 0; i < candidates && pointShadowCount < kMaxPointShadowLights; ++i) {
+            const Light3d& light = settings.lights[i];
+            if (!light.castsShadow || light.type == LightType::Directional) continue;
+            pointShadowLights[pointShadowCount++] = i;
+        }
+    }
+    device->pointShadowActive = pointShadowCount;
+
+    UploadLights(*device, settings, pointShadowLights, pointShadowCount);
 
     ShadowUniforms shadow;
     if (settings.shadows.mode != ShadowMode::None) {
@@ -2204,6 +2482,9 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
         }
     }
 
+    RenderPointShadowPass(*device, frame, settings, pointShadowLights, pointShadowCount,
+                          settings.gpuCulling, stats);
+
     const bool useGpu = settings.gpuCulling && settings.frustumCulling;
     const bool culling = settings.frustumCulling;
 
@@ -2217,6 +2498,7 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
 
     stats.instances = frame.instanceMatrices.size();
     stats.lights = 1 + std::min<u32>(settings.lightCount, 16);
+    stats.pointShadows = pointShadowCount;
     stats.samples = static_cast<u32>(device->hdr.samples);
 
     ResolveHdrTarget(*device);

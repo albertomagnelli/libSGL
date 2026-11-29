@@ -61,7 +61,7 @@ void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
-    SampleCount msaa = SampleCount::One;
+    auto msaa = SampleCount::One;
     bool deferred = false;
     for (i32 i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {

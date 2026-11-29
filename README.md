@@ -261,7 +261,7 @@ einzelnes PNG.
 `sgl_example_3d_primitives` stellt alle prozeduralen Primitive nebeneinander
 oder einzeln dar (`all`, `cube`, `sphere`, ... als Argument) und eignet sich zum
 Prüfen der Geometrie. `sgl_example_3d_point_lights` zeigt acht farbige
-Punktlichter ohne Directional Light und ohne Schatten.
+Punktlichter ohne Directional Light, inklusive Cube-Shadow-Maps pro Licht.
 
 ```bash
 ./build/examples/3d/sgl_example_3d_scratch
