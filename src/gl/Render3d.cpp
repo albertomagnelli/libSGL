@@ -719,7 +719,7 @@ void main() {}
 const char* const kCullCompute = R"(
 layout(local_size_x = 64) in;
 
-layout(std140, binding = 2) uniform FrustumBlock { vec4 uPlanes[6]; };
+layout(std140, binding = 10) uniform FrustumBlock { vec4 uPlanes[6]; };
 
 layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
 layout(std430, binding = 2) readonly buffer InstanceCommands { uint uInstanceCommands[]; };
@@ -1443,7 +1443,7 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
 
     glUseProgram(device.cull.getId());
 
-    glBindBufferBase(GL_UNIFORM_BUFFER, 2, buffers.frustumUbo);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 10, buffers.frustumUbo);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers.instanceMatrices);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, buffers.instanceCommands);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, buffers.boundsMin);
@@ -1463,6 +1463,10 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
     glDispatchCompute(static_cast<GLuint>((frame.commands.size() + 63) / 64), 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT |
                     GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+
+    // Der Command-Buffer darf nicht gleichzeitig als SSBO gebunden bleiben,
+    // waehrend er als GL_DRAW_INDIRECT_BUFFER verwendet wird.
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, 0);
 
     // Statistik auf der CPU, damit kein Readback nötig ist.
     CullCpu(frame, frustum, stats);
@@ -1765,6 +1769,7 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     Render3dStats shadowStats;
     Cull(device, frame, Frustum::FromViewProjection(shadow.matrices[cascade]),
          settings.frustumCulling, useGpu, shadowStats);
+    shader.use();
 
     glBindVertexArray(device.pool.vao);
 
@@ -1848,6 +1853,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
 
     Cull(device, frame, Frustum::FromViewProjection(viewProjection),
          settings.frustumCulling, useGpu, stats);
+    shader.use();
 
     glBindVertexArray(device.pool.vao);
 
@@ -1897,6 +1903,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
 
     Cull(device, frame, Frustum::FromViewProjection(viewProjection), culling, useGpu,
          stats);
+    shader.use();
 
     glBindVertexArray(device.pool.vao);
 

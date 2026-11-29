@@ -205,6 +205,19 @@ TEST_CASE("Render3d GPU-Culling und Primitive", "[gl][render3d]") {
     REQUIRE(stats.instances == 5);
     REQUIRE(stats.visible >= 4);
     REQUIRE(stats.culled >= 1);
+
+    const Image image = target.readPixels();
+    i32 bright = 0;
+    for (i32 y = 0; y < 160; ++y) {
+        for (i32 x = 0; x < 160; ++x) {
+            const std::array<u8, 4> pixel = image.getPixel(x, y);
+            const i32 diff = std::abs(static_cast<i32>(pixel[0]) - 77) +
+                             std::abs(static_cast<i32>(pixel[1]) - 84) +
+                             std::abs(static_cast<i32>(pixel[2]) - 94);
+            if (diff > 30) ++bright;
+        }
+    }
+    REQUIRE(bright > 100);
 }
 
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
