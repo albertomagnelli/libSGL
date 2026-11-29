@@ -74,7 +74,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   `BeginRender2d`/`EndRender2d`); die Tiefe ergibt sich automatisch aus der
   Zeichenreihenfolge, gezeichnet wird mit `glMultiDrawElements`. Text zeichnet
   `DrawText` wahlweise als `Font2d`-Mesh (Default, scharf) oder als
-  Bitmap-/SDF-`Font`, auch gemischt mit Formen im selben Batch.
+  Bitmap-/SDF-`Font`, auch gemischt mit Formen im selben Batch. Splines:
+  `DrawBezierSpline` (kubisch, Kontrollpunkte ausserhalb der Kurve) und
+  `DrawCatmullRomSpline` (alle Punkte liegen auf der Kurve), Linienstärke
+  jeweils default 1.0.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve

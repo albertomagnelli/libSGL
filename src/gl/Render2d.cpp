@@ -565,6 +565,88 @@ void AddPolyline(const std::span<const vec2> points, const f32 thickness, const 
     }
 }
 
+vec2 CubicBezierPoint(const vec2 p0, const vec2 p1, const vec2 p2, const vec2 p3,
+                      const f32 t) {
+    const f32 u  = 1.0f - t;
+    const f32 uu = u * u;
+    const f32 tt = t * t;
+
+    return (p0 * (uu * u)) + (p1 * (3.0f * uu * t)) + (p2 * (3.0f * u * tt)) +
+           (p3 * (tt * t));
+}
+
+i32 SplineSegmentCount(const i32 requested) {
+    return std::clamp(requested > 0 ? requested : 32, 2, 256);
+}
+
+void AppendCubicSamples(std::vector<vec2>& samples, const vec2 p0, const vec2 p1,
+                        const vec2 p2, const vec2 p3, const i32 segments) {
+    for (i32 i = 0; i < segments; ++i) {
+        const f32 t = static_cast<f32>(i) / static_cast<f32>(segments);
+        samples.push_back(CubicBezierPoint(p0, p1, p2, p3, t));
+    }
+}
+
+void AddBezierSpline(const std::span<const vec2> points, const f32 thickness,
+                     const Color color, const i32 segmentsPerCurve) {
+    if ((points.size() < 4) || ((points.size() - 1) % 3 != 0)) {
+        static bool warned = false;
+        if (!warned) {
+            SLOGW << "DrawBezierSpline: Punktzahl muss 1 + 3n sein "
+                     "(Start, K1, K2, Ende, ...)";
+            warned = true;
+        }
+        return;
+    }
+
+    const i32 segments = SplineSegmentCount(segmentsPerCurve);
+    const std::size_t curveCount = (points.size() - 1) / 3;
+
+    std::vector<vec2> samples;
+    samples.reserve((curveCount * static_cast<std::size_t>(segments)) + 1);
+
+    for (std::size_t i = 0; i + 3 < points.size(); i += 3) {
+        AppendCubicSamples(samples, points[i], points[i + 1], points[i + 2], points[i + 3],
+                           segments);
+    }
+    samples.push_back(points.back());
+
+    AddPolyline(std::span<const vec2>(samples), thickness, color);
+}
+
+void AddCatmullRomSpline(const std::span<const vec2> points, const f32 thickness,
+                         const Color color, const i32 segmentsPerCurve) {
+    if (points.size() < 2) return;
+
+    if (points.size() == 2) {
+        AddLine(points[0], points[1], thickness, color);
+        return;
+    }
+
+    const i32         segments = SplineSegmentCount(segmentsPerCurve);
+    const std::size_t count    = points.size();
+
+    std::vector<vec2> samples;
+    samples.reserve(((count - 1) * static_cast<std::size_t>(segments)) + 1);
+
+    for (std::size_t i = 0; i + 1 < count; ++i) {
+        // Gespiegelte Geisterpunkte an den Enden halten die Tangente stetig.
+        const vec2 p0 = (i > 0) ? points[i - 1] : ((points[0] * 2.0f) - points[1]);
+        const vec2 p1 = points[i];
+        const vec2 p2 = points[i + 1];
+        const vec2 p3 =
+            (i + 2 < count) ? points[i + 2] : ((points[count - 1] * 2.0f) - points[count - 2]);
+
+        const vec2 control1 = p1 + ((p2 - p0) / 6.0f);
+        const vec2 control2 = p2 - ((p3 - p1) / 6.0f);
+
+        AppendCubicSamples(samples, p1, control1, control2, p2, segments);
+    }
+    samples.push_back(points.back());
+
+    AddPolyline(std::span<const vec2>(samples), thickness, color);
+}
+
 void AddRectangle(const Rectangle rectangle, const Color color) {
     if ((rectangle.width <= 0.0f) || (rectangle.height <= 0.0f)) return;
 
@@ -1149,6 +1231,16 @@ void DrawLine(const vec2 from, const vec2 to, const Color color, const f32 thick
 
 void DrawPolyline(const std::span<const vec2> points, const Color color, const f32 thickness) {
     Collect([&] { AddPolyline(points, thickness, color); });
+}
+
+void DrawBezierSpline(const std::span<const vec2> points, const Color color,
+                      const f32 thickness, const i32 segmentsPerCurve) {
+    Collect([&] { AddBezierSpline(points, thickness, color, segmentsPerCurve); });
+}
+
+void DrawCatmullRomSpline(const std::span<const vec2> points, const Color color,
+                          const f32 thickness, const i32 segmentsPerCurve) {
+    Collect([&] { AddCatmullRomSpline(points, thickness, color, segmentsPerCurve); });
 }
 
 void DrawRectangleLines(const Rectangle rectangle, const Color color, const f32 thickness) {

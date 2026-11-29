@@ -52,6 +52,19 @@ auto main() -> i32 {
   DrawLine(vec2{80.0f, 650.0f}, vec2{1200.0f, 650.0f}, WHITE, 1.0f);
   DrawLine(vec2{80.0f, 670.0f}, vec2{1200.0f, 670.0f}, WHITE, 3.0f);
 
+  // Klassische Bezier-Kette: [Start, K1, K2, Ende].
+  const std::array<vec2, 4> bezier = {{
+      {640.0f, 170.0f}, {780.0f, 60.0f}, {1040.0f, 260.0f}, {1200.0f, 150.0f},
+  }};
+  DrawBezierSpline(std::span<const vec2>(bezier), Color{255, 90, 90, 255}, 3.0f);
+
+  // Catmull-Rom: alle Punkte liegen auf der Kurve.
+  const std::array<vec2, 6> catmull = {{
+      {700.0f, 700.0f}, {800.0f, 675.0f}, {900.0f, 710.0f},
+      {1000.0f, 675.0f}, {1100.0f, 700.0f}, {1180.0f, 690.0f},
+  }};
+  DrawCatmullRomSpline(std::span<const vec2>(catmull), Color{90, 255, 160, 255}, 3.0f);
+
   // Text mit dem Default-Font2d (scharfes Mesh aus den eingebetteten TTF-Daten).
   DrawText("Default-Font2d: scharfes Mesh", vec2{600.0f, 40.0f}, 28.0f, WHITE);
 

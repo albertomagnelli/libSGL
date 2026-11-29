@@ -742,3 +742,152 @@ TEST_CASE("DrawText ohne Batch und SetDefaultFont2d", "[gl][text]") {
     REQUIRE(GetDefaultFont2d() == before);
     REQUIRE(GetDefaultFont2d()->isValid());
 }
+
+TEST_CASE("Bezier- und Catmull-Rom-Splines zeichnen", "[gl][splines]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x >= 64);
+    REQUIRE(size.y >= 64);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    const auto readScreenPixel = [&](const i32 x, const i32 screenY) {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(x, size.y - 1 - screenY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        return pixel;
+    };
+
+    const auto countLitPixels = [&]() {
+        std::vector<u8> pixels(static_cast<std::size_t>(size.x) *
+                               static_cast<std::size_t>(size.y) * 4u);
+        gl::glReadPixels(0, 0, size.x, size.y, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+
+        i32 lit = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            if ((pixels[i] > 10) || (pixels[i + 1] > 10) || (pixels[i + 2] > 10)) ++lit;
+        }
+        return lit;
+    };
+
+    const auto renderBatch = [&](Batch2d& batch) {
+        EndBatch2d();
+        BeginRender2d(&batch);
+        EndRender2d();
+    };
+
+    // Klassisch: kollineare Kontrollpunkte ergeben eine gerade Linie.
+    {
+        const std::array<vec2, 4> points = {{
+            {4.0f, 16.0f}, {20.0f, 16.0f}, {44.0f, 16.0f}, {60.0f, 16.0f},
+        }};
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawBezierSpline(std::span<const vec2>(points), RED, 5.0f);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(32, 16);
+        REQUIRE(pixel[0] > 200);
+        REQUIRE(pixel[1] < 100);
+    }
+
+    // Catmull-Rom: die Kurve laeuft durch alle Eingabepunkte.
+    {
+        const std::array<vec2, 3> points = {{
+            {8.0f, 32.0f}, {32.0f, 8.0f}, {56.0f, 32.0f},
+        }};
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawCatmullRomSpline(std::span<const vec2>(points), GREEN, 5.0f);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(32, 8);
+        REQUIRE(pixel[1] > 150);
+        REQUIRE(pixel[0] < 100);
+    }
+
+    // Zwei Punkte bei Catmull-Rom: gerade Linie.
+    {
+        const std::array<vec2, 2> points = {{
+            {4.0f, 56.5f}, {60.0f, 56.5f},
+        }};
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawCatmullRomSpline(std::span<const vec2>(points), YELLOW, 3.0f);
+        REQUIRE(batch.getCommandCount() == 1);
+        renderBatch(batch);
+
+        const std::array<u8, 4> pixel = readScreenPixel(32, 56);
+        REQUIRE(pixel[0] > 200);
+        REQUIRE(pixel[1] > 200);
+    }
+
+    // Ungueltige Punktzahl: keine Commands, kein Draw.
+    {
+        const std::array<vec2, 5> points = {{
+            {4.0f, 8.0f}, {16.0f, 8.0f}, {28.0f, 8.0f}, {40.0f, 8.0f}, {52.0f, 8.0f},
+        }};
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawBezierSpline(std::span<const vec2>(points), WHITE);
+        EndBatch2d();
+        REQUIRE(batch.isEmpty());
+    }
+
+    // segmentsPerCurve = 0 nutzt den Default.
+    {
+        const std::array<vec2, 4> points = {{
+            {4.0f, 8.0f}, {20.0f, 48.0f}, {44.0f, 8.0f}, {60.0f, 48.0f},
+        }};
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawBezierSpline(std::span<const vec2>(points), WHITE, 1.0f, 0);
+        REQUIRE(batch.getCommandCount() == 1);
+        EndBatch2d();
+    }
+
+    // Dickere Linie deckt mehr Pixel ab.
+    {
+        const std::array<vec2, 4> points = {{
+            {4.0f, 50.0f}, {20.0f, 10.0f}, {44.0f, 60.0f}, {60.0f, 30.0f},
+        }};
+
+        Batch2d thin;
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        BeginBatch2d(&thin);
+        DrawBezierSpline(std::span<const vec2>(points), WHITE, 1.0f);
+        renderBatch(thin);
+        const i32 thinPixels = countLitPixels();
+
+        Batch2d thick;
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        BeginBatch2d(&thick);
+        DrawBezierSpline(std::span<const vec2>(points), WHITE, 5.0f);
+        renderBatch(thick);
+        const i32 thickPixels = countLitPixels();
+
+        REQUIRE(thinPixels > 0);
+        REQUIRE(thickPixels > thinPixels);
+    }
+}

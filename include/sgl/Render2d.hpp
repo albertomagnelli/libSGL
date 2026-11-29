@@ -142,6 +142,17 @@ void DrawPolygon(std::span<const vec2> outline, std::span<const std::span<const 
 void DrawLine(vec2 from, vec2 to, Color color, f32 thickness = 1.0f);
 void DrawPolyline(std::span<const vec2> points, Color color, f32 thickness = 1.0f);
 
+// Klassische kubische Bezier-Kette: 1 + 3n Punkte
+// [Start, K1, K2, Ende, K1, K2, Ende, ...]. Die Kontrollpunkte liegen
+// ausserhalb der Kurve.
+void DrawBezierSpline(std::span<const vec2> points, Color color, f32 thickness = 1.0f,
+                      i32 segmentsPerCurve = 32);
+
+// Catmull-Rom-Spline: alle Punkte liegen auf der Kurve. Die virtuellen
+// Bezier-Kontrollpunkte werden intern berechnet.
+void DrawCatmullRomSpline(std::span<const vec2> points, Color color, f32 thickness = 1.0f,
+                          i32 segmentsPerCurve = 32);
+
 void DrawRectangleLines(Rectangle rectangle, Color color, f32 thickness = 1.0f);
 void DrawCircleLines(vec2 center, f32 radius, Color color, f32 thickness = 1.0f);
 void DrawEllipseLines(vec2 center, f32 radiusX, f32 radiusY, Color color, f32 thickness = 1.0f);
