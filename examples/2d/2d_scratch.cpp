@@ -16,7 +16,6 @@ auto main() -> i32 {
   glClearColor(0.4f, 0.6f, 0.8f, 1.0f);
 
   Batch2d  batch;
-  Render2d renderer(&batch);
 
   const std::array<vec2, 6> concave = {{
       {420.0f, 120.0f}, {620.0f, 120.0f}, {620.0f, 220.0f},
@@ -32,6 +31,7 @@ auto main() -> i32 {
 
   // Prozedurale Textur fuer DrawTexture/DrawSprite. Textur und Sprite muessen
   // bis zum Rendern des Batches am Leben bleiben.
+
   Image spriteImage(96, 96, ImageFormat::Rgba);
   for (i32 y = 0; y < 96; ++y) {
     for (i32 x = 0; x < 96; ++x) {
@@ -76,7 +76,7 @@ auto main() -> i32 {
   DrawLine(vec2{80.0f, 670.0f}, vec2{1200.0f, 670.0f}, WHITE, 3.0f);
 
   // Klassische Bezier-Kette: [Start, K1, K2, Ende].
-  const std::array<vec2, 4> bezier = {{
+  constexpr std::array<vec2, 4> bezier = {{
       {640.0f, 170.0f}, {780.0f, 60.0f}, {1040.0f, 260.0f}, {1200.0f, 150.0f},
   }};
   DrawBezierSpline(std::span<const vec2>(bezier), Color{255, 90, 90, 255}, 3.0f);
