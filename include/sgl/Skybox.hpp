@@ -71,10 +71,19 @@ private:
     bool loadFace(i32 index, const std::string& path);
     bool finish();
 
-    u32 m_texture{0};
-    u32 m_vertexArray{0};
-    u32 m_shader{0};
-    i32 m_size{0};
+    struct Uniforms {
+        i32 inverseViewProjection{-1};
+        i32 cameraPosition{-1};
+        i32 brightness{-1};
+        i32 hdrOutput{-1};
+        i32 cubeMap{-1};
+    };
+
+    u32      m_texture{0};
+    u32      m_vertexArray{0};
+    u32      m_shader{0};
+    Uniforms m_uniforms{};
+    i32      m_size{0};
     i32 m_loadedFaces{0};
     f32 m_brightness{1.0f};
     bool m_hdrOutput{true};

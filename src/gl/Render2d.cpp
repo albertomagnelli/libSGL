@@ -165,9 +165,11 @@ struct FontTexture {
 struct Render2dDevice {
     u64    contextId{0};
     Shader shader;
-    u32    vertexArray{};
-    u32    vertexBuffer{};
-    u32    indexBuffer{};
+    u32         vertexArray{};
+    u32         vertexBuffer{};
+    u32         indexBuffer{};
+    std::size_t vertexCapacity{0};
+    std::size_t indexCapacity{0};
     std::unordered_map<const Font*, FontTexture> fontTextures;
 };
 
@@ -1046,13 +1048,26 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     const std::size_t vertexCount = detail::Batch2dAccess::VertexCount(batch);
     const std::size_t indexCount  = detail::Batch2dAccess::IndexCount(batch);
 
-    glNamedBufferData(device->vertexBuffer,
-                      static_cast<GLsizeiptr>(vertexCount *
-                                              detail::Batch2dAccess::VertexStride()),
-                      detail::Batch2dAccess::VertexData(batch), GL_DYNAMIC_DRAW);
-    glNamedBufferData(device->indexBuffer,
-                      static_cast<GLsizeiptr>(indexCount * sizeof(u32)),
-                      detail::Batch2dAccess::IndexData(batch), GL_DYNAMIC_DRAW);
+    const std::size_t vertexBytes = vertexCount * detail::Batch2dAccess::VertexStride();
+    const std::size_t indexBytes  = indexCount * sizeof(u32);
+
+    if (device->vertexCapacity >= vertexBytes) {
+        glNamedBufferSubData(device->vertexBuffer, 0, static_cast<GLsizeiptr>(vertexBytes),
+                             detail::Batch2dAccess::VertexData(batch));
+    } else {
+        glNamedBufferData(device->vertexBuffer, static_cast<GLsizeiptr>(vertexBytes),
+                          detail::Batch2dAccess::VertexData(batch), GL_DYNAMIC_DRAW);
+        device->vertexCapacity = vertexBytes;
+    }
+
+    if (device->indexCapacity >= indexBytes) {
+        glNamedBufferSubData(device->indexBuffer, 0, static_cast<GLsizeiptr>(indexBytes),
+                             detail::Batch2dAccess::IndexData(batch));
+    } else {
+        glNamedBufferData(device->indexBuffer, static_cast<GLsizeiptr>(indexBytes),
+                          detail::Batch2dAccess::IndexData(batch), GL_DYNAMIC_DRAW);
+        device->indexCapacity = indexBytes;
+    }
 
     const Shader& shader = device->shader;
     shader.use();
