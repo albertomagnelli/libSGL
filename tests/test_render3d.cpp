@@ -1,5 +1,6 @@
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -223,6 +225,120 @@ TEST_CASE("Render3d GPU-Culling und Primitive", "[gl][render3d]") {
         }
     }
     REQUIRE(bright > 100);
+}
+
+TEST_CASE("Render3d zeichnet jedes Mesh an seinem Index-Offset", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 240;
+    constexpr i32 halfWindow = 16;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 0.0f, 6.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    const auto render = [&](Batch3d& batch) {
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+        return target.readPixels();
+    };
+
+    // Die Hintergrundfarbe wird aus einer freien Ecke des Bildes genommen,
+    // damit die Prüfung unabhängig von Clear-Farbe und Tonemapping ist.
+    const auto maskOf = [&](const Image& image, const i32 centerX) {
+        const auto base = image.getPixel(2, 2);
+        std::vector<u8> mask;
+        mask.reserve(static_cast<std::size_t>((halfWindow * 2 + 1) * (halfWindow * 2 + 1)));
+        for (i32 y = size / 2 - halfWindow; y <= size / 2 + halfWindow; ++y) {
+            for (i32 x = centerX - halfWindow; x <= centerX + halfWindow; ++x) {
+                const auto pixel = image.getPixel(x, y);
+                const i32 diff = std::abs(static_cast<i32>(pixel[0]) - base[0]) +
+                                 std::abs(static_cast<i32>(pixel[1]) - base[1]) +
+                                 std::abs(static_cast<i32>(pixel[2]) - base[2]);
+                mask.push_back(diff > 60 ? 1 : 0);
+            }
+        }
+        return mask;
+    };
+
+    // Halbe Sichtbreite in Weltkoordinaten bei z = 0.
+    const f32 halfWidth = std::tan(glm::radians(45.0f) * 0.5f) * 6.0f;
+    const auto centerX = [&](const f32 worldX) {
+        return static_cast<i32>(static_cast<f32>(size) * 0.5f +
+                                worldX / halfWidth * static_cast<f32>(size) * 0.5f);
+    };
+
+    constexpr std::array<f32, 3> positions = {-1.6f, 0.0f, 1.6f};
+
+    const auto drawPrimitive = [](const i32 index, const vec3 position) {
+        switch (index) {
+            case 0:
+                DrawCube(glm::translate(mat4(1.0f), position), Color{240, 80, 80, 255});
+                break;
+            case 1:
+                DrawSphere(glm::translate(mat4(1.0f), position), Color{80, 240, 80, 255},
+                           24, 12);
+                break;
+            default:
+                DrawCone(glm::translate(mat4(1.0f), position), Color{80, 80, 240, 255}, 24);
+                break;
+        }
+    };
+
+    // Silhouette jedes Primitivs einzeln als Referenz.
+    std::array<std::vector<u8>, 3> reference;
+    for (i32 i = 0; i < 3; ++i) {
+        Batch3d single;
+        BeginBatch3d(&single);
+        drawPrimitive(i, vec3(positions[i], 0.0f, 0.0f));
+        EndBatch3d();
+        const Image image = render(single);
+        reference[i] = maskOf(image, centerX(positions[i]));
+        REQUIRE(std::count(reference[i].begin(), reference[i].end(), 1) > 150);
+    }
+
+    Batch3d scene;
+    BeginBatch3d(&scene);
+    for (i32 i = 0; i < 3; ++i) drawPrimitive(i, vec3(positions[i], 0.0f, 0.0f));
+    EndBatch3d();
+
+    const Image image = render(scene);
+
+    for (i32 i = 0; i < 3; ++i) {
+        const std::vector<u8> mask = maskOf(image, centerX(positions[i]));
+        const i32 expected = static_cast<i32>(std::count(reference[i].begin(),
+                                                         reference[i].end(), 1));
+        i32 hit = 0;
+        i32 extra = 0;
+        for (std::size_t p = 0; p < mask.size(); ++p) {
+            if (mask[p] != 0 && reference[i][p] != 0) ++hit;
+            if (mask[p] != 0 && reference[i][p] == 0) ++extra;
+        }
+        INFO("Primitiv " << i << ": erwartet " << expected << ", getroffen " << hit
+                         << ", zusaetzlich " << extra);
+        REQUIRE(hit >= expected * 4 / 5);
+        REQUIRE(extra <= expected / 2 + 20);
+    }
 }
 
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {

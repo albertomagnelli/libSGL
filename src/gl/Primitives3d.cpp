@@ -253,13 +253,15 @@ Mesh BuildPyramid() {
     for (u32 i = 0; i < 4; ++i) {
         const vec3 a = base[i];
         const vec3 b = base[(i + 1) % 4];
-        const vec3 normal = SafeNormalize(glm::cross(b - a, apex - a));
+        // Der Basisring läuft von oben gesehen im Uhrzeigersinn, deshalb
+        // ergibt (apex - a) x (b - a) die nach außen zeigende Normale.
+        const vec3 normal = SafeNormalize(glm::cross(apex - a, b - a));
 
         const u32 start = static_cast<u32>(mesh.getVertices().size());
         AddVertex(mesh, a, normal, {0.0f, 0.0f});
         AddVertex(mesh, b, normal, {1.0f, 0.0f});
         AddVertex(mesh, apex, normal, {0.5f, 1.0f});
-        AddTriangle(mesh, start + 0, start + 1, start + 2);
+        AddTriangle(mesh, start + 0, start + 2, start + 1);
     }
 
     AddQuad(mesh, base[3], base[2], base[1], base[0], {0, -1, 0}, {1, 0, 0});

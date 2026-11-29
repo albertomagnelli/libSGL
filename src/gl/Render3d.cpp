@@ -91,7 +91,7 @@ bool     g_warnedNoCollection = false;
 // ─── GPU-Ressourcen ─────────────────────────────────────────────────────────
 
 struct MeshEntry3d {
-    u64         firstIndexBytes{0};
+    u32         firstIndex{0};
     u32         indexCount{0};
     i32         baseVertex{0};
     Aabb        bounds{};
@@ -968,7 +968,7 @@ void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes) {
         indices.insert(indices.end(), mesh->getIndices().begin(), mesh->getIndices().end());
 
         MeshEntry3d entry;
-        entry.firstIndexBytes = static_cast<u64>(indexOffset) * sizeof(u32);
+        entry.firstIndex = indexOffset;
         entry.indexCount = static_cast<u32>(mesh->getIndices().size());
         entry.baseVertex = static_cast<i32>(vertexOffset);
         entry.bounds = MeshBounds(*mesh);
@@ -1348,7 +1348,7 @@ void BuildFrameData(Render3dDevice& device, const Batch3d& batch, FrameData& fra
         DrawElementsIndirectCommand command;
         command.indexCount = entry.indexCount;
         command.instanceCount = instanceCount;
-        command.firstIndex = static_cast<u32>(entry.firstIndexBytes);
+        command.firstIndex = entry.firstIndex;
         command.baseVertex = entry.baseVertex;
         command.baseInstance = commandIndex;
         frame.commands.push_back(command);
