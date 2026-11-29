@@ -45,10 +45,13 @@ SampleCount SampleCountFromInt(const i32 value) {
     }
 }
 
-void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
-                 const char* status) {
-    BeginRender3d(&batch, settings);
-    EndRender3d();
+void RenderScene(Batch3d& ground, Batch3d& cube, const Render3dSettings& settings,
+                 Batch2d& ui, const char* status) {
+    // Zwei Batches in einem Frame: gemeinsame Tiefe, Schatten und Beleuchtung.
+    BeginFrame3d(settings);
+    SubmitBatch3d(ground);
+    SubmitBatch3d(cube);
+    EndFrame3d();
 
     BeginBatch2d(&ui);
     DrawText(status, vec2(18.0f, 18.0f), 20.0f, WHITE);
@@ -95,17 +98,18 @@ auto main(int argc, char** argv) -> i32 {
 
     glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
 
-    Batch3d batch;
-    BeginBatch3d(&batch);
-
+    Batch3d groundBatch;
+    BeginBatch3d(&groundBatch);
     // Flacher Boden (massiv, damit der Schatten sauber auf der Oberfläche liegt).
     DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(12.0f, 0.1f, 12.0f),
             Color{120, 130, 140, 255});
+    EndBatch3d();
 
+    Batch3d cubeBatch;
+    BeginBatch3d(&cubeBatch);
     // Würfel mit Unterkante auf dem Boden.
     DrawBox(vec3(0.0f, 0.76f, 0.0f), vec3(1.5f, 1.5f, 1.5f),
             Color{230, 130, 70, 255});
-
     EndBatch3d();
 
     Render3dSettings settings;
@@ -148,7 +152,7 @@ auto main(int argc, char** argv) -> i32 {
 
         target.bind();
         target.setViewport();
-        RenderScene(batch, settings, ui, updateStatus());
+        RenderScene(groundBatch, cubeBatch, settings, ui, updateStatus());
         Framebuffer::BindDefault();
 
         Image image = target.readPixels();
@@ -186,7 +190,7 @@ auto main(int argc, char** argv) -> i32 {
         }
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        RenderScene(batch, settings, ui, updateStatus());
+        RenderScene(groundBatch, cubeBatch, settings, ui, updateStatus());
 
         PollEvents();
         SwapBuffers();

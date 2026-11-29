@@ -1013,12 +1013,19 @@ void AssignDepths(Batch2d& batch) {
     }
 }
 
-void RenderBatch(Batch2d& batch, const mat3& transform) {
+void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     const std::size_t commandCount = detail::Batch2dAccess::CommandCount(batch);
     if (commandCount == 0) return;
 
     Render2dDevice* device = DeviceForCurrentContext();
     if (device == nullptr) return;
+
+    if (clearDepth) {
+        // Farbe bleibt erhalten: der naechste 2D-Batch liegt ueber dem
+        // vorherigen. Innerhalb des Batches bleibt die Per-Command-Tiefe aktiv.
+        glDepthMask(GL_TRUE);
+        glClear(GL_DEPTH_BUFFER_BIT);
+    }
 
     GLint viewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, viewport);
@@ -1160,7 +1167,7 @@ Render2d& GetDefaultRender2d() {
 
 Render2d::Render2d(Batch2d* batch) : m_batch(batch) {}
 
-void Render2d::begin(Batch2d* batch, const mat3& transform) {
+void Render2d::begin(Batch2d* batch, const mat3& transform, const bool clearDepth) {
     if (m_active) {
         SLOGW << "Render2d::begin: Rendering laeuft bereits";
         return;
@@ -1176,11 +1183,12 @@ void Render2d::begin(Batch2d* batch, const mat3& transform) {
     if (target == nullptr) target = &GetDefaultBatch2d();
 
     m_transform   = transform;
+    m_clearDepth  = clearDepth;
     m_activeBatch = target;
     m_active      = true;
 }
 
-void Render2d::begin(const mat3& transform) { begin(nullptr, transform); }
+void Render2d::begin(const mat3& transform) { begin(nullptr, transform, true); }
 
 void Render2d::end() {
     if (!m_active) {
@@ -1189,7 +1197,7 @@ void Render2d::end() {
     }
 
     if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) {
-        RenderBatch(*m_activeBatch, m_transform);
+        RenderBatch(*m_activeBatch, m_transform, m_clearDepth);
     }
 
     m_activeBatch = nullptr;
@@ -1218,8 +1226,8 @@ void EndBatch2d() {
     g_collectingBatch = nullptr;
 }
 
-void BeginRender2d(Batch2d* batch, const mat3& transform) {
-    GetDefaultRender2d().begin(batch, transform);
+void BeginRender2d(Batch2d* batch, const mat3& transform, const bool clearDepth) {
+    GetDefaultRender2d().begin(batch, transform, clearDepth);
 }
 
 void BeginRender2d(const mat3& transform) { GetDefaultRender2d().begin(transform); }

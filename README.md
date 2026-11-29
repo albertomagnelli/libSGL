@@ -271,6 +271,22 @@ Punktlichter ohne Directional Light, inklusive Cube-Shadow-Maps pro Licht.
 ./build/examples/3d/sgl_example_3d_point_lights --frame /tmp/point_lights.png
 ```
 
+Mehrere Batches lassen sich in einem Frame kombinieren. Bei 3D teilen sie
+sich Tiefe, Schatten und Lichter; bei 2D liegt jeder weitere Batch über dem
+vorherigen:
+
+```cpp
+// 3D
+BeginFrame3d(settings);
+SubmitBatch3d(groundBatch);
+SubmitBatch3d(cubeBatch);
+EndFrame3d();
+
+// 2D
+BeginRender2d(&background); EndRender2d();
+BeginRender2d(&overlay);    EndRender2d();
+```
+
 Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,
 `zombie.fbx` und `FuturisticGirl.obj` mit ihren Materialien; alle rotieren um
 die Y-Achse. `zombie.fbx` verwendet die Animation aus `walk.fbx`, das OBJ-Modell

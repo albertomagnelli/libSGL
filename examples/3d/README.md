@@ -58,6 +58,23 @@ prozeduralen Szene: Boden, Hintergrundplatte, 3D-Text aus `Font3d`, Würfel,
 Quader, Tetraeder, Kugel, Kegel, Zylinder, Pyramide, Torus und Torusknoten
 sowie 16 zusätzliche Lichter.
 
+## Mehrere Batches pro Frame
+
+`BeginFrame3d`/`SubmitBatch3d`/`EndFrame3d` rendern mehrere Batches in einem
+gemeinsamen Frame: eine Tiefe, ein Schattenpass, ein Tonemap. Das Beispiel
+`sgl_example_3d_shadow` nutzt das bereits für Boden und Würfel.
+
+```cpp
+BeginFrame3d(settings);
+SubmitBatch3d(groundBatch);
+SubmitBatch3d(cubeBatch);
+EndFrame3d();
+```
+
+Für 2D genügen aufeinanderfolgende `BeginRender2d`/`EndRender2d`-Aufrufe; jeder
+Batch löscht standardmäßig nur die Tiefe und liegt damit über dem vorherigen.
+Mit `clearDepth = false` bleibt die vorhandene Tiefe erhalten.
+
 ## Steuerung
 
 | Taste | Funktion |

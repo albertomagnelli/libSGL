@@ -19,9 +19,16 @@
 //   BeginRender3d(&batch, settings);
 //   EndRender3d();
 //
+// Mehrere Batches in einem Frame (gemeinsame Tiefe, Schatten und Lichter):
+//
+//   BeginFrame3d(settings);
+//   SubmitBatch3d(batchA);
+//   SubmitBatch3d(batchB);
+//   EndFrame3d();
+//
 // Die GPU-Ressourcen (Mesh-/Material-Cache, Geometry-Pool, Shadow-Maps) gelten
-// pro OpenGL-Kontext. Meshes und Materialien müssen bis EndRender3d() am Leben
-// bleiben und dürfen währenddessen nicht verändert werden.
+// pro OpenGL-Kontext. Meshes und Materialien müssen bis EndRender3d() bzw.
+// EndFrame3d() am Leben bleiben und dürfen währenddessen nicht verändert werden.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <array>
@@ -194,6 +201,15 @@ public:
     void begin(Batch3d* batch = nullptr, const Render3dSettings& settings = {});
     void end();
 
+    // Frame-Session fuer mehrere Batches: alle eingereichten Batches landen in
+    // einem gemeinsamen Frame (eine Tiefe, ein Schattenpass, ein Tonemap).
+    // Die Batches muessen bis endFrame() am Leben bleiben.
+    void beginFrame(const Render3dSettings& settings);
+    void submitBatch(const Batch3d& batch);
+    void endFrame();
+
+    [[nodiscard]] bool isFrameActive() const noexcept { return m_frameActive; }
+
     [[nodiscard]] Batch3d* getBatch() const noexcept {
         return m_activeBatch != nullptr ? m_activeBatch : m_batch;
     }
@@ -203,9 +219,12 @@ public:
 private:
     Batch3d*         m_batch{nullptr};
     Batch3d*         m_activeBatch{nullptr};
-    Render3dSettings m_settings{};
     Render3dStats    m_stats{};
     bool             m_active{false};
+
+    std::vector<const Batch3d*> m_frameBatches;
+    Render3dSettings            m_frameSettings{};
+    bool                        m_frameActive{false};
 };
 
 [[nodiscard]] Batch3d&  GetDefaultBatch3d();
@@ -218,6 +237,12 @@ void EndBatch3d();
 // ─── Rendering ──────────────────────────────────────────────────────────────
 void BeginRender3d(Batch3d* batch = nullptr, const Render3dSettings& settings = {});
 void EndRender3d();
+
+// Mehrere Batches pro Frame. BeginFrame3d/SubmitBatch3d/EndFrame3d entsprechen
+// beginFrame()/submitBatch()/endFrame() des Renderers.
+void BeginFrame3d(const Render3dSettings& settings);
+void SubmitBatch3d(const Batch3d& batch);
+void EndFrame3d();
 
 [[nodiscard]] const Render3dStats& GetLastRender3dStats();
 

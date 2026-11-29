@@ -22,6 +22,11 @@
 // hinten, letzter vorne. Alle Shapes werden mit glMultiDrawElements
 // gezeichnet.
 //
+// Mehrere Batches koennen nacheinander in denselben Frame gerendert werden:
+// jeder Batch loescht standardmaessig nur den Tiefenpuffer (Farbe bleibt) und
+// liegt damit ueber dem vorherigen Batch. clearDepth = false erhaelt die
+// vorhandene Tiefe.
+//
 // Batch2d ist opak; die internen Vertex-/Command-Puffer sind privat.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -100,7 +105,8 @@ public:
     Render2d(Render2d&&) = delete;
     Render2d& operator=(Render2d&&) = delete;
 
-    void begin(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f));
+    void begin(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f),
+               bool clearDepth = true);
     void begin(const mat3& transform);
     void end();
 
@@ -113,6 +119,7 @@ private:
     Batch2d* m_batch{nullptr};
     Batch2d* m_activeBatch{nullptr};
     mat3     m_transform{1.0f};
+    bool     m_clearDepth{true};
     bool     m_active{false};
 };
 
@@ -126,7 +133,8 @@ void EndBatch2d();
 // ── Rendering ───────────────────────────────────────────────────────────────
 // transform ist eine homogene 2D-Matrix (verschieben, rotieren, skalieren),
 // Standard ist die Einheitsmatrix.
-void BeginRender2d(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f));
+void BeginRender2d(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f),
+                   bool clearDepth = true);
 void BeginRender2d(const mat3& transform);
 void EndRender2d();
 

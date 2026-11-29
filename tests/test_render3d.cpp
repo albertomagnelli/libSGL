@@ -613,6 +613,88 @@ TEST_CASE("Render3d castsShadow steuert den Schattenwurf", "[gl][render3d]") {
     REQUIRE(darkened > 1500);
 }
 
+TEST_CASE("Render3d rendert mehrere Batches in einem Frame", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 240;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    // Caster und Empfaenger liegen in getrennten Batches.
+    Batch3d groundBatch;
+    BeginBatch3d(&groundBatch);
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(7.0f, 0.1f, 7.0f), Color{200, 200, 200, 255});
+    EndBatch3d();
+
+    Batch3d casterBatch;
+    BeginBatch3d(&casterBatch);
+    DrawBox(vec3(0.0f, 0.7f, 0.0f), vec3(1.4f, 1.4f, 1.4f), Color{230, 120, 80, 255});
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 5.0f, 6.0f);
+    settings.camera.target = vec3(0.0f, 0.2f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Phong;
+    settings.shadowLight.direction = vec3(3.0f, -2.5f, 0.0f);
+    settings.shadowLight.intensity = 2.5f;
+    settings.lightCount = 0;
+    settings.pointShadows.enabled = false;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+    settings.clearColor = Color{0, 0, 0, 255};
+    settings.shadows.pcfKernel = 3;
+    settings.shadows.depthBias = 0.0025f;
+    settings.shadows.normalBias = 0.03f;
+
+    const auto render = [&](const ShadowMode mode) {
+        settings.shadows.mode = mode;
+        target.bind();
+        target.setViewport();
+        BeginFrame3d(settings);
+        SubmitBatch3d(groundBatch);
+        SubmitBatch3d(casterBatch);
+        EndFrame3d();
+        Framebuffer::BindDefault();
+        return target.readPixels();
+    };
+
+    const Image without = render(ShadowMode::None);
+    const Render3dStats withoutStats = GetLastRender3dStats();
+    REQUIRE(withoutStats.instances == 2);
+    REQUIRE(withoutStats.visible == 2);
+
+    const Image with = render(ShadowMode::Simple);
+    const Render3dStats withStats = GetLastRender3dStats();
+    REQUIRE(withStats.instances == 2);
+    REQUIRE(withStats.shadowCascades == 1);
+
+    const auto luminance = [](const Image& image, const i32 x, const i32 y) {
+        const auto pixel = image.getPixel(x, y);
+        return static_cast<i32>(pixel[0]) + pixel[1] + pixel[2];
+    };
+
+    i32 darkened = 0;
+    for (i32 y = 0; y < size; ++y) {
+        for (i32 x = 0; x < size; ++x) {
+            if (luminance(without, x, y) - luminance(with, x, y) > 60) ++darkened;
+        }
+    }
+
+    INFO("Verdunkelte Pixel: " << darkened);
+    REQUIRE(darkened > 200);
+}
+
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
     Batch3d batch;
     BeginBatch3d(&batch);

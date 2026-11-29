@@ -79,7 +79,8 @@ struct Batch3dAccess {
 
 namespace {
 
-Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings);
+Render3dStats RenderFrame(std::span<const Batch3d*> batches,
+                          const Render3dSettings& settings);
 
 constexpr f32 kEpsilon = 1e-6f;
 
@@ -1500,17 +1501,24 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
     return binding;
 }
 
-void BuildFrameData(Render3dDevice& device, const Batch3d& batch, FrameData& frame) {
+void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
+                    FrameData& frame) {
     frame = {};
 
-    const std::vector<Batch3d::Instance>& instances = detail::Batch3dAccess::Instances(batch);
+    std::size_t totalInstances = 0;
+    for (const Batch3d* batch : batches) {
+        if (batch != nullptr) totalInstances += batch->getInstanceCount();
+    }
 
     std::vector<const Batch3d::Instance*> sorted;
-    sorted.reserve(instances.size());
-    for (const Batch3d::Instance& instance : instances) {
-        if (instance.mesh != nullptr && !instance.mesh->getVertices().empty() &&
-            !instance.mesh->getIndices().empty()) {
-            sorted.push_back(&instance);
+    sorted.reserve(totalInstances);
+    for (const Batch3d* batch : batches) {
+        if (batch == nullptr) continue;
+        for (const Batch3d::Instance& instance : detail::Batch3dAccess::Instances(*batch)) {
+            if (instance.mesh != nullptr && !instance.mesh->getVertices().empty() &&
+                !instance.mesh->getIndices().empty()) {
+                sorted.push_back(&instance);
+            }
         }
     }
 
@@ -2383,7 +2391,8 @@ void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, con
     }
 }
 
-Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings) {
+Render3dStats RenderFrame(std::span<const Batch3d*> batches,
+                          const Render3dSettings& settings) {
     Render3dStats stats;
     stats.path = settings.path;
     stats.shading = settings.shading;
@@ -2407,7 +2416,7 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &savedRead);
 
     FrameData frame;
-    BuildFrameData(*device, batch, frame);
+    BuildFrameData(*device, batches, frame);
     if (frame.commands.empty()) return stats;
 
     UploadFrameBuffers(*device, frame);
@@ -2577,8 +2586,45 @@ Render3d& GetDefaultRender3d() {
 
 Render3d::Render3d(Batch3d* batch) : m_batch(batch) {}
 
+void Render3d::beginFrame(const Render3dSettings& settings) {
+    if (m_frameActive) {
+        SLOGW << "Render3d::beginFrame: Frame laeuft bereits";
+        return;
+    }
+    if (g_collectingBatch != nullptr) {
+        SLOGW << "Render3d::beginFrame: Batch wird noch gesammelt (EndBatch3d fehlt)";
+        return;
+    }
+
+    m_frameBatches.clear();
+    m_frameSettings = settings;
+    m_frameActive = true;
+}
+
+void Render3d::submitBatch(const Batch3d& batch) {
+    if (!m_frameActive) {
+        SLOGW << "Render3d::submitBatch: kein aktiver Frame";
+        return;
+    }
+    m_frameBatches.push_back(&batch);
+}
+
+void Render3d::endFrame() {
+    if (!m_frameActive) {
+        SLOGW << "Render3d::endFrame: kein aktiver Frame";
+        return;
+    }
+
+    if (!m_frameBatches.empty()) {
+        m_stats = RenderFrame(m_frameBatches, m_frameSettings);
+    }
+
+    m_frameBatches.clear();
+    m_frameActive = false;
+}
+
 void Render3d::begin(Batch3d* batch, const Render3dSettings& settings) {
-    if (m_active) {
+    if (m_active || m_frameActive) {
         SLOGW << "Render3d::begin: Rendering laeuft bereits";
         return;
     }
@@ -2591,9 +2637,12 @@ void Render3d::begin(Batch3d* batch, const Render3dSettings& settings) {
     if (target == nullptr && m_batch != nullptr) target = m_batch;
     if (target == nullptr) target = &GetDefaultBatch3d();
 
+    beginFrame(settings);
+    if (!m_frameActive) return;
+
     m_activeBatch = target;
-    m_settings = settings;
     m_active = true;
+    submitBatch(*target);
 }
 
 void Render3d::end() {
@@ -2602,9 +2651,7 @@ void Render3d::end() {
         return;
     }
 
-    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) {
-        m_stats = RenderFrame(*m_activeBatch, m_settings);
-    }
+    endFrame();
 
     m_activeBatch = nullptr;
     m_active = false;
@@ -2632,6 +2679,16 @@ void BeginRender3d(Batch3d* batch, const Render3dSettings& settings) {
 }
 
 void EndRender3d() { GetDefaultRender3d().end(); }
+
+void BeginFrame3d(const Render3dSettings& settings) {
+    GetDefaultRender3d().beginFrame(settings);
+}
+
+void SubmitBatch3d(const Batch3d& batch) {
+    GetDefaultRender3d().submitBatch(batch);
+}
+
+void EndFrame3d() { GetDefaultRender3d().endFrame(); }
 
 const Render3dStats& GetLastRender3dStats() { return GetDefaultRender3d().getStats(); }
 
