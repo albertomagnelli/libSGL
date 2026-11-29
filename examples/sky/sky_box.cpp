@@ -30,27 +30,34 @@ namespace {
 
 SampleCount NextSampleCount(const SampleCount current) {
     switch (current) {
-        case SampleCount::One: return SampleCount::Two;
-        case SampleCount::Two: return SampleCount::Four;
-        case SampleCount::Four: return SampleCount::Eight;
-        default: return SampleCount::One;
+    case SampleCount::One:
+        return SampleCount::Two;
+    case SampleCount::Two:
+        return SampleCount::Four;
+    case SampleCount::Four:
+        return SampleCount::Eight;
+    default:
+        return SampleCount::One;
     }
 }
 
 SampleCount SampleCountFromInt(const i32 value) {
     switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
+    case 8:
+        return SampleCount::Eight;
+    case 4:
+        return SampleCount::Four;
+    case 2:
+        return SampleCount::Two;
+    default:
+        return SampleCount::One;
     }
 }
 
 void BuildScene(Batch3d& batch) {
     BeginBatch3d(&batch);
 
-    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(18.0f, 0.1f, 18.0f),
-            Color{78, 82, 90, 255});
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(18.0f, 0.1f, 18.0f), Color{78, 82, 90, 255});
 
     DrawSphere(glm::translate(mat4(1.0f), vec3(0.0f, 1.3f, 0.0f)) *
                    glm::scale(mat4(1.0f), vec3(1.3f)),
@@ -68,8 +75,7 @@ void BuildScene(Batch3d& batch) {
     EndBatch3d();
 }
 
-Render3dSettings MakeSettings(const Skybox& skybox, const RenderPath path,
-                              const SampleCount msaa) {
+Render3dSettings MakeSettings(const Skybox& skybox, const RenderPath path, const SampleCount msaa) {
     Render3dSettings settings;
     settings.camera.position = vec3(0.0f, 3.4f, 9.5f);
     settings.camera.target = vec3(0.0f, 1.2f, 0.0f);
@@ -103,7 +109,7 @@ void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
     EndRender2d();
 }
 
-}  // namespace
+} // namespace
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
@@ -159,14 +165,11 @@ auto main(int argc, char** argv) -> i32 {
     RenderPath path = deferred ? RenderPath::Deferred : RenderPath::Forward;
     i32 set = 0;
 
-    const auto activeSkybox = [&]() -> const Skybox& {
-        return set == 0 ? skyboxSky : skyboxDay;
-    };
+    const auto activeSkybox = [&]() -> const Skybox& { return set == 0 ? skyboxSky : skyboxDay; };
 
     const auto status = [&]() {
         static char text[192] = {};
-        std::snprintf(text, sizeof(text), "Skybox %s  |  %s  |  MSAA %s",
-                      set == 0 ? "sky" : "day",
+        std::snprintf(text, sizeof(text), "Skybox %s  |  %s  |  MSAA %s", set == 0 ? "sky" : "day",
                       path == RenderPath::Deferred ? "Deferred" : "Forward", ToString(msaa));
         return text;
     };
@@ -194,13 +197,17 @@ auto main(int argc, char** argv) -> i32 {
     }
 
     while (!WindowShouldClose()) {
-        if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
-        if (IsKeyPressed(Key::Num1)) set = 0;
-        if (IsKeyPressed(Key::Num2)) set = 1;
+        if (IsKeyDown(Key::Escape))
+            window->setCloseRequested(true);
+        if (IsKeyPressed(Key::Num1))
+            set = 0;
+        if (IsKeyPressed(Key::Num2))
+            set = 1;
         if (IsKeyPressed(Key::P)) {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
         }
-        if (IsKeyPressed(Key::X)) msaa = NextSampleCount(msaa);
+        if (IsKeyPressed(Key::X))
+            msaa = NextSampleCount(msaa);
 
         const Render3dSettings settings = MakeSettings(activeSkybox(), path, msaa);
 

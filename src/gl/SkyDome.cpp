@@ -25,10 +25,10 @@ namespace sgl {
 using namespace gl;
 
 namespace {
-  constexpr f32 Pi = 3.14159265358979323846f;
+constexpr f32 Pi = 3.14159265358979323846f;
 
-  // Wolkenvolumen: Rechenkern erzeugt kachelbares fBm und Worley-Zellen
-  constexpr const char *NoiseComputeShader = R"SKY(
+// Wolkenvolumen: Rechenkern erzeugt kachelbares fBm und Worley-Zellen
+constexpr const char* NoiseComputeShader = R"SKY(
 #version 460 core
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
@@ -144,7 +144,7 @@ void main()
 }
 )SKY";
 
-  constexpr const char *SkyVertexShader = R"SKY(
+constexpr const char* SkyVertexShader = R"SKY(
 #version 460 core
 
 out vec2 v_ndc;
@@ -159,7 +159,7 @@ void main()
 }
 )SKY";
 
-  constexpr const char *SkyFragmentShader = R"SKY(
+constexpr const char* SkyFragmentShader = R"SKY(
 #version 460 core
 
 in vec2 v_ndc;
@@ -467,23 +467,23 @@ void main()
 }
 )SKY";
 
-  f32 SmoothStep(const f32 edge0, const f32 edge1, const f32 value) {
+f32 SmoothStep(const f32 edge0, const f32 edge1, const f32 value) {
     const f32 t = std::clamp((value - edge0) / (edge1 - edge0), 0.0f, 1.0f);
 
     return t * t * (3.0f - (2.0f * t));
-  }
+}
 
-  bool HasCurrentContext() {
+bool HasCurrentContext() {
     if (GetCurrentWindow() == nullptr || glCreateTextures == nullptr) {
-      SLOGE << "SkyDome: kein aktiver OpenGL-Kontext (CreateWindow noetig)";
+        SLOGE << "SkyDome: kein aktiver OpenGL-Kontext (CreateWindow noetig)";
 
-      return false;
+        return false;
     }
 
     return true;
-  }
+}
 
-  GLuint CompileStage(const GLenum type, const char *source) {
+GLuint CompileStage(const GLenum type, const char* source) {
     const GLuint stage = glCreateShader(type);
 
     glShaderSource(stage, 1, &source, nullptr);
@@ -494,19 +494,19 @@ void main()
     glGetShaderiv(stage, GL_COMPILE_STATUS, &compiled);
 
     if (compiled == GL_FALSE) {
-      char log[4096] = {0};
+        char log[4096] = {0};
 
-      glGetShaderInfoLog(stage, sizeof(log) - 1, nullptr, log);
-      SLOGE << "SkyDome: Shader laesst sich nicht uebersetzen: " << log;
-      glDeleteShader(stage);
+        glGetShaderInfoLog(stage, sizeof(log) - 1, nullptr, log);
+        SLOGE << "SkyDome: Shader laesst sich nicht uebersetzen: " << log;
+        glDeleteShader(stage);
 
-      return 0;
+        return 0;
     }
 
     return stage;
-  }
+}
 
-  GLuint LinkProgram(const GLuint vertex, const GLuint fragment) {
+GLuint LinkProgram(const GLuint vertex, const GLuint fragment) {
     const GLuint program = glCreateProgram();
 
     glAttachShader(program, vertex);
@@ -521,29 +521,30 @@ void main()
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
 
     if (linked == GL_FALSE) {
-      char log[4096] = {0};
+        char log[4096] = {0};
 
-      glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
-      SLOGE << "SkyDome: Programm laesst sich nicht linken: " << log;
-      glDeleteProgram(program);
+        glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
+        SLOGE << "SkyDome: Programm laesst sich nicht linken: " << log;
+        glDeleteProgram(program);
 
-      return 0;
+        return 0;
     }
 
     return program;
-  }
+}
 
-  // 3D-Noise fuer die Wolkenschicht, per Compute-Shader erzeugt
-  GLuint CreateNoiseVolume(const i32 size) {
+// 3D-Noise fuer die Wolkenschicht, per Compute-Shader erzeugt
+GLuint CreateNoiseVolume(const i32 size) {
     if (glDispatchCompute == nullptr || glBindImageTexture == nullptr ||
         glTextureStorage3D == nullptr) {
-      SLOGE << "SkyDome: Compute-Shader oder 3D-Texturen werden nicht unterstuetzt";
-      return 0;
+        SLOGE << "SkyDome: Compute-Shader oder 3D-Texturen werden nicht unterstuetzt";
+        return 0;
     }
 
     const GLuint compute = CompileStage(GL_COMPUTE_SHADER, NoiseComputeShader);
 
-    if (compute == 0) return 0;
+    if (compute == 0)
+        return 0;
 
     const GLuint program = glCreateProgram();
 
@@ -556,13 +557,13 @@ void main()
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
 
     if (linked == GL_FALSE) {
-      char log[4096] = {0};
+        char log[4096] = {0};
 
-      glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
-      SLOGE << "SkyDome: Compute-Programm laesst sich nicht linken: " << log;
-      glDeleteProgram(program);
+        glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
+        SLOGE << "SkyDome: Compute-Programm laesst sich nicht linken: " << log;
+        glDeleteProgram(program);
 
-      return 0;
+        return 0;
     }
 
     const i32 mipLevels = 1 + static_cast<i32>(std::floor(std::log2(static_cast<f32>(size))));
@@ -586,7 +587,8 @@ void main()
 
     const i32 groups = (size + 7) / 8;
 
-    glDispatchCompute(static_cast<GLuint>(groups), static_cast<GLuint>(groups), static_cast<GLuint>(groups));
+    glDispatchCompute(static_cast<GLuint>(groups), static_cast<GLuint>(groups),
+                      static_cast<GLuint>(groups));
     glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     glUseProgram(0);
 
@@ -595,227 +597,288 @@ void main()
     glGenerateTextureMipmap(texture);
 
     return texture;
-  }
+}
 } // namespace
 
-SkyDome::~SkyDome() { unload(); }
-
-SkyDome::SkyDome(SkyDome &&other) noexcept
-    : m_config(other.m_config), m_animationTime(other.m_animationTime), m_starAngle(other.m_starAngle),
-      m_program(other.m_program), m_vertexArray(other.m_vertexArray), m_noiseTexture(other.m_noiseTexture),
-      m_uniforms(other.m_uniforms), m_sunDirection(other.m_sunDirection), m_moonDirection(other.m_moonDirection) {
-  other.m_program      = 0;
-  other.m_vertexArray  = 0;
-  other.m_noiseTexture = 0;
+SkyDome::~SkyDome() {
+    unload();
 }
 
-SkyDome &SkyDome::operator=(SkyDome &&other) noexcept {
-  if (this == &other) return *this;
-
-  unload();
-
-  m_config        = other.m_config;
-  m_animationTime = other.m_animationTime;
-  m_starAngle     = other.m_starAngle;
-  m_program       = other.m_program;
-  m_vertexArray   = other.m_vertexArray;
-  m_noiseTexture  = other.m_noiseTexture;
-  m_uniforms      = other.m_uniforms;
-  m_sunDirection  = other.m_sunDirection;
-  m_moonDirection = other.m_moonDirection;
-
-  other.m_program      = 0;
-  other.m_vertexArray  = 0;
-  other.m_noiseTexture = 0;
-
-  return *this;
+SkyDome::SkyDome(SkyDome&& other) noexcept
+    : m_config(other.m_config), m_animationTime(other.m_animationTime),
+      m_starAngle(other.m_starAngle), m_program(other.m_program),
+      m_vertexArray(other.m_vertexArray), m_noiseTexture(other.m_noiseTexture),
+      m_uniforms(other.m_uniforms), m_sunDirection(other.m_sunDirection),
+      m_moonDirection(other.m_moonDirection) {
+    other.m_program = 0;
+    other.m_vertexArray = 0;
+    other.m_noiseTexture = 0;
 }
 
-bool SkyDome::create() { return create(Config{}); }
+SkyDome& SkyDome::operator=(SkyDome&& other) noexcept {
+    if (this == &other)
+        return *this;
 
-bool SkyDome::create(const Config &config) {
-  if (!HasCurrentContext()) return false;
+    unload();
 
-  unload();
+    m_config = other.m_config;
+    m_animationTime = other.m_animationTime;
+    m_starAngle = other.m_starAngle;
+    m_program = other.m_program;
+    m_vertexArray = other.m_vertexArray;
+    m_noiseTexture = other.m_noiseTexture;
+    m_uniforms = other.m_uniforms;
+    m_sunDirection = other.m_sunDirection;
+    m_moonDirection = other.m_moonDirection;
 
-  m_config        = config;
-  m_config.noiseSize = std::clamp(config.noiseSize, 16, 128);
-  m_config.cloudSteps = std::clamp(config.cloudSteps, 4, 128);
+    other.m_program = 0;
+    other.m_vertexArray = 0;
+    other.m_noiseTexture = 0;
 
-  const GLuint vertex   = CompileStage(GL_VERTEX_SHADER, SkyVertexShader);
-  const GLuint fragment = CompileStage(GL_FRAGMENT_SHADER, SkyFragmentShader);
+    return *this;
+}
 
-  if ((vertex == 0) || (fragment == 0)) return false;
+bool SkyDome::create() {
+    return create(Config{});
+}
 
-  m_program = LinkProgram(vertex, fragment);
+bool SkyDome::create(const Config& config) {
+    if (!HasCurrentContext())
+        return false;
 
-  if (m_program == 0) return false;
+    unload();
 
-  m_uniforms.inverseViewProjection = glGetUniformLocation(m_program, "u_invViewProj");
-  m_uniforms.cameraPosition        = glGetUniformLocation(m_program, "u_cameraPosition");
-  m_uniforms.sunDirection          = glGetUniformLocation(m_program, "u_sunDirection");
-  m_uniforms.moonDirection         = glGetUniformLocation(m_program, "u_moonDirection");
-  m_uniforms.time                  = glGetUniformLocation(m_program, "u_time");
-  m_uniforms.starAngle             = glGetUniformLocation(m_program, "u_starAngle");
-  m_uniforms.cloudNoise            = glGetUniformLocation(m_program, "u_cloudNoise");
-  m_uniforms.cloudCoverage         = glGetUniformLocation(m_program, "u_cloudCoverage");
-  m_uniforms.cloudOpacity          = glGetUniformLocation(m_program, "u_cloudOpacity");
-  m_uniforms.cloudScale            = glGetUniformLocation(m_program, "u_cloudScale");
-  m_uniforms.cloudWind             = glGetUniformLocation(m_program, "u_cloudWind");
-  m_uniforms.cloudSteps            = glGetUniformLocation(m_program, "u_cloudSteps");
-  m_uniforms.starsStrength         = glGetUniformLocation(m_program, "u_starsStrength");
-  m_uniforms.sunStrength           = glGetUniformLocation(m_program, "u_sunStrength");
-  m_uniforms.moonStrength          = glGetUniformLocation(m_program, "u_moonStrength");
-  m_uniforms.exposure              = glGetUniformLocation(m_program, "u_exposure");
-  m_uniforms.hdrOutput             = glGetUniformLocation(m_program, "u_hdrOutput");
+    m_config = config;
+    m_config.noiseSize = std::clamp(config.noiseSize, 16, 128);
+    m_config.cloudSteps = std::clamp(config.cloudSteps, 4, 128);
 
-  glCreateVertexArrays(1, &m_vertexArray);
+    const GLuint vertex = CompileStage(GL_VERTEX_SHADER, SkyVertexShader);
+    const GLuint fragment = CompileStage(GL_FRAGMENT_SHADER, SkyFragmentShader);
 
-  // Ohne sichtbare Wolken wird kein Volumen erzeugt; das spart Speicher und
-  // funktioniert auch auf Treibern ohne Compute-Shader.
-  if (m_config.clouds && m_config.cloudOpacity > 0.0f) {
-    m_noiseTexture = CreateNoiseVolume(m_config.noiseSize);
+    if ((vertex == 0) || (fragment == 0))
+        return false;
 
-    if (m_noiseTexture == 0) {
-      SLOGE << "SkyDome: Wolkenvolumen laesst sich nicht erzeugen";
+    m_program = LinkProgram(vertex, fragment);
 
-      unload();
+    if (m_program == 0)
+        return false;
 
-      return false;
+    m_uniforms.inverseViewProjection = glGetUniformLocation(m_program, "u_invViewProj");
+    m_uniforms.cameraPosition = glGetUniformLocation(m_program, "u_cameraPosition");
+    m_uniforms.sunDirection = glGetUniformLocation(m_program, "u_sunDirection");
+    m_uniforms.moonDirection = glGetUniformLocation(m_program, "u_moonDirection");
+    m_uniforms.time = glGetUniformLocation(m_program, "u_time");
+    m_uniforms.starAngle = glGetUniformLocation(m_program, "u_starAngle");
+    m_uniforms.cloudNoise = glGetUniformLocation(m_program, "u_cloudNoise");
+    m_uniforms.cloudCoverage = glGetUniformLocation(m_program, "u_cloudCoverage");
+    m_uniforms.cloudOpacity = glGetUniformLocation(m_program, "u_cloudOpacity");
+    m_uniforms.cloudScale = glGetUniformLocation(m_program, "u_cloudScale");
+    m_uniforms.cloudWind = glGetUniformLocation(m_program, "u_cloudWind");
+    m_uniforms.cloudSteps = glGetUniformLocation(m_program, "u_cloudSteps");
+    m_uniforms.starsStrength = glGetUniformLocation(m_program, "u_starsStrength");
+    m_uniforms.sunStrength = glGetUniformLocation(m_program, "u_sunStrength");
+    m_uniforms.moonStrength = glGetUniformLocation(m_program, "u_moonStrength");
+    m_uniforms.exposure = glGetUniformLocation(m_program, "u_exposure");
+    m_uniforms.hdrOutput = glGetUniformLocation(m_program, "u_hdrOutput");
+
+    glCreateVertexArrays(1, &m_vertexArray);
+
+    // Ohne sichtbare Wolken wird kein Volumen erzeugt; das spart Speicher und
+    // funktioniert auch auf Treibern ohne Compute-Shader.
+    if (m_config.clouds && m_config.cloudOpacity > 0.0f) {
+        m_noiseTexture = CreateNoiseVolume(m_config.noiseSize);
+
+        if (m_noiseTexture == 0) {
+            SLOGE << "SkyDome: Wolkenvolumen laesst sich nicht erzeugen";
+
+            unload();
+
+            return false;
+        }
     }
-  }
 
-  setTimeOfDay(m_config.timeOfDay);
+    setTimeOfDay(m_config.timeOfDay);
 
-  SLOGD << "SkyDome bereit: " << m_config.noiseSize << "^3 Wolkenvolumen, " << m_config.cloudSteps
-        << " Schritte, Tageszeit " << m_config.timeOfDay << " h";
+    SLOGD << "SkyDome bereit: " << m_config.noiseSize << "^3 Wolkenvolumen, " << m_config.cloudSteps
+          << " Schritte, Tageszeit " << m_config.timeOfDay << " h";
 
-  return true;
+    return true;
 }
 
 void SkyDome::unload() {
-  if (GetCurrentWindow() != nullptr) {
-    if (m_program != 0) glDeleteProgram(m_program);
-    if (m_vertexArray != 0) glDeleteVertexArrays(1, &m_vertexArray);
-    if (m_noiseTexture != 0) glDeleteTextures(1, &m_noiseTexture);
-  }
+    if (GetCurrentWindow() != nullptr) {
+        if (m_program != 0)
+            glDeleteProgram(m_program);
+        if (m_vertexArray != 0)
+            glDeleteVertexArrays(1, &m_vertexArray);
+        if (m_noiseTexture != 0)
+            glDeleteTextures(1, &m_noiseTexture);
+    }
 
-  m_program      = 0;
-  m_vertexArray  = 0;
-  m_noiseTexture = 0;
+    m_program = 0;
+    m_vertexArray = 0;
+    m_noiseTexture = 0;
 }
 
-bool SkyDome::isValid() const { return m_program != 0; }
+bool SkyDome::isValid() const {
+    return m_program != 0;
+}
 
 void SkyDome::update(const f32 deltaTime) {
-  m_animationTime += deltaTime;
-  m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
+    m_animationTime += deltaTime;
+    m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
 }
 
 void SkyDome::setTimeOfDay(const f32 hours) {
-  m_config.timeOfDay = std::fmod(std::fmod(hours, 24.0f) + 24.0f, 24.0f);
+    m_config.timeOfDay = std::fmod(std::fmod(hours, 24.0f) + 24.0f, 24.0f);
 
-  // Sonne laeuft auf einem um celestialTilt geneigten Kreis:
-  // 6 h Aufgang, 12 h hoechster Stand, 18 h Untergang
-  const f32 angle = ((m_config.timeOfDay - 6.0f) / 24.0f) * 2.0f * Pi;
+    // Sonne laeuft auf einem um celestialTilt geneigten Kreis:
+    // 6 h Aufgang, 12 h hoechster Stand, 18 h Untergang
+    const f32 angle = ((m_config.timeOfDay - 6.0f) / 24.0f) * 2.0f * Pi;
 
-  const f32 tilt      = std::clamp(m_config.celestialTilt, 0.2f, 1.0f);
-  const vec3 east(1.0f, 0.0f, 0.0f);
-  const vec3 tiltedUp(0.0f, tilt, std::sqrt(std::max(0.0f, 1.0f - (tilt * tilt))));
+    const f32 tilt = std::clamp(m_config.celestialTilt, 0.2f, 1.0f);
+    const vec3 east(1.0f, 0.0f, 0.0f);
+    const vec3 tiltedUp(0.0f, tilt, std::sqrt(std::max(0.0f, 1.0f - (tilt * tilt))));
 
-  m_sunDirection = glm::normalize((std::cos(angle) * east) + (std::sin(angle) * tiltedUp));
-  m_moonDirection = glm::normalize(-m_sunDirection + vec3(0.18f, 0.22f, -0.12f));
+    m_sunDirection = glm::normalize((std::cos(angle) * east) + (std::sin(angle) * tiltedUp));
+    m_moonDirection = glm::normalize(-m_sunDirection + vec3(0.18f, 0.22f, -0.12f));
 
-  m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
+    m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
 }
 
-f32 SkyDome::timeOfDay() const { return m_config.timeOfDay; }
-
-void SkyDome::setCloudCoverage(const f32 coverage) { m_config.cloudCoverage = std::clamp(coverage, 0.0f, 1.0f); }
-
-f32 SkyDome::cloudCoverage() const { return m_config.cloudCoverage; }
-
-void SkyDome::setCloudOpacity(const f32 opacity) { m_config.cloudOpacity = std::clamp(opacity, 0.0f, 1.0f); }
-
-f32 SkyDome::cloudOpacity() const { return m_config.cloudOpacity; }
-
-void SkyDome::setCloudWind(const vec2 &wind) { m_config.cloudWind = wind; }
-
-vec2 SkyDome::cloudWind() const { return m_config.cloudWind; }
-
-void SkyDome::setCloudSteps(const i32 steps) { m_config.cloudSteps = std::clamp(steps, 4, 128); }
-
-i32 SkyDome::cloudSteps() const { return m_config.cloudSteps; }
-
-void SkyDome::setStarsStrength(const f32 strength) { m_config.starsStrength = std::clamp(strength, 0.0f, 1.0f); }
-
-f32 SkyDome::starsStrength() const { return m_config.starsStrength; }
-
-void SkyDome::setExposure(const f32 exposure) { m_config.exposure = std::max(0.0f, exposure); }
-
-f32 SkyDome::exposure() const { return m_config.exposure; }
-
-void SkyDome::setHdrOutput(const bool hdr) { m_config.hdrOutput = hdr; }
-
-bool SkyDome::hdrOutput() const { return m_config.hdrOutput; }
-
-void SkyDome::setCloudsVisible(const bool visible) { m_config.clouds = visible; }
-
-bool SkyDome::cloudsVisible() const { return m_config.clouds; }
-
-u32 SkyDome::noiseTexture() const { return m_noiseTexture; }
-
-i32 SkyDome::noiseSize() const { return m_config.noiseSize; }
-
-vec3 SkyDome::sunDirection() const { return m_sunDirection; }
-
-vec3 SkyDome::moonDirection() const { return m_moonDirection; }
-
-void SkyDome::draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition) const {
-  if (!isValid()) return;
-
-  glDisable(GL_DEPTH_TEST);
-  glDepthMask(GL_FALSE);
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_BLEND);
-
-  glUseProgram(m_program);
-
-  glUniformMatrix4fv(m_uniforms.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
-  glUniform3f(m_uniforms.cameraPosition, cameraPosition.x, cameraPosition.y, cameraPosition.z);
-  glUniform3f(m_uniforms.sunDirection, m_sunDirection.x, m_sunDirection.y, m_sunDirection.z);
-  glUniform3f(m_uniforms.moonDirection, m_moonDirection.x, m_moonDirection.y, m_moonDirection.z);
-  glUniform1f(m_uniforms.time, m_animationTime);
-  glUniform1f(m_uniforms.starAngle, m_starAngle);
-
-  const bool stars = m_config.stars && (m_config.starsStrength > 0.0f);
-
-  // Sterne verschwinden mit der Sonne (Beleuchtungsstärke wie im Vorbild)
-  glUniform1f(m_uniforms.starsStrength,
-              stars ? m_config.starsStrength * (1.0f - SmoothStep(-0.10f, 0.02f, m_sunDirection.y)) : 0.0f);
-  glUniform1f(m_uniforms.sunStrength, m_config.sun ? 1.0f : 0.0f);
-  glUniform1f(m_uniforms.moonStrength, m_config.moon ? 1.0f : 0.0f);
-  glUniform1f(m_uniforms.exposure, m_config.exposure);
-  glUniform1f(m_uniforms.hdrOutput, m_config.hdrOutput ? 1.0f : 0.0f);
-
-  glUniform1f(m_uniforms.cloudCoverage, m_config.cloudCoverage);
-  glUniform1f(m_uniforms.cloudOpacity, m_config.clouds ? m_config.cloudOpacity : 0.0f);
-  glUniform1f(m_uniforms.cloudScale, m_config.cloudScale);
-  glUniform2f(m_uniforms.cloudWind, m_config.cloudWind.x, m_config.cloudWind.y);
-  glUniform1i(m_uniforms.cloudSteps, m_config.cloudSteps);
-
-  if (m_noiseTexture != 0) glBindTextureUnit(0, m_noiseTexture);
-  glUniform1i(m_uniforms.cloudNoise, 0);
-
-  glBindVertexArray(m_vertexArray);
-  glDrawArrays(GL_TRIANGLES, 0, 3);
-  glBindVertexArray(0);
-
-  glBindTextureUnit(0, 0);
-  glUseProgram(0);
-
-  glDepthMask(GL_TRUE);
-  glEnable(GL_DEPTH_TEST);
+f32 SkyDome::timeOfDay() const {
+    return m_config.timeOfDay;
 }
 
-}  // namespace sgl
+void SkyDome::setCloudCoverage(const f32 coverage) {
+    m_config.cloudCoverage = std::clamp(coverage, 0.0f, 1.0f);
+}
+
+f32 SkyDome::cloudCoverage() const {
+    return m_config.cloudCoverage;
+}
+
+void SkyDome::setCloudOpacity(const f32 opacity) {
+    m_config.cloudOpacity = std::clamp(opacity, 0.0f, 1.0f);
+}
+
+f32 SkyDome::cloudOpacity() const {
+    return m_config.cloudOpacity;
+}
+
+void SkyDome::setCloudWind(const vec2& wind) {
+    m_config.cloudWind = wind;
+}
+
+vec2 SkyDome::cloudWind() const {
+    return m_config.cloudWind;
+}
+
+void SkyDome::setCloudSteps(const i32 steps) {
+    m_config.cloudSteps = std::clamp(steps, 4, 128);
+}
+
+i32 SkyDome::cloudSteps() const {
+    return m_config.cloudSteps;
+}
+
+void SkyDome::setStarsStrength(const f32 strength) {
+    m_config.starsStrength = std::clamp(strength, 0.0f, 1.0f);
+}
+
+f32 SkyDome::starsStrength() const {
+    return m_config.starsStrength;
+}
+
+void SkyDome::setExposure(const f32 exposure) {
+    m_config.exposure = std::max(0.0f, exposure);
+}
+
+f32 SkyDome::exposure() const {
+    return m_config.exposure;
+}
+
+void SkyDome::setHdrOutput(const bool hdr) {
+    m_config.hdrOutput = hdr;
+}
+
+bool SkyDome::hdrOutput() const {
+    return m_config.hdrOutput;
+}
+
+void SkyDome::setCloudsVisible(const bool visible) {
+    m_config.clouds = visible;
+}
+
+bool SkyDome::cloudsVisible() const {
+    return m_config.clouds;
+}
+
+u32 SkyDome::noiseTexture() const {
+    return m_noiseTexture;
+}
+
+i32 SkyDome::noiseSize() const {
+    return m_config.noiseSize;
+}
+
+vec3 SkyDome::sunDirection() const {
+    return m_sunDirection;
+}
+
+vec3 SkyDome::moonDirection() const {
+    return m_moonDirection;
+}
+
+void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition) const {
+    if (!isValid())
+        return;
+
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+
+    glUseProgram(m_program);
+
+    glUniformMatrix4fv(m_uniforms.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
+    glUniform3f(m_uniforms.cameraPosition, cameraPosition.x, cameraPosition.y, cameraPosition.z);
+    glUniform3f(m_uniforms.sunDirection, m_sunDirection.x, m_sunDirection.y, m_sunDirection.z);
+    glUniform3f(m_uniforms.moonDirection, m_moonDirection.x, m_moonDirection.y, m_moonDirection.z);
+    glUniform1f(m_uniforms.time, m_animationTime);
+    glUniform1f(m_uniforms.starAngle, m_starAngle);
+
+    const bool stars = m_config.stars && (m_config.starsStrength > 0.0f);
+
+    // Sterne verschwinden mit der Sonne (Beleuchtungsstärke wie im Vorbild)
+    glUniform1f(m_uniforms.starsStrength,
+                stars
+                    ? m_config.starsStrength * (1.0f - SmoothStep(-0.10f, 0.02f, m_sunDirection.y))
+                    : 0.0f);
+    glUniform1f(m_uniforms.sunStrength, m_config.sun ? 1.0f : 0.0f);
+    glUniform1f(m_uniforms.moonStrength, m_config.moon ? 1.0f : 0.0f);
+    glUniform1f(m_uniforms.exposure, m_config.exposure);
+    glUniform1f(m_uniforms.hdrOutput, m_config.hdrOutput ? 1.0f : 0.0f);
+
+    glUniform1f(m_uniforms.cloudCoverage, m_config.cloudCoverage);
+    glUniform1f(m_uniforms.cloudOpacity, m_config.clouds ? m_config.cloudOpacity : 0.0f);
+    glUniform1f(m_uniforms.cloudScale, m_config.cloudScale);
+    glUniform2f(m_uniforms.cloudWind, m_config.cloudWind.x, m_config.cloudWind.y);
+    glUniform1i(m_uniforms.cloudSteps, m_config.cloudSteps);
+
+    if (m_noiseTexture != 0)
+        glBindTextureUnit(0, m_noiseTexture);
+    glUniform1i(m_uniforms.cloudNoise, 0);
+
+    glBindVertexArray(m_vertexArray);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    glBindTextureUnit(0, 0);
+    glUseProgram(0);
+
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+}
+
+} // namespace sgl

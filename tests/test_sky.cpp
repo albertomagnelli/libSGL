@@ -20,7 +20,8 @@ namespace {
 struct SkyTestContext {
     SkyTestContext() {
         sgl::SetInitHint(sgl::InitHint::Platform, static_cast<i64>(sgl::Platform::X11));
-        if (auto result = sgl::Init(); !result) return;
+        if (auto result = sgl::Init(); !result)
+            return;
 
         sgl::WindowHints hints;
         hints.width = 96;
@@ -52,7 +53,7 @@ i32 Luminance(const std::array<u8, 4>& pixel) {
     return static_cast<i32>(pixel[0]) + pixel[1] + pixel[2];
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]") {
     if (std::getenv("DISPLAY") == nullptr) {
@@ -79,8 +80,7 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
 
     Batch3d batch;
     BeginBatch3d(&batch);
-    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.0f)),
-             Color{255, 120, 60, 255});
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.0f)), Color{255, 120, 60, 255});
     EndBatch3d();
 
     constexpr i32 size = 96;
@@ -114,8 +114,8 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
         const std::array<u8, 4> corner = image.getPixel(2, 2);
         const std::array<u8, 4> center = image.getPixel(size / 2, size / 2);
 
-        INFO("Pfad " << static_cast<int>(path) << ", Ecke " << Luminance(corner)
-                     << ", Mitte " << Luminance(center));
+        INFO("Pfad " << static_cast<int>(path) << ", Ecke " << Luminance(corner) << ", Mitte "
+                     << Luminance(center));
         REQUIRE(Luminance(corner) > 20);
         REQUIRE(center != corner);
     }
@@ -149,7 +149,8 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
         SKIP("Kein OpenGL-Kontext verfügbar.");
     }
 
-    const std::filesystem::path directory = "/tmp/opencode/sgl_skybox_test";
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-skybox-test";
     std::filesystem::remove_all(directory);
 
     for (const char* name : {"right", "left", "top", "bottom", "front", "back"}) {
@@ -165,8 +166,7 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
 
     Batch3d batch;
     BeginBatch3d(&batch);
-    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.0f)),
-             Color{255, 120, 60, 255});
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.0f)), Color{255, 120, 60, 255});
     EndBatch3d();
 
     constexpr i32 size = 96;
@@ -202,4 +202,5 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
     REQUIRE(corner[2] > corner[0]);
 
     skybox.unload();
+    std::filesystem::remove_all(directory);
 }

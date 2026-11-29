@@ -40,9 +40,9 @@ public:
 
     // Sechs Dateien in der Reihenfolge rechts, links, oben, unten, vorne, hinten
     // (= +X, -X, +Y, -Y, +Z, -Z).
-    bool loadFromFiles(const std::string& right, const std::string& left,
-                       const std::string& top, const std::string& bottom,
-                       const std::string& front, const std::string& back);
+    bool loadFromFiles(const std::string& right, const std::string& left, const std::string& top,
+                       const std::string& bottom, const std::string& front,
+                       const std::string& back);
 
     // Verzeichnis mit sechs Bildern. Gesucht werden right/left/top/bottom/
     // front/back, px/nx/... und posx/negx/... (png/jpg/jpeg/tga).
@@ -80,4 +80,4 @@ private:
     bool m_hdrOutput{true};
 };
 
-}  // namespace sgl
+} // namespace sgl

@@ -33,10 +33,14 @@ namespace {
 
 SampleCount NextSampleCount(const SampleCount current) {
     switch (current) {
-        case SampleCount::One: return SampleCount::Two;
-        case SampleCount::Two: return SampleCount::Four;
-        case SampleCount::Four: return SampleCount::Eight;
-        default: return SampleCount::One;
+    case SampleCount::One:
+        return SampleCount::Two;
+    case SampleCount::Two:
+        return SampleCount::Four;
+    case SampleCount::Four:
+        return SampleCount::Eight;
+    default:
+        return SampleCount::One;
     }
 }
 
@@ -47,18 +51,21 @@ f32 SmoothStep(const f32 edge0, const f32 edge1, const f32 value) {
 
 SampleCount SampleCountFromInt(const i32 value) {
     switch (value) {
-        case 8: return SampleCount::Eight;
-        case 4: return SampleCount::Four;
-        case 2: return SampleCount::Two;
-        default: return SampleCount::One;
+    case 8:
+        return SampleCount::Eight;
+    case 4:
+        return SampleCount::Four;
+    case 2:
+        return SampleCount::Two;
+    default:
+        return SampleCount::One;
     }
 }
 
 void BuildScene(Batch3d& batch) {
     BeginBatch3d(&batch);
 
-    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(120.0f, 0.1f, 120.0f),
-            Color{70, 74, 82, 255});
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(120.0f, 0.1f, 120.0f), Color{70, 74, 82, 255});
 
     DrawSphere(glm::translate(mat4(1.0f), vec3(0.0f, 1.25f, 0.0f)) *
                    glm::scale(mat4(1.0f), vec3(1.2f)),
@@ -134,7 +141,7 @@ void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
     EndRender2d();
 }
 
-}  // namespace
+} // namespace
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
@@ -231,16 +238,19 @@ auto main(int argc, char** argv) -> i32 {
     f64 lastTime = GetTime();
 
     while (!WindowShouldClose()) {
-        if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
+        if (IsKeyDown(Key::Escape))
+            window->setCloseRequested(true);
         if (IsKeyPressed(Key::P)) {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
         }
-        if (IsKeyPressed(Key::X)) msaa = NextSampleCount(msaa);
+        if (IsKeyPressed(Key::X))
+            msaa = NextSampleCount(msaa);
         if (IsKeyPressed(Key::C)) {
             clouds = !clouds;
             sky.setCloudsVisible(clouds);
         }
-        if (IsKeyPressed(Key::S)) shadows = !shadows;
+        if (IsKeyPressed(Key::S))
+            shadows = !shadows;
         if (IsKeyDown(Key::Equal) || IsKeyDown(Key::KPAdd)) {
             timeOfDay = std::min(timeOfDay + 0.05f, 24.0f);
             sky.setTimeOfDay(timeOfDay);

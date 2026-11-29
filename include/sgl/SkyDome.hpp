@@ -35,14 +35,14 @@ namespace sgl {
 class SkyDome {
 public:
     struct Config {
-        f32  timeOfDay{10.0f};     // Stunden 0..24 (6 = Sonnenaufgang, 12 = Mittag, 18 = Untergang)
-        f32  celestialTilt{0.82f}; // Steilheit der Sonnenbahn
+        f32 timeOfDay{10.0f};     // Stunden 0..24 (6 = Sonnenaufgang, 12 = Mittag, 18 = Untergang)
+        f32 celestialTilt{0.82f}; // Steilheit der Sonnenbahn
 
-        f32  cloudCoverage{0.45f}; // 0 = klar, 1 = zugezogen
-        f32  cloudOpacity{0.85f};  // Gesamtsichtbarkeit der Wolkenschicht
-        f32  cloudScale{1500.0f};  // Wolkengroesse in Welteinheiten
+        f32 cloudCoverage{0.45f};      // 0 = klar, 1 = zugezogen
+        f32 cloudOpacity{0.85f};       // Gesamtsichtbarkeit der Wolkenschicht
+        f32 cloudScale{1500.0f};       // Wolkengroesse in Welteinheiten
         vec2 cloudWind{0.35f, -0.22f}; // Zugrichtung und Geschwindigkeit
-        i32  cloudSteps{22};       // Raymarching-Schritte durch die Schicht
+        i32 cloudSteps{22};            // Raymarching-Schritte durch die Schicht
 
         bool clouds{true};
         bool stars{true};
@@ -112,8 +112,8 @@ public:
 
 private:
     Config m_config{};
-    f32    m_animationTime{0.0f};
-    f32    m_starAngle{0.0f};
+    f32 m_animationTime{0.0f};
+    f32 m_starAngle{0.0f};
 
     u32 m_program{0};
     u32 m_vertexArray{0};
@@ -143,4 +143,4 @@ private:
     vec3 m_moonDirection{0.0f, -1.0f, 0.0f};
 };
 
-}  // namespace sgl
+} // namespace sgl
