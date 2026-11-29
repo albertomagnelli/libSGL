@@ -257,10 +257,15 @@ Für einen schnellen Schatten-Test gibt es `sgl_example_3d_shadow` mit
 flachem Boden, einem Würfel und einfachem Shadowmapping; `--frame` rendert ein
 einzelnes PNG.
 
+`sgl_example_3d_primitives` stellt alle prozeduralen Primitive nebeneinander
+oder einzeln dar (`all`, `cube`, `sphere`, ... als Argument) und eignet sich zum
+Prüfen der Geometrie.
+
 ```bash
 ./build/examples/3d/sgl_example_3d_scratch
 ./build/examples/3d/sgl_example_3d_shadow
 ./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
+./build/examples/3d/sgl_example_3d_primitives all --frame /tmp/primitives.png
 ```
 
 Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,
