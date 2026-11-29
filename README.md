@@ -254,7 +254,7 @@ sowie CPU-/GPU-Culling. Steuerung: Maus orbiten/zoomen, `1`/`2`/`3` Shading,
 `F`/`D` Renderpfad, `S` Schatten, `C` Culling, `B` Bindless, `+`/`-` Exposure.
 
 Für einen schnellen Schatten-Test gibt es `sgl_example_3d_shadow` mit
-Bodenplane, einem Würfel und einfachem Shadowmapping; `--frame` rendert ein
+flachem Boden, einem Würfel und einfachem Shadowmapping; `--frame` rendert ein
 einzelnes PNG.
 
 ```bash

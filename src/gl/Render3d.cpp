@@ -420,16 +420,19 @@ uniform sampler2DShadow uShadowMap1;
 uniform sampler2DShadow uShadowMap2;
 uniform mat4  uShadowMatrices[3];
 uniform vec4  uShadowSplits;  // x,y,z = Split-Distanzen, w = Kaskaden
-uniform vec4  uShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = PCF, w = unbenutzt
+uniform vec4  uShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = PCF, w = Radius
 
 float Pcf(sampler2DShadow map, const vec3 coordinate, const vec2 texel) {
+    const int radius = int(uShadowParams.w);
     float sum = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    float taps = 0.0;
+    for (int y = -radius; y <= radius; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
             sum += texture(map, vec3(coordinate.xy + vec2(x, y) * texel, coordinate.z));
+            taps += 1.0;
         }
     }
-    return sum / 9.0;
+    return sum / max(taps, 1.0);
 }
 
 float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
@@ -1738,8 +1741,12 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
     for (u32 i = count; i < 3; ++i) shadow.matrices[i] = mat4(1.0f);
 
     shadow.splits = vec4(splits[0], splits[1], splits[2], static_cast<f32>(count));
+    const f32 pcfRadius =
+        settings.shadows.pcf
+            ? static_cast<f32>(std::max<u32>(settings.shadows.pcfKernel / 2u, 1u))
+            : 0.0f;
     shadow.params = vec4(settings.shadows.depthBias, settings.shadows.normalBias,
-                         settings.shadows.pcf ? 1.0f : 0.0f, 0.0f);
+                         settings.shadows.pcf ? 1.0f : 0.0f, pcfRadius);
 }
 
 void RenderShadowPass(Render3dDevice& device, FrameData& frame,

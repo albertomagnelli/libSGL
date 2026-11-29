@@ -2,7 +2,7 @@
 
 ## `sgl_example_3d_shadow`
 
-Minimalbeispiel: Bodenplane, ein Würfel und ein einfaches Schattenlicht.
+Minimalbeispiel: flacher Boden, ein Würfel und ein einfaches Schattenlicht.
 Praktisch zum Prüfen von Schatten, Kamera und Grundbeleuchtung.
 
 ```bash

@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <string_view>
+#include <tuple>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -515,7 +516,8 @@ TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
 
     Batch3d batch;
     BeginBatch3d(&batch);
-    DrawPlane(vec3(0.0f, 0.0f, 0.0f), vec2(12.0f, 12.0f), Color{120, 130, 140, 255});
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(12.0f, 0.1f, 12.0f),
+            Color{120, 130, 140, 255});
     DrawBox(vec3(0.0f, 0.76f, 0.0f), vec3(1.5f, 1.5f, 1.5f), Color{230, 130, 70, 255});
     EndBatch3d();
 
@@ -529,6 +531,7 @@ TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
     settings.shadowLight.intensity = 2.4f;
     settings.shadows.depthBias = 0.0025f;
     settings.shadows.normalBias = 0.03f;
+    settings.shadows.pcfKernel = 5;
     settings.lightCount = 0;
     settings.gpuCulling = true;
     settings.bindlessTextures = true;
@@ -572,4 +575,44 @@ TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
     REQUIRE(visible > 1000);
     REQUIRE(darker > 20);
     REQUIRE(GetLastRender3dStats().shadowCascades == 1);
+}
+
+TEST_CASE("Wuerfel-Primitiv ist geschlossen", "[render3d][primitives]") {
+    const Mesh& cube =
+        detail::GetPrimitiveMesh({detail::PrimitiveType::Cube, 0, 0, 0, 0});
+    REQUIRE(cube.getVertices().size() == 24);
+    REQUIRE(cube.getIndices().size() == 36);
+
+    // Flächen haben getrennte Vertices (harte Normalen); für die topologische
+    // Prüfung werden sie über ihre Position verschweißt.
+    std::map<std::tuple<f32, f32, f32>, u32> welded;
+    std::vector<u32> remap(cube.getVertices().size(), 0);
+    for (std::size_t i = 0; i < cube.getVertices().size(); ++i) {
+        const vec3& p = cube.getVertices()[i].getPosition();
+        const auto key = std::make_tuple(p.x, p.y, p.z);
+        const auto found = welded.find(key);
+        if (found == welded.end()) {
+            const u32 index = static_cast<u32>(welded.size());
+            welded.emplace(key, index);
+            remap[i] = index;
+        } else {
+            remap[i] = found->second;
+        }
+    }
+
+    std::map<std::pair<u32, u32>, i32> edges;
+    for (std::size_t i = 0; i + 2 < cube.getIndices().size(); i += 3) {
+        const u32 a = remap[cube.getIndices()[i]];
+        const u32 b = remap[cube.getIndices()[i + 1]];
+        const u32 c = remap[cube.getIndices()[i + 2]];
+        const auto add = [&edges](const u32 x, const u32 y) {
+            edges[{std::min(x, y), std::max(x, y)}] += 1;
+        };
+        add(a, b);
+        add(b, c);
+        add(c, a);
+    }
+    REQUIRE(welded.size() == 8);
+    REQUIRE(edges.size() == 18);
+    for (const auto& [edge, count] : edges) REQUIRE(count == 2);
 }

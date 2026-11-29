@@ -70,8 +70,9 @@ auto main(int argc, char** argv) -> i32 {
     Batch3d batch;
     BeginBatch3d(&batch);
 
-    // Bodenplane in der XZ-Ebene, y = 0.
-    DrawPlane(vec3(0.0f, 0.0f, 0.0f), vec2(12.0f, 12.0f), Color{120, 130, 140, 255});
+    // Flacher Boden (massiv, damit der Schatten sauber auf der Oberfläche liegt).
+    DrawBox(vec3(0.0f, -0.05f, 0.0f), vec3(12.0f, 0.1f, 12.0f),
+            Color{120, 130, 140, 255});
 
     // Würfel mit Unterkante auf dem Boden.
     DrawBox(vec3(0.0f, 0.76f, 0.0f), vec3(1.5f, 1.5f, 1.5f),
@@ -91,6 +92,7 @@ auto main(int argc, char** argv) -> i32 {
     settings.shadowLight.intensity = 2.4f;
     settings.shadows.depthBias = 0.0025f;
     settings.shadows.normalBias = 0.03f;
+    settings.shadows.pcfKernel = 5;
     settings.lightCount = 0;
     settings.gpuCulling = true;
     settings.bindlessTextures = true;
