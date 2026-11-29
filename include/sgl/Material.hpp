@@ -62,6 +62,10 @@ public:
     // Height 0, Emissive schwarz.
     Material();
 
+    // Stabile ID fuer GPU-Caches. Jede neu konstruierte Instanz bekommt eine
+    // neue ID; Kopien teilen die ID, solange der Inhalt identisch ist.
+    [[nodiscard]] u64 getId() const noexcept { return m_id; }
+
     // ── Zustand ──────────────────────────────────────────────────────────────
     [[nodiscard]] bool isValid() const noexcept;
     // Alle nicht-konstanten Maps haben dieselbe Größe; 1x1-Maps sind erlaubt.
@@ -149,6 +153,8 @@ public:
 
 private:
     void updateSize() noexcept;
+
+    u64 m_id{0};
 
     Image m_albedoMap;
     Image m_metallicMap;

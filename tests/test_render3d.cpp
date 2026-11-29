@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -767,6 +768,71 @@ TEST_CASE("Render3d Mesh-Pool vertraegt kurzlebige Meshes", "[gl][render3d]") {
         REQUIRE(GetLastRender3dStats().instances == 1);
         mesh.reset();
     }
+}
+
+TEST_CASE("Render3d Material-Cache erkennt neue Materialien an derselben Adresse",
+          "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 96;
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 0.0f, 3.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.pointShadows.enabled = false;
+    settings.shadowLight.direction = vec3(0.0f, 0.0f, -1.0f);
+    settings.shadowLight.intensity = 1.5f;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    // std::optional legt beide Materialien an derselben Adresse an.
+    std::optional<Material> material;
+
+    const auto render = [&](const Color color) {
+        material.emplace();
+        material->setAlbedo(color);
+        material->setMetallic(0.0f);
+        material->setRoughness(0.8f);
+
+        Batch3d batch;
+        BeginBatch3d(&batch);
+        DrawCube(mat4(1.0f), *material);
+        EndBatch3d();
+
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+        return target.readPixels();
+    };
+
+    const Image red = render(Color{255, 30, 30, 255});
+    material.reset();
+    const Image blue = render(Color{30, 30, 255, 255});
+
+    const std::array<u8, 4> redPixel = red.getPixel(size / 2, size / 2);
+    const std::array<u8, 4> bluePixel = blue.getPixel(size / 2, size / 2);
+
+    INFO("Rot: " << static_cast<int>(redPixel[0]) << "," << static_cast<int>(redPixel[1])
+                 << "," << static_cast<int>(redPixel[2]));
+    INFO("Blau: " << static_cast<int>(bluePixel[0]) << "," << static_cast<int>(bluePixel[1])
+                  << "," << static_cast<int>(bluePixel[2]));
+    REQUIRE(redPixel[0] > redPixel[2]);
+    REQUIRE(bluePixel[2] > bluePixel[0]);
 }
 
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {

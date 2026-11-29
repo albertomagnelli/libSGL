@@ -113,6 +113,7 @@ struct GeometryPool3d {
 };
 
 struct GpuMaterial3d {
+    u64 id{0};
     Texture2d albedo;
     Texture2d metallic;
     Texture2d roughness;
@@ -991,9 +992,12 @@ void EnsureSharedTextures(Render3dDevice& device) {
 
 GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material) {
     const auto found = device.materials.find(&material);
-    if (found != device.materials.end()) return found->second;
+    if (found != device.materials.end() && found->second.id == material.getId()) {
+        return found->second;
+    }
 
     GpuMaterial3d gpu;
+    gpu.id = material.getId();
     try {
         gpu.albedo = MakeTexture(material.getAlbedoMap(), true);
         gpu.metallic = MakeTexture(material.getMetallicMap(), false);
@@ -1025,7 +1029,7 @@ GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material) 
         gpu.emissiveHandle = HandleFor(device, gpu.emissive);
     }
 
-    auto [entry, inserted] = device.materials.emplace(&material, std::move(gpu));
+    auto [entry, inserted] = device.materials.insert_or_assign(&material, std::move(gpu));
     return entry->second;
 }
 

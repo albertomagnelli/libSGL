@@ -1,5 +1,7 @@
 #include <sgl/Material.hpp>
 
+#include <atomic>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -80,8 +82,16 @@ f32 FirstValue(const Image& image) noexcept {
 
 }  // namespace
 
+namespace {
+u64 NextMaterialId() {
+  static std::atomic<u64> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+}  // namespace
+
 Material::Material()
-    : m_albedoMap(MakeColorImage(WHITE)),
+    : m_id(NextMaterialId()),
+      m_albedoMap(MakeColorImage(WHITE)),
       m_metallicMap(MakeScalarImage(0.0f)),
       m_roughnessMap(MakeScalarImage(0.5f)),
       m_ambientOcclusionMap(MakeScalarImage(1.0f)),
