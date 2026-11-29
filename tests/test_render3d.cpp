@@ -497,3 +497,79 @@ TEST_CASE("Torus und Knoten sind geschlossen", "[render3d][primitives]") {
     checkClosed(detail::GetPrimitiveMesh(
         {detail::PrimitiveType::Knot, 64, 12, 2, 3}));
 }
+
+TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer noShadow(320, 240, options);
+    Framebuffer shadowed(320, 240, options);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawPlane(vec3(0.0f, 0.0f, 0.0f), vec2(12.0f, 12.0f), Color{120, 130, 140, 255});
+    DrawBox(vec3(0.0f, 0.76f, 0.0f), vec3(1.5f, 1.5f, 1.5f), Color{230, 130, 70, 255});
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(3.5f, 3.0f, 5.5f);
+    settings.camera.target = vec3(0.0f, 0.7f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.shadowLight.direction = vec3(0.5f, -1.0f, 0.3f);
+    settings.shadowLight.intensity = 2.4f;
+    settings.shadows.depthBias = 0.0025f;
+    settings.shadows.normalBias = 0.03f;
+    settings.lightCount = 0;
+    settings.gpuCulling = true;
+    settings.bindlessTextures = true;
+    settings.clearColor = Color{18, 22, 30, 255};
+    settings.exposure = 1.15f;
+
+    noShadow.bind();
+    noShadow.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    settings.shadows.mode = ShadowMode::Simple;
+    shadowed.bind();
+    shadowed.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Image a = noShadow.readPixels();
+    const Image b = shadowed.readPixels();
+
+    const std::array<u8, 4> background = a.getPixel(0, 0);
+    i32 visible = 0;
+    i32 darker = 0;
+    for (i32 y = 0; y < 240; ++y) {
+        for (i32 x = 0; x < 320; ++x) {
+            const std::array<u8, 4> pa = a.getPixel(x, y);
+            const std::array<u8, 4> pb = b.getPixel(x, y);
+            const i32 diff = std::abs(static_cast<i32>(pa[0]) - background[0]) +
+                             std::abs(static_cast<i32>(pa[1]) - background[1]) +
+                             std::abs(static_cast<i32>(pa[2]) - background[2]);
+            if (diff > 30) ++visible;
+
+            const i32 sumA = pa[0] + pa[1] + pa[2];
+            const i32 sumB = pb[0] + pb[1] + pb[2];
+            if (sumA - sumB > 15) ++darker;
+        }
+    }
+
+    REQUIRE(visible > 1000);
+    REQUIRE(darker > 20);
+    REQUIRE(GetLastRender3dStats().shadowCascades == 1);
+}

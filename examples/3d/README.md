@@ -1,4 +1,18 @@
-# 3D-Beispiel
+# 3D-Beispiele
+
+## `sgl_example_3d_shadow`
+
+Minimalbeispiel: Bodenplane, ein Würfel und ein einfaches Schattenlicht.
+Praktisch zum Prüfen von Schatten, Kamera und Grundbeleuchtung.
+
+```bash
+./build/examples/3d/sgl_example_3d_shadow
+./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
+```
+
+`S` schaltet den Schatten an/aus, `1`/`2`/`3` wechseln Flat/Phong/PBR.
+
+## `sgl_example_3d_scratch`
 
 `sgl_example_3d_scratch` zeigt `Batch3d`/`Render3d` mit einer vollständig
 prozeduralen Szene: Boden, Hintergrundplatte, 3D-Text aus `Font3d`, Würfel,

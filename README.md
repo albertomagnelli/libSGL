@@ -253,8 +253,14 @@ mit allen Primitiven, 16 Lichtern, Schatten, Forward/Deferred, Flat/Phong/PBR
 sowie CPU-/GPU-Culling. Steuerung: Maus orbiten/zoomen, `1`/`2`/`3` Shading,
 `F`/`D` Renderpfad, `S` Schatten, `C` Culling, `B` Bindless, `+`/`-` Exposure.
 
+Für einen schnellen Schatten-Test gibt es `sgl_example_3d_shadow` mit
+Bodenplane, einem Würfel und einfachem Shadowmapping; `--frame` rendert ein
+einzelnes PNG.
+
 ```bash
 ./build/examples/3d/sgl_example_3d_scratch
+./build/examples/3d/sgl_example_3d_shadow
+./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
 ```
 
 Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,
