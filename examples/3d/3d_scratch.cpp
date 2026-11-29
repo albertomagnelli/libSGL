@@ -15,6 +15,8 @@
 //   M                 : MSAA 1x/2x/4x/8x
 //   + / -             : Exposure
 //   Esc               : beenden
+//
+// Headless: ./sgl_example_3d_scratch --frame /tmp/scratch.png [--msaa 4] [--deferred]
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <sgl/sgl.hpp>
@@ -24,6 +26,7 @@
 #include <cmath>
 #include <exception>
 #include <cstdio>
+#include <cstring>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -49,8 +52,48 @@ Color LightColor(const i32 index) {
 
 }  // namespace
 
-auto main() -> i32 {
-    std::unique_ptr<Window> window = CreateWindow(1280, 720, "3D Scratch").value();
+SampleCount SampleCountFromInt(const i32 value) {
+    switch (value) {
+        case 8: return SampleCount::Eight;
+        case 4: return SampleCount::Four;
+        case 2: return SampleCount::Two;
+        default: return SampleCount::One;
+    }
+}
+
+auto main(int argc, char** argv) -> i32 {
+    std::filesystem::path framePath;
+    SampleCount msaa = SampleCount::One;
+    bool deferred = false;
+    for (i32 i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
+            framePath = argv[++i];
+        } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
+            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+        } else if (std::strcmp(argv[i], "--deferred") == 0) {
+            deferred = true;
+        }
+    }
+
+    std::unique_ptr<Window> window;
+    if (!framePath.empty()) {
+        WindowHints hints;
+        hints.width = 1280;
+        hints.height = 720;
+        hints.title = "3D Scratch";
+        hints.visible = false;
+        hints.contextVersionMajor = 4;
+        hints.contextVersionMinor = 6;
+        hints.contextProfile = ContextProfile::Core;
+        auto created = InitWindow(hints);
+        if (!created) {
+            std::fprintf(stderr, "Fenster: %s\n", created.error().message.c_str());
+            return 1;
+        }
+        window = std::move(*created);
+    } else {
+        window = CreateWindow(1280, 720, "3D Scratch").value();
+    }
     glClearColor(0.04f, 0.05f, 0.08f, 1.0f);
 
     Font3d textFont;
@@ -114,7 +157,8 @@ auto main() -> i32 {
     settings.camera.target = vec3(0.0f, 0.8f, 0.0f);
     settings.camera.fovYDegrees = 50.0f;
     settings.shading = ShadingModel::Pbr;
-    settings.path = RenderPath::Forward;
+    settings.path = deferred ? RenderPath::Deferred : RenderPath::Forward;
+    settings.msaaSamples = msaa;
     settings.shadows.mode = ShadowMode::Simple;
     settings.shadowLight.direction = vec3(-0.7f, -1.0f, -0.5f);
     settings.shadowLight.color = vec3(0.95f, 0.98f, 1.0f);
@@ -144,6 +188,32 @@ auto main() -> i32 {
 
     ShadowCycle shadowCycle = ShadowCycle::Simple;
     i32 shadowMode = 1;
+
+    if (!framePath.empty()) {
+        const f32 yawRadians = glm::radians(yaw);
+        const f32 pitchRadians = glm::radians(pitch);
+        settings.camera.position =
+            settings.camera.target +
+            vec3(std::cos(pitchRadians) * std::sin(yawRadians), std::sin(pitchRadians),
+                 std::cos(pitchRadians) * std::cos(yawRadians)) *
+                distance;
+
+        FramebufferOptions options;
+        options.isDepth = true;
+        Framebuffer target(1280, 720, options);
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+
+        Image image = target.readPixels();
+        image.flipVertically();
+        ImageIO::Save(image, framePath);
+        window.reset();
+        Terminate();
+        return 0;
+    }
 
     while (!WindowShouldClose()) {
         if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
