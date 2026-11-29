@@ -38,14 +38,15 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 
 - Fensterverwaltung: Erstellen, Größe, Position, Titel, Sichtbarkeit,
   Dekoration, Vollbild, Icons, Opazität, Größenlimits, Seitenverhältnis
-- Raylib-ähnliche freie Fensterfunktionen (`CreateWindow(width, height, title)`,
-  `InitWindow`, `SetWindowTitle`, `SetWindowSize`, `SwapBuffers`,
+- Raylib-ähnliche freie Fensterfunktionen (`CreateWindow(width, height, title,
+  samples = 4)`, `InitWindow`, `SetWindowTitle`, `SetWindowSize`, `SwapBuffers`,
   `ToggleFullscreen`, `WindowShouldClose`, `GetScreenWidth`, `GetMonitorCount`,
-  …), die auf
-  `g_actualWindow` bzw. dem aktuellen GL-Kontext arbeiten. `CreateWindow`,
-  `InitWindow` und `Window::Create` machen den Kontext sofort aktuell und
-  laden die OpenGL-Funktionszeiger. Unter Windows hebt `Window.hpp` das
-  `windows.h`-Makro `CreateWindow` auf; die Win32-API bleibt über
+  …), die auf `g_actualWindow` bzw. dem aktuellen GL-Kontext arbeiten.
+  `CreateWindow` aktiviert per Default 4x-MSAA (`samples = 0` schaltet es ab);
+  die tatsächliche Sample-Zahl liefert `getAttrib(WindowAttrib::Samples)`.
+  `CreateWindow`, `InitWindow` und `Window::Create` machen den Kontext sofort
+  aktuell und laden die OpenGL-Funktionszeiger. Unter Windows hebt `Window.hpp`
+  das `windows.h`-Makro `CreateWindow` auf; die Win32-API bleibt über
   `CreateWindowA/W` erreichbar.
 - OpenGL-Kontexte: GLX/EGL (X11), EGL (Wayland), WGL (Win32), NSOpenGL (macOS),
   OSMesa (optional, Null-Plattform)

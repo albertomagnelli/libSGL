@@ -526,11 +526,13 @@ std::expected<std::unique_ptr<Window>, Error> InitWindow(const WindowHints& hint
 }
 
 std::expected<std::unique_ptr<Window>, Error> CreateWindow(const i32 width, const i32 height,
-                                                           const std::string_view title) {
+                                                           const std::string_view title,
+                                                           const i32 samples) {
     WindowHints hints;
     hints.width = width;
     hints.height = height;
     hints.title = std::string(title);
+    hints.samples = samples;
     hints.contextVersionMajor = 4;
     hints.contextVersionMinor = 6;
     hints.contextProfile = ContextProfile::Core;

@@ -174,11 +174,17 @@ WindowHints GetDefaultWindowHints();
  * (OpenGL 4.6 Core, Fallback auf 3.3 Core), macht den Kontext aktuell und
  * laedt die OpenGL-Funktionszeiger.
  *
+ * `samples` ist die Anzahl der MSAA-Samples des Default-Framebuffers. Default
+ * ist 4, damit Mesh-Glyphen und Formen kantengeglaettet sind; 0 deaktiviert
+ * MSAA. Ist die gewuenschte Sample-Zahl nicht verfuegbar, faellt das Backend
+ * auf einen Config ohne MSAA zurueck; die tatsaechliche Zahl liefert
+ * `window->getAttrib(WindowAttrib::Samples)`.
+ *
  * Unter Windows wird das windows.h-Makro CreateWindow in diesem Header
  * aufgehoben; die Win32-API bleibt ueber CreateWindowA/W erreichbar.
  */
 [[nodiscard]] std::expected<std::unique_ptr<Window>, Error> CreateWindow(
-    i32 width, i32 height, std::string_view title);
+    i32 width, i32 height, std::string_view title, i32 samples = 4);
 
 // ─── Freie Fensterfunktionen (raylib-aehnlich) ──────────────────────────────
 //
