@@ -1,0 +1,380 @@
+#include <catch_amalgamated.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <string_view>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <sgl/Framebuffer.hpp>
+#include <sgl/GL.hpp>
+#include <sgl/Render3d.hpp>
+#include <sgl/sgl.hpp>
+
+using namespace sgl;
+
+namespace {
+
+struct Render3dTestContext {
+    Render3dTestContext() {
+        sgl::SetInitHint(sgl::InitHint::Platform, static_cast<i64>(sgl::Platform::X11));
+        if (auto result = sgl::Init(); !result) return;
+
+        sgl::WindowHints hints;
+        hints.width = 160;
+        hints.height = 160;
+        hints.title = "sgl render3d test";
+        hints.visible = false;
+        hints.contextVersionMajor = 4;
+        hints.contextVersionMinor = 6;
+        hints.contextProfile = sgl::ContextProfile::Core;
+
+        auto window = sgl::Window::Create(hints);
+        if (!window) {
+            sgl::Terminate();
+            return;
+        }
+        this->window = std::move(*window);
+        this->window->makeContextCurrent();
+        gl::Load();
+    }
+
+    ~Render3dTestContext() {
+        window.reset();
+        sgl::Terminate();
+    }
+
+    std::unique_ptr<sgl::Window> window;
+};
+
+}  // namespace
+
+TEST_CASE("Camera3d, Aabb und Frustum", "[render3d][math]") {
+    Camera3d camera;
+    camera.position = vec3(0.0f, 0.0f, 5.0f);
+    camera.target = vec3(0.0f);
+    camera.fovYDegrees = 60.0f;
+
+    const mat4 viewProjection = camera.projectionMatrix(1.0f) * camera.viewMatrix();
+    const Frustum frustum = Frustum::FromViewProjection(viewProjection);
+
+    REQUIRE(frustum.intersects(Aabb{vec3(-0.5f), vec3(0.5f)}));
+    REQUIRE(frustum.intersects(Aabb{vec3(-2.0f, -2.0f, -2.0f), vec3(2.0f, 2.0f, 2.0f)}));
+    REQUIRE_FALSE(frustum.intersects(Aabb{vec3(10.0f, 10.0f, 10.0f), vec3(11.0f, 11.0f, 11.0f)}));
+
+    const Aabb transformed = Aabb::Transform(Aabb{vec3(-0.5f), vec3(0.5f)},
+                                             glm::translate(mat4(1.0f), vec3(2.0f, 3.0f, 4.0f)));
+    REQUIRE(transformed.min.x == Catch::Approx(1.5f));
+    REQUIRE(transformed.max.z == Catch::Approx(4.5f));
+}
+
+TEST_CASE("Render3d zeichnet Forward und Deferred", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 160;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+
+    Framebuffer forwardTarget(size, size, options);
+    Framebuffer deferredTarget(size, size, options);
+    REQUIRE(forwardTarget.isComplete());
+    REQUIRE(deferredTarget.isComplete());
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawBox(vec3(0.0f, -0.65f, 0.0f), vec3(6.0f, 0.1f, 6.0f), Color{90, 100, 110, 255});
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.5f, 0.0f)) *
+                 glm::rotate(mat4(1.0f), glm::radians(25.0f), vec3(0.0f, 1.0f, 0.0f)),
+             Color{240, 150, 60, 255});
+    DrawSphere(glm::translate(mat4(1.0f), vec3(1.6f, 0.4f, 0.0f)) *
+                   glm::scale(mat4(1.0f), vec3(0.8f)),
+               Color{80, 170, 240, 255});
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 2.6f, 5.5f);
+    settings.camera.target = vec3(0.0f, 0.4f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Pbr;
+    settings.path = RenderPath::Forward;
+    settings.shadows.mode = ShadowMode::None;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    forwardTarget.bind();
+    forwardTarget.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Image forwardImage = forwardTarget.readPixels();
+
+    i32 forwardLit = 0;
+    i32 forwardBright = 0;
+    for (i32 y = 0; y < size; ++y) {
+        for (i32 x = 0; x < size; ++x) {
+            const std::array<u8, 4> pixel = forwardImage.getPixel(x, y);
+            const i32 sum = pixel[0] + pixel[1] + pixel[2];
+            if (sum > 90) ++forwardLit;
+            if (sum > 300) ++forwardBright;
+        }
+    }
+
+    REQUIRE(forwardLit > 200);
+    REQUIRE(forwardBright > 20);
+
+    const Render3dStats forwardStats = GetLastRender3dStats();
+    REQUIRE(forwardStats.instances == 3);
+    REQUIRE(forwardStats.visible == 3);
+    REQUIRE(forwardStats.culled == 0);
+    REQUIRE(forwardStats.drawCalls >= 1);
+
+    settings.path = RenderPath::Deferred;
+    settings.bindlessTextures = true;
+    deferredTarget.bind();
+    deferredTarget.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Image deferredImage = deferredTarget.readPixels();
+
+    i32 deferredBright = 0;
+    for (i32 y = 0; y < size; ++y) {
+        for (i32 x = 0; x < size; ++x) {
+            const std::array<u8, 4> pixel = deferredImage.getPixel(x, y);
+            if ((pixel[0] + pixel[1] + pixel[2]) > 300) ++deferredBright;
+        }
+    }
+
+    REQUIRE(deferredBright > 20);
+
+    // Beide Pfade müssen ähnlich viel helle Geometrie abdecken.
+    const i32 difference = std::abs(forwardBright - deferredBright);
+    const i32 tolerance = std::max(forwardBright, deferredBright) / 2 + 10;
+    REQUIRE(difference < tolerance);
+}
+
+TEST_CASE("Render3d GPU-Culling und Primitive", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(160, 160, options);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.0f)), RED);
+    DrawTetrahedron(glm::translate(mat4(1.0f), vec3(2.0f, 0.0f, 0.0f)), GREEN);
+    DrawCone(glm::translate(mat4(1.0f), vec3(-2.0f, 0.0f, 0.0f)), BLUE);
+    DrawCylinder(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, -2.0f)), YELLOW);
+    // Weit hinter der Kamera: muss gecullt werden.
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.0f, 50.0f)), MAGENTA);
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 1.5f, 6.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.gpuCulling = true;
+
+    target.bind();
+    target.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Render3dStats stats = GetLastRender3dStats();
+    REQUIRE(stats.instances == 5);
+    REQUIRE(stats.visible >= 4);
+    REQUIRE(stats.culled >= 1);
+}
+
+TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawSphere(mat4(1.0f), WHITE, 16, 8);
+    DrawTorus(mat4(1.0f), WHITE, 16, 8);
+    DrawKnot(mat4(1.0f), WHITE, 32, 8);
+    DrawPyramid(mat4(1.0f), WHITE);
+    EndBatch3d();
+
+    REQUIRE(batch.getInstanceCount() == 4);
+}
+
+TEST_CASE("glDrawElementsIndirect funktioniert im Testkontext", "[gl][render3d-indirect]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    Framebuffer target(64, 64);
+    target.bind();
+    target.setViewport();
+    target.clear(Color(0, 0, 0, 255));
+
+    const std::string_view vertexSource = R"(
+layout(location = 0) in vec2 aPosition;
+void main() { gl_Position = vec4(aPosition + vec2(float(gl_InstanceID) * 0.0), 0.0, 1.0); }
+)";
+    const std::string_view fragmentSource = R"(
+out vec4 fragColor;
+void main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }
+)";
+
+    std::vector<StageSource> stages;
+    StageSource vertexStage;
+    vertexStage.stage = ShaderStage::Vertex;
+    vertexStage.source = std::string(vertexSource);
+    StageSource fragmentStage;
+    fragmentStage.stage = ShaderStage::Fragment;
+    fragmentStage.source = std::string(fragmentSource);
+    stages.push_back(std::move(vertexStage));
+    stages.push_back(std::move(fragmentStage));
+
+    Shader program = Shader::FromSources(std::move(stages));
+    REQUIRE(program.isValid());
+
+    const f32 vertices[] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+    const u32 indices[] = {0, 1, 2};
+
+    u32 vao = 0, vbo = 0, ebo = 0, indirect = 0;
+    gl::glCreateVertexArrays(1, &vao);
+    gl::glCreateBuffers(1, &vbo);
+    gl::glCreateBuffers(1, &ebo);
+    gl::glCreateBuffers(1, &indirect);
+
+    gl::glNamedBufferData(vbo, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    gl::glNamedBufferData(ebo, sizeof(indices), indices, GL_STATIC_DRAW);
+
+    gl::glVertexArrayVertexBuffer(vao, 0, vbo, 0, sizeof(f32) * 2);
+    gl::glVertexArrayElementBuffer(vao, ebo);
+    gl::glEnableVertexArrayAttrib(vao, 0);
+    gl::glVertexArrayAttribFormat(vao, 0, 2, GL_FLOAT, GL_FALSE, 0);
+    gl::glVertexArrayAttribBinding(vao, 0, 0);
+
+    struct Command { u32 count; u32 instanceCount; u32 firstIndex; i32 baseVertex; u32 baseInstance; };
+    const Command command{3, 1, 0, 0, 0};
+    gl::glNamedBufferData(indirect, sizeof(command), &command, GL_STATIC_DRAW);
+
+    program.use();
+    gl::glBindVertexArray(vao);
+    gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, indirect);
+    gl::glDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr);
+    gl::glBindVertexArray(0);
+
+    Framebuffer::BindDefault();
+
+    const Image image = target.readPixels();
+    const std::array<u8, 4> pixel = image.getPixel(32, 32);
+    REQUIRE(pixel[0] > 200);
+}
+
+TEST_CASE("Render3d Schatten und Bindless-Pfad", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer noShadow(160, 160, options);
+    Framebuffer shadowed(160, 160, options);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawBox(vec3(0.0f, -0.55f, 0.0f), vec3(4.0f, 0.1f, 4.0f), Color{180, 180, 180, 255});
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f, 0.2f, 0.0f)),
+             Color{250, 180, 80, 255});
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 4.0f, 4.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.shadowLight.direction = vec3(0.4f, -1.0f, 0.3f);
+    settings.gpuCulling = false;
+
+    noShadow.bind();
+    noShadow.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    settings.shadows.mode = ShadowMode::Simple;
+    shadowed.bind();
+    shadowed.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    REQUIRE(GetLastRender3dStats().shadowCascades == 1);
+
+    const Image noShadowImage = noShadow.readPixels();
+    const Image shadowImage = shadowed.readPixels();
+
+    i32 darker = 0;
+    for (i32 y = 0; y < 160; ++y) {
+        for (i32 x = 0; x < 160; ++x) {
+            const std::array<u8, 4> a = noShadowImage.getPixel(x, y);
+            const std::array<u8, 4> b = shadowImage.getPixel(x, y);
+            const i32 sumA = a[0] + a[1] + a[2];
+            const i32 sumB = b[0] + b[1] + b[2];
+            if (sumA - sumB > 20) ++darker;
+        }
+    }
+    REQUIRE(darker > 10);
+
+    settings.shadows.mode = ShadowMode::Cascaded;
+    shadowed.bind();
+    shadowed.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+    REQUIRE(GetLastRender3dStats().shadowCascades == 3);
+
+    // Bindless-Texturpfad muss dieselbe Szene sichtbar rendern.
+    settings.shadows.mode = ShadowMode::None;
+    settings.bindlessTextures = true;
+    noShadow.bind();
+    noShadow.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Image bindlessImage = noShadow.readPixels();
+    i32 bindlessLit = 0;
+    for (i32 y = 0; y < 160; ++y) {
+        for (i32 x = 0; x < 160; ++x) {
+            const std::array<u8, 4> pixel = bindlessImage.getPixel(x, y);
+            if ((pixel[0] + pixel[1] + pixel[2]) > 300) ++bindlessLit;
+        }
+    }
+    REQUIRE(bindlessLit > 10);
+}

@@ -1,0 +1,235 @@
+#pragma once
+
+// ─────────────────────────────────────────────────────────────────────────────
+// sgl · Render3d
+//
+// Gebatchtes 3D-Rendering mit Frustumculling, Shadow-Mapping, Forward-/
+// Deferred-Pfad, Flat-/Phong-/PBR-Shading und prozeduralen Primitiven.
+//
+//   Batch3d batch;
+//   Render3d renderer(&batch);
+//
+//   BeginBatch3d(&batch);
+//   DrawMesh(mesh, modelMatrix);
+//   DrawSphere(translate(mat4(1.0f), vec3(0, 1, 0)), ORANGE);
+//   EndBatch3d();
+//
+//   Render3dSettings settings;
+//   settings.camera.position = {0, 3, 8};
+//   BeginRender3d(&batch, settings);
+//   EndRender3d();
+//
+// Die GPU-Ressourcen (Mesh-/Material-Cache, Geometry-Pool, Shadow-Maps) gelten
+// pro OpenGL-Kontext. Meshes und Materialien müssen bis EndRender3d() am Leben
+// bleiben und dürfen währenddessen nicht verändert werden.
+// ─────────────────────────────────────────────────────────────────────────────
+
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <span>
+#include <vector>
+
+#include "Camera3d.hpp"
+#include "Color.hpp"
+#include "Types.hpp"
+
+namespace sgl {
+
+class Mesh;
+class Material;
+
+namespace detail {
+struct Batch3dAccess;
+}
+
+// ─── Beleuchtung ────────────────────────────────────────────────────────────
+
+enum class LightType : u8 { Directional, Point, Spot };
+
+struct Light3d {
+    LightType type{LightType::Point};
+    vec3      position{0.0f};
+    vec3      direction{0.0f, -1.0f, 0.0f};
+    vec3      color{1.0f};
+    f32       intensity{1.0f};
+    f32       range{10.0f};
+    f32       innerConeDegrees{20.0f};
+    f32       outerConeDegrees{30.0f};
+};
+
+struct DirectionalLight {
+    vec3 direction{-0.4f, -1.0f, -0.3f};
+    vec3 color{1.0f};
+    f32  intensity{1.0f};
+};
+
+// ─── Einstellungen ──────────────────────────────────────────────────────────
+
+enum class ShadingModel : u8 { Flat, Phong, Pbr };
+enum class RenderPath : u8 { Forward, Deferred };
+enum class ShadowMode : u8 { None, Simple, Cascaded };
+
+struct ShadowSettings {
+    ShadowMode         mode{ShadowMode::Simple};
+    u32                simpleResolution{2048};
+    std::array<u32, 3> cascadeResolutions{4096, 2048, 1024};
+    f32                maxDistance{100.0f};
+    f32                splitLambda{0.5f};
+    f32                depthBias{0.0015f};
+    f32                normalBias{0.02f};
+    bool               pcf{true};
+    u32                pcfKernel{3};
+};
+
+struct Render3dSettings {
+    Camera3d camera;
+
+    // Optional: explizite Matrizen statt Camera3d.
+    bool useExplicitMatrices{false};
+    mat4 view{1.0f};
+    mat4 projection{1.0f};
+
+    DirectionalLight         shadowLight;
+    std::array<Light3d, 16>  lights{};
+    u32                      lightCount{0};
+
+    ShadingModel shading{ShadingModel::Phong};
+    RenderPath   path{RenderPath::Forward};
+    ShadowSettings shadows;
+    bool         frustumCulling{true};
+    bool         gpuCulling{true};
+    bool         bindlessTextures{true};
+    f32          exposure{1.0f};
+    Color        clearColor{20, 24, 32, 255};
+    bool         clearDepthAfter{true};
+};
+
+struct Render3dStats {
+    u64          instances{0};
+    u64          visible{0};
+    u64          culled{0};
+    u64          drawCalls{0};
+    u32          lights{0};
+    u32          shadowCascades{0};
+    RenderPath   path{RenderPath::Forward};
+    ShadingModel shading{ShadingModel::Phong};
+    bool         gpuCulling{false};
+    bool         bindless{false};
+};
+
+// ─── Batch ──────────────────────────────────────────────────────────────────
+
+class Batch3d {
+public:
+    Batch3d() = default;
+    ~Batch3d() = default;
+
+    Batch3d(const Batch3d&) = delete;
+    Batch3d& operator=(const Batch3d&) = delete;
+    Batch3d(Batch3d&&) noexcept = default;
+    Batch3d& operator=(Batch3d&&) noexcept = default;
+
+    void clear();
+
+    [[nodiscard]] bool isEmpty() const noexcept { return m_instances.empty(); }
+    [[nodiscard]] std::size_t getInstanceCount() const noexcept { return m_instances.size(); }
+
+    struct MaterialOverride {
+        Color albedo{255, 255, 255, 255};
+        Color emissive{0, 0, 0, 255};
+        f32   metallic{0.0f};
+        f32   roughness{0.6f};
+        bool  active{false};
+    };
+
+    struct Instance {
+        const Mesh*      mesh{nullptr};
+        mat4             transform{1.0f};
+        const Material*  material{nullptr};
+        MaterialOverride overrideMaterial{};
+    };
+
+private:
+    friend struct detail::Batch3dAccess;
+
+    std::vector<Instance> m_instances;
+};
+
+class Render3d {
+public:
+    explicit Render3d(Batch3d* batch = nullptr);
+
+    Render3d(const Render3d&) = delete;
+    Render3d& operator=(const Render3d&) = delete;
+    Render3d(Render3d&&) = delete;
+    Render3d& operator=(Render3d&&) = delete;
+
+    void begin(Batch3d* batch = nullptr, const Render3dSettings& settings = {});
+    void end();
+
+    [[nodiscard]] Batch3d* getBatch() const noexcept {
+        return m_activeBatch != nullptr ? m_activeBatch : m_batch;
+    }
+    [[nodiscard]] bool isActive() const noexcept { return m_active; }
+    [[nodiscard]] const Render3dStats& getStats() const noexcept { return m_stats; }
+
+private:
+    Batch3d*         m_batch{nullptr};
+    Batch3d*         m_activeBatch{nullptr};
+    Render3dSettings m_settings{};
+    Render3dStats    m_stats{};
+    bool             m_active{false};
+};
+
+[[nodiscard]] Batch3d&  GetDefaultBatch3d();
+[[nodiscard]] Render3d& GetDefaultRender3d();
+
+// ─── Sammlung ───────────────────────────────────────────────────────────────
+void BeginBatch3d(Batch3d* batch = nullptr);
+void EndBatch3d();
+
+// ─── Rendering ──────────────────────────────────────────────────────────────
+void BeginRender3d(Batch3d* batch = nullptr, const Render3dSettings& settings = {});
+void EndRender3d();
+
+[[nodiscard]] const Render3dStats& GetLastRender3dStats();
+
+// ─── Zeichnen ───────────────────────────────────────────────────────────────
+void DrawMesh(const Mesh& mesh, const mat4& transform);
+
+// Prozedurale Einheitsprimitive. Zentriert im Ursprung, Ausdehnung 1
+// (Kegel/Zylinder von y = -0.5 bis y = +0.5).
+void DrawCube(const mat4& transform, Color color);
+void DrawCube(const mat4& transform, const Material& material);
+
+void DrawBox(vec3 center, vec3 size, Color color);
+void DrawBox(vec3 center, vec3 size, const Material& material);
+
+void DrawTetrahedron(const mat4& transform, Color color);
+void DrawTetrahedron(const mat4& transform, const Material& material);
+
+void DrawSphere(const mat4& transform, Color color, u32 segments = 32, u32 rings = 16);
+void DrawSphere(const mat4& transform, const Material& material, u32 segments = 32,
+                u32 rings = 16);
+
+void DrawCone(const mat4& transform, Color color, u32 segments = 32);
+void DrawCone(const mat4& transform, const Material& material, u32 segments = 32);
+
+void DrawCylinder(const mat4& transform, Color color, u32 segments = 32);
+void DrawCylinder(const mat4& transform, const Material& material, u32 segments = 32);
+
+void DrawPyramid(const mat4& transform, Color color);
+void DrawPyramid(const mat4& transform, const Material& material);
+
+void DrawTorus(const mat4& transform, Color color, u32 majorSegments = 32,
+               u32 minorSegments = 16);
+void DrawTorus(const mat4& transform, const Material& material, u32 majorSegments = 32,
+               u32 minorSegments = 16);
+
+void DrawKnot(const mat4& transform, Color color, u32 segments = 128,
+              u32 tubeSegments = 16, u32 p = 2, u32 q = 3);
+void DrawKnot(const mat4& transform, const Material& material, u32 segments = 128,
+              u32 tubeSegments = 16, u32 p = 2, u32 q = 3);
+
+}  // namespace sgl

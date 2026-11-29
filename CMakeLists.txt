@@ -77,6 +77,8 @@ set(SGL_SOURCES
     src/gl/MeshVertex.cpp
     src/gl/Model.cpp
     src/gl/Render2d.cpp
+    src/gl/Render3d.cpp
+    src/gl/Primitives3d.cpp
     src/gl/ModelObj.cpp
     src/gl/TinyObjLoaderImpl.cpp
     src/gl/Noise.cpp
@@ -344,6 +346,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(SGL_BUILD_EXAMPLES)
     add_subdirectory(examples/2d)
+    add_subdirectory(examples/3d)
     add_subdirectory(examples/gl_loader)
     add_subdirectory(examples/window)
     add_subdirectory(examples/font)

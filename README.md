@@ -83,6 +83,15 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Batch. `BeginRender2d`/`Render2d::begin` akzeptieren optional eine homogene
   2D-Matrix (Default Einheitsmatrix); `Translation2d`, `Rotation2d` und
   `Scaling2d` bauen die Transformationen.
+- 3D-Rendering: gebatcht über `Batch3d`/`Render3d` mit
+  `BeginBatch3d`/`EndBatch3d` und `BeginRender3d`/`EndRender3d`. Forward
+  (Default) und Deferred, Flat-/Phong-/PBR-Shading, eine
+  Schatten-Richtungslichtquelle mit Simple- oder 3-Kaskaden-Shadowmapping
+  (4096/2048/1024), bis zu 16 zusätzliche Punkt-/Spot-/Richtungslichter,
+  CPU-/GPU-Frustumculling über Compute + SSBOs, Bindless-Texturen mit
+  Materialgruppen-Fallback sowie prozedurale Primitive (Cube, Box, Tetraeder,
+  Sphere, Cone, Cylinder, Pyramid, Torus, Knot) in Color- und
+  Material-Varianten.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve
@@ -237,6 +246,15 @@ Bitmap- oder einen SDF-`Font`.
 
 ```bash
 ./build/examples/2d/sgl_example_2d_scratch
+```
+
+Unter `examples/3d/` zeigt `sgl_example_3d_scratch` eine prozedurale 3D-Szene
+mit allen Primitiven, 16 Lichtern, Schatten, Forward/Deferred, Flat/Phong/PBR
+sowie CPU-/GPU-Culling. Steuerung: Maus orbiten/zoomen, `1`/`2`/`3` Shading,
+`F`/`D` Renderpfad, `S` Schatten, `C` Culling, `B` Bindless, `+`/`-` Exposure.
+
+```bash
+./build/examples/3d/sgl_example_3d_scratch
 ```
 
 Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,

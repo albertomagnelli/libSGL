@@ -1,0 +1,2281 @@
+#include <sgl/Render3d.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cctype>
+#include <cstring>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <sgl/Context.hpp>
+#include <sgl/GL.hpp>
+#include <sgl/Log.hpp>
+#include <sgl/Material.hpp>
+#include <sgl/Model.hpp>
+#include <sgl/Shader.hpp>
+#include <sgl/Texture.hpp>
+#include <sgl/Window.hpp>
+
+#include "Primitives3d.hpp"
+
+namespace sgl {
+
+using namespace gl;
+
+namespace detail {
+
+struct Batch3dAccess {
+    static const std::vector<Batch3d::Instance>& Instances(const Batch3d& batch) {
+        return batch.m_instances;
+    }
+
+    static void AddMesh(Batch3d& batch, const Mesh& mesh, const mat4& transform) {
+        Batch3d::Instance instance;
+        instance.mesh = &mesh;
+        instance.transform = transform;
+        instance.material = mesh.getMaterial().get();
+        batch.m_instances.push_back(instance);
+    }
+
+    static void AddMaterial(Batch3d& batch, const Mesh& mesh, const mat4& transform,
+                            const Material& material) {
+        Batch3d::Instance instance;
+        instance.mesh = &mesh;
+        instance.transform = transform;
+        instance.material = &material;
+        batch.m_instances.push_back(instance);
+    }
+
+    static void AddColored(Batch3d& batch, const Mesh& mesh, const mat4& transform,
+                           const Color color, const f32 metallic, const f32 roughness) {
+        Batch3d::Instance instance;
+        instance.mesh = &mesh;
+        instance.transform = transform;
+        instance.overrideMaterial.active = true;
+        instance.overrideMaterial.albedo = color;
+        instance.overrideMaterial.metallic = metallic;
+        instance.overrideMaterial.roughness = roughness;
+        batch.m_instances.push_back(instance);
+    }
+};
+
+}  // namespace detail
+
+namespace {
+
+Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings);
+
+constexpr f32 kEpsilon = 1e-6f;
+
+// ─── Batch-Zugriff ──────────────────────────────────────────────────────────
+
+Batch3d* g_collectingBatch = nullptr;
+bool     g_warnedNoCollection = false;
+
+// ─── GPU-Ressourcen ─────────────────────────────────────────────────────────
+
+struct MeshEntry3d {
+    u64         firstIndexBytes{0};
+    u32         indexCount{0};
+    i32         baseVertex{0};
+    Aabb        bounds{};
+    const void* vertexData{nullptr};
+    std::size_t vertexCount{0};
+    const void* indexData{nullptr};
+    std::size_t indexCountCpu{0};
+};
+
+struct GeometryPool3d {
+    u32 vao{0};
+    u32 vbo{0};
+    u32 ebo{0};
+    std::vector<const Mesh*> order;
+    std::unordered_map<const Mesh*, MeshEntry3d> meshes;
+};
+
+struct GpuMaterial3d {
+    Texture2d albedo;
+    Texture2d metallic;
+    Texture2d roughness;
+    Texture2d ao;
+    Texture2d normal;
+    Texture2d emissive;
+
+    u64 albedoHandle{0};
+    u64 metallicHandle{0};
+    u64 roughnessHandle{0};
+    u64 aoHandle{0};
+    u64 normalHandle{0};
+    u64 emissiveHandle{0};
+
+    vec4 albedoFactor{1.0f};
+    vec4 emissiveFactor{0.0f};
+    f32  metallicFactor{1.0f};
+    f32  roughnessFactor{1.0f};
+    f32  aoFactor{1.0f};
+    f32  normalScale{1.0f};
+    f32  occlusionStrength{1.0f};
+    f32  emissiveStrength{1.0f};
+    f32  alphaCutoff{0.5f};
+    u32  alphaMode{0};
+};
+
+// Muss exakt dem std430-Layout im Shader entsprechen.
+struct MaterialRecord {
+    uvec2 albedoHandle{0};
+    uvec2 metallicHandle{0};
+    uvec2 roughnessHandle{0};
+    uvec2 aoHandle{0};
+    uvec2 normalHandle{0};
+    uvec2 emissiveHandle{0};
+    vec4 albedoFactor{1.0f};
+    vec4 emissiveFactor{0.0f};
+    vec4 params0{1.0f, 1.0f, 1.0f, 1.0f};  // metallic, roughness, ao, normalScale
+    vec4 params1{1.0f, 1.0f, 0.5f, 0.0f};  // occlusion, emissive, alphaCutoff, alphaMode
+};
+static_assert(sizeof(MaterialRecord) == 112, "MaterialRecord-Layout");
+
+struct DrawElementsIndirectCommand {
+    u32 indexCount{0};
+    u32 instanceCount{0};
+    u32 firstIndex{0};
+    i32 baseVertex{0};
+    u32 baseInstance{0};
+};
+static_assert(sizeof(DrawElementsIndirectCommand) == 20, "Indirect-Command-Layout");
+
+struct RenderTarget3d {
+    u32 fbo{0};
+    u32 color{0};
+    u32 depth{0};
+    i32 width{0};
+    i32 height{0};
+};
+
+struct GBuffer3d {
+    u32 fbo{0};
+    u32 albedo{0};
+    u32 normal{0};
+    u32 emissive{0};
+    u32 depth{0};
+    i32 width{0};
+    i32 height{0};
+};
+
+struct ShadowTarget3d {
+    u32 fbo{0};
+    u32 depth{0};
+    i32 width{0};
+    i32 height{0};
+};
+
+struct Bindless3d {
+    bool available{false};
+
+    using PFN_GetTextureHandle = GLuint64(GL_APIENTRY*)(GLuint);
+    using PFN_MakeResident = void(GL_APIENTRY*)(GLuint64);
+    using PFN_MakeNonResident = void(GL_APIENTRY*)(GLuint64);
+
+    PFN_GetTextureHandle getTextureHandle{nullptr};
+    PFN_MakeResident      makeResident{nullptr};
+    PFN_MakeNonResident   makeNonResident{nullptr};
+};
+
+struct FrameBuffers3d {
+    u32 instanceMatrices{0};
+    u32 instanceCommands{0};
+    u32 boundsMin{0};
+    u32 boundsMax{0};
+    u32 commandInfo{0};
+    u32 commands{0};
+    u32 visibleIndices{0};
+    u32 counters{0};
+    u32 materials{0};
+    u32 lightUbo{0};
+    u32 shadowUbo{0};
+    u32 frustumUbo{0};
+};
+
+struct Render3dDevice {
+    u64 contextId{0};
+
+    GeometryPool3d pool;
+    std::unordered_map<const Material*, GpuMaterial3d> materials;
+    Texture2d white;
+    Texture2d flatNormal;
+
+    Bindless3d bindless;
+    bool       bindlessActive{false};
+    u64        whiteHandle{0};
+    u64        flatNormalHandle{0};
+
+    Shader forwardBindless;
+    Shader forwardClassic;
+    Shader gbufferBindless;
+    Shader gbufferClassic;
+    Shader lighting;
+    Shader shadow;
+    Shader tonemap;
+    Shader cull;
+    Shader finalize;
+
+    RenderTarget3d hdr;
+    GBuffer3d     gbuffer;
+    ShadowTarget3d shadows[3];
+
+    FrameBuffers3d buffers;
+    u32 emptyVao{0};
+};
+
+struct MaterialBinding {
+    MaterialRecord     record{};
+    const GpuMaterial3d* gpu{nullptr};
+};
+
+struct CommandGroup {
+    const Mesh*          mesh{nullptr};
+    const Material*      material{nullptr};
+    Batch3d::MaterialOverride overrideMaterial{};
+    u32                  firstCommand{0};
+    u32                  commandCount{0};
+    MaterialBinding      binding{};
+};
+
+struct FrameData {
+    std::vector<mat4>        instanceMatrices;
+    std::vector<u32>         instanceCommands;
+    std::vector<vec4>        boundsMin;
+    std::vector<vec4>        boundsMax;
+    std::vector<uvec4>       commandInfo;
+    std::vector<DrawElementsIndirectCommand> commands;
+    std::vector<MaterialRecord> materials;
+    std::vector<u32>         commandMaterial;
+    std::vector<u32>         visible;
+    std::vector<CommandGroup> groups;
+    std::vector<const Mesh*> uniqueMeshes;
+};
+
+// ─── Shader-Quellen ─────────────────────────────────────────────────────────
+
+const char* const kVertexShader = R"(
+#ifdef MULTIDRAW
+#extension GL_ARB_shader_draw_parameters : require
+#endif
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec4 aTangent;
+
+layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
+layout(std430, binding = 3) readonly buffer VisibleIndices { uint uVisibleIndices[]; };
+layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; };
+
+uniform mat4 uViewProjection;
+
+out vec3  vWorldPos;
+out vec3  vNormal;
+out vec2  vUv;
+out vec3  vTangent;
+out float vHandedness;
+flat out uint vMaterialIndex;
+
+#ifndef MULTIDRAW
+uniform uint uCommandIndex;
+#endif
+
+void main() {
+#ifdef MULTIDRAW
+    const uint command = gl_DrawIDARB;
+#else
+    const uint command = uCommandIndex;
+#endif
+    const uint instanceIndex =
+        uVisibleIndices[uCommandInfo[command].z + uint(gl_InstanceID)];
+    const mat4 model = uInstanceMatrices[instanceIndex];
+    const vec4 world = model * vec4(aPosition, 1.0);
+    const mat3 normalMatrix = transpose(inverse(mat3(model)));
+
+    vWorldPos   = world.xyz;
+    vNormal     = normalize(normalMatrix * aNormal);
+    vTangent    = normalize(mat3(model) * aTangent.xyz);
+    vHandedness = aTangent.w;
+    vUv         = aUv;
+    vMaterialIndex = uCommandInfo[command].w;
+
+    gl_Position = uViewProjection * world;
+}
+)";
+
+const char* const kLightCommon = R"(
+const float PI = 3.14159265359;
+
+layout(std140, binding = 0) uniform LightBlock {
+    vec4 uLightPositionType[17];
+    vec4 uLightDirectionRange[17];
+    vec4 uLightColorIntensity[17];
+    vec4 uLightSpot[17];
+    int  uLightCount;
+    int  uShadowLightIndex;
+} uLights;
+
+uniform vec3 uCameraPosition;
+uniform int  uShading;
+
+vec3 LightVector(const int index, const vec3 worldPosition, out vec3 radiance) {
+    const int type = int(uLights.uLightPositionType[index].w);
+    vec3 direction;
+    float attenuation = 1.0;
+
+    if (type == 0) {
+        direction = normalize(-uLights.uLightDirectionRange[index].xyz);
+    } else {
+        const vec3 toLight = uLights.uLightPositionType[index].xyz - worldPosition;
+        const float distance = max(length(toLight), 1e-4);
+        direction = toLight / distance;
+
+        const float range = max(uLights.uLightDirectionRange[index].w, 1e-4);
+        const float falloff = clamp(1.0 - (distance * distance) / (range * range), 0.0, 1.0);
+        attenuation = (falloff * falloff) / (1.0 + distance * distance);
+
+        if (type == 2) {
+            const float cosAngle = dot(-direction, normalize(uLights.uLightDirectionRange[index].xyz));
+            attenuation *= smoothstep(uLights.uLightSpot[index].y, uLights.uLightSpot[index].x, cosAngle);
+        }
+    }
+
+    radiance = uLights.uLightColorIntensity[index].rgb *
+               uLights.uLightColorIntensity[index].w * attenuation;
+    return direction;
+}
+
+float DistributionGGX(const vec3 N, const vec3 H, const float roughness) {
+    const float a = roughness * roughness;
+    const float a2 = a * a;
+    const float nDotH = max(dot(N, H), 0.0);
+    const float denominator = (nDotH * nDotH * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denominator * denominator, 1e-4);
+}
+
+float GeometrySchlickGGX(const float nDotV, const float roughness) {
+    const float r = roughness + 1.0;
+    const float k = (r * r) / 8.0;
+    return nDotV / max(nDotV * (1.0 - k) + k, 1e-4);
+}
+
+float GeometrySmith(const vec3 N, const vec3 V, const vec3 L, const float roughness) {
+    return GeometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
+           GeometrySchlickGGX(max(dot(N, L), 0.0), roughness);
+}
+
+vec3 FresnelSchlick(const float cosTheta, const vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 ShadePbr(const vec3 N, const vec3 V, const vec3 L, const vec3 radiance,
+              const vec3 albedo, const float metallic, const float roughness) {
+    const vec3 H = normalize(V + L);
+    const vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    const float NDF = DistributionGGX(N, H, roughness);
+    const float G = GeometrySmith(N, V, L, roughness);
+    const vec3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
+    const vec3 specular = (NDF * G * F) /
+        max(4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0), 1e-4);
+    const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * albedo / PI + specular) * radiance * max(dot(N, L), 0.0);
+}
+
+vec3 ShadePhong(const vec3 N, const vec3 V, const vec3 L, const vec3 radiance,
+                const vec3 albedo) {
+    const float nDotL = max(dot(N, L), 0.0);
+    const vec3 R = reflect(-L, N);
+    const float specular = pow(max(dot(R, V), 0.0), 32.0);
+    return (albedo * nDotL + vec3(specular * 0.25)) * radiance;
+}
+
+vec3 ShadeFlat(const vec3 N, const vec3 L, const vec3 radiance, const vec3 albedo) {
+    return albedo * radiance * max(dot(N, L), 0.0);
+}
+)";
+
+const char* const kShadowSampling = R"(
+uniform sampler2DShadow uShadowMap0;
+uniform sampler2DShadow uShadowMap1;
+uniform sampler2DShadow uShadowMap2;
+uniform mat4  uShadowMatrices[3];
+uniform vec4  uShadowSplits;  // x,y,z = Split-Distanzen, w = Kaskaden
+uniform vec4  uShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = PCF, w = unbenutzt
+
+float Pcf(sampler2DShadow map, const vec3 coordinate, const vec2 texel) {
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            sum += texture(map, vec3(coordinate.xy + vec2(x, y) * texel, coordinate.z));
+        }
+    }
+    return sum / 9.0;
+}
+
+float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
+    const int count = int(uShadowSplits.w);
+    if (count <= 0) return 1.0;
+
+    const float distance = length(worldPosition - uCameraPosition);
+    int cascade = 0;
+    if (distance > uShadowSplits.x) cascade = 1;
+    if (distance > uShadowSplits.y) cascade = 2;
+    cascade = min(cascade, count - 1);
+
+    const vec4 lightSpace = uShadowMatrices[cascade] *
+                            vec4(worldPosition + normal * uShadowParams.y, 1.0);
+    const vec3 coordinate = lightSpace.xyz / lightSpace.w * 0.5 + 0.5;
+    if (coordinate.z > 1.0 || coordinate.z < 0.0 ||
+        coordinate.x < 0.0 || coordinate.x > 1.0 ||
+        coordinate.y < 0.0 || coordinate.y > 1.0) {
+        return 1.0;
+    }
+
+    const float depth = coordinate.z - uShadowParams.x;
+    const vec3 sampleCoordinate = vec3(coordinate.xy, depth);
+
+    if (cascade == 0) return Pcf(uShadowMap0, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap0, 0)));
+    if (cascade == 1) return Pcf(uShadowMap1, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap1, 0)));
+    return Pcf(uShadowMap2, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap2, 0)));
+}
+)";
+
+const char* const kBindlessMaterial = R"(
+#extension GL_ARB_bindless_texture : require
+
+struct GpuMaterial {
+    uvec2 albedoHandle;
+    uvec2 metallicHandle;
+    uvec2 roughnessHandle;
+    uvec2 aoHandle;
+    uvec2 normalHandle;
+    uvec2 emissiveHandle;
+    vec4 albedoFactor;
+    vec4 emissiveFactor;
+    vec4 params0;
+    vec4 params1;
+};
+
+layout(std430, binding = 9) readonly buffer MaterialBuffer { GpuMaterial uMaterials[]; };
+layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; };
+
+#define MATERIAL_DATA uMaterials[vMaterialIndex]
+#define MATERIAL_ALBEDO texture(sampler2D(MATERIAL_DATA.albedoHandle), vUv)
+#define MATERIAL_METALLIC texture(sampler2D(MATERIAL_DATA.metallicHandle), vUv).r
+#define MATERIAL_ROUGHNESS texture(sampler2D(MATERIAL_DATA.roughnessHandle), vUv).r
+#define MATERIAL_AO texture(sampler2D(MATERIAL_DATA.aoHandle), vUv).r
+#define MATERIAL_NORMAL texture(sampler2D(MATERIAL_DATA.normalHandle), vUv)
+#define MATERIAL_EMISSIVE texture(sampler2D(MATERIAL_DATA.emissiveHandle), vUv)
+#define MATERIAL_ALBEDO_FACTOR MATERIAL_DATA.albedoFactor
+#define MATERIAL_EMISSIVE_FACTOR MATERIAL_DATA.emissiveFactor
+#define MATERIAL_PARAMS0 MATERIAL_DATA.params0
+#define MATERIAL_PARAMS1 MATERIAL_DATA.params1
+)";
+
+const char* const kClassicMaterial = R"(
+uniform sampler2D uAlbedo;
+uniform sampler2D uMetallic;
+uniform sampler2D uRoughness;
+uniform sampler2D uAo;
+uniform sampler2D uNormal;
+uniform sampler2D uEmissive;
+
+uniform vec4 uAlbedoFactor;
+uniform vec4 uEmissiveFactor;
+uniform vec4 uParams0;
+uniform vec4 uParams1;
+
+#define MATERIAL_ALBEDO texture(uAlbedo, vUv)
+#define MATERIAL_METALLIC texture(uMetallic, vUv).r
+#define MATERIAL_ROUGHNESS texture(uRoughness, vUv).r
+#define MATERIAL_AO texture(uAo, vUv).r
+#define MATERIAL_NORMAL texture(uNormal, vUv)
+#define MATERIAL_EMISSIVE texture(uEmissive, vUv)
+#define MATERIAL_ALBEDO_FACTOR uAlbedoFactor
+#define MATERIAL_EMISSIVE_FACTOR uEmissiveFactor
+#define MATERIAL_PARAMS0 uParams0
+#define MATERIAL_PARAMS1 uParams1
+)";
+
+const char* const kForwardBody = R"(
+in vec3  vWorldPos;
+in vec3  vNormal;
+in vec2  vUv;
+in vec3  vTangent;
+in float vHandedness;
+flat in uint vMaterialIndex;
+
+out vec4 fragColor;
+
+void main() {
+    const vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR;
+    const int alphaMode = int(MATERIAL_PARAMS1.w + 0.5);
+    if (alphaMode == 1 && albedoSample.a < MATERIAL_PARAMS1.z) discard;
+    if (albedoSample.a <= 0.0) discard;
+
+    const float metallic = clamp(MATERIAL_METALLIC * MATERIAL_PARAMS0.x, 0.0, 1.0);
+    const float roughness = clamp(MATERIAL_ROUGHNESS * MATERIAL_PARAMS0.y, 0.04, 1.0);
+    const float ao = clamp(MATERIAL_AO * MATERIAL_PARAMS0.z, 0.0, 1.0);
+    const vec3 emissive = MATERIAL_EMISSIVE.rgb * MATERIAL_EMISSIVE_FACTOR.rgb *
+                          MATERIAL_PARAMS1.y;
+
+    vec3 N = normalize(vNormal);
+    const vec3 T = normalize(vTangent - N * dot(N, vTangent));
+    const vec3 B = cross(N, T) * vHandedness;
+    const vec3 sampledNormal = MATERIAL_NORMAL.rgb * 2.0 - 1.0;
+    N = normalize(mat3(T, B, N) * vec3(sampledNormal.xy * MATERIAL_PARAMS0.w, sampledNormal.z));
+
+    const vec3 V = normalize(uCameraPosition - vWorldPos);
+
+    if (uShading == 0) {
+        N = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+        if (dot(N, V) < 0.0) N = -N;
+    }
+
+    vec3 color = albedoSample.rgb * 0.04 * mix(1.0, ao, MATERIAL_PARAMS1.x);
+
+    for (int i = 0; i < uLights.uLightCount; ++i) {
+        vec3 radiance;
+        const vec3 L = LightVector(i, vWorldPos, radiance);
+        if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
+
+        float shadow = 1.0;
+        if (i == uLights.uShadowLightIndex) {
+            shadow = ShadowFactor(vWorldPos, N);
+        }
+        radiance *= shadow;
+
+        if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoSample.rgb);
+        else if (uShading == 1) color += ShadePhong(N, V, L, radiance, albedoSample.rgb);
+        else color += ShadePbr(N, V, L, radiance, albedoSample.rgb, metallic, roughness);
+    }
+
+    color += emissive;
+    fragColor = vec4(color, albedoSample.a);
+}
+)";
+
+const char* const kGBufferBody = R"(
+in vec3  vWorldPos;
+in vec3  vNormal;
+in vec2  vUv;
+in vec3  vTangent;
+in float vHandedness;
+flat in uint vMaterialIndex;
+
+layout(location = 0) out vec4 gAlbedo;
+layout(location = 1) out vec4 gNormal;
+layout(location = 2) out vec4 gEmissive;
+
+void main() {
+    const vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR;
+    const int alphaMode = int(MATERIAL_PARAMS1.w + 0.5);
+    if (alphaMode == 1 && albedoSample.a < MATERIAL_PARAMS1.z) discard;
+
+    const float metallic = clamp(MATERIAL_METALLIC * MATERIAL_PARAMS0.x, 0.0, 1.0);
+    const float roughness = clamp(MATERIAL_ROUGHNESS * MATERIAL_PARAMS0.y, 0.04, 1.0);
+    const vec3 emissive = MATERIAL_EMISSIVE.rgb * MATERIAL_EMISSIVE_FACTOR.rgb *
+                          MATERIAL_PARAMS1.y;
+
+    vec3 N = normalize(vNormal);
+    const vec3 T = normalize(vTangent - N * dot(N, vTangent));
+    const vec3 B = cross(N, T) * vHandedness;
+    const vec3 sampledNormal = MATERIAL_NORMAL.rgb * 2.0 - 1.0;
+    N = normalize(mat3(T, B, N) * vec3(sampledNormal.xy * MATERIAL_PARAMS0.w, sampledNormal.z));
+
+    gAlbedo = vec4(albedoSample.rgb, metallic);
+    gNormal = vec4(N, roughness);
+    gEmissive = vec4(emissive, 1.0);
+}
+)";
+
+const char* const kLightingVertex = R"(
+out vec2 vUv;
+
+void main() {
+    const vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vUv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+const char* const kLightingFragment = R"(
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uGAlbedo;
+uniform sampler2D uGNormal;
+uniform sampler2D uGEmissive;
+uniform sampler2D uDepth;
+uniform mat4 uInverseViewProjection;
+uniform vec2 uNearFar;
+
+void main() {
+    const float depth = texture(uDepth, vUv).r;
+    if (depth >= 1.0) {
+        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    const vec4 ndc = vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec4 world = uInverseViewProjection * ndc;
+    world /= world.w;
+
+    const vec4 albedoMetallic = texture(uGAlbedo, vUv);
+    const vec4 normalRoughness = texture(uGNormal, vUv);
+    const vec3 emissive = texture(uGEmissive, vUv).rgb;
+
+    vec3 N = normalize(normalRoughness.xyz);
+    const vec3 V = normalize(uCameraPosition - world.xyz);
+
+    if (uShading == 0) {
+        N = normalize(cross(dFdx(world.xyz), dFdy(world.xyz)));
+        if (dot(N, V) < 0.0) N = -N;
+    }
+
+    vec3 color = albedoMetallic.rgb * 0.04;
+
+    for (int i = 0; i < uLights.uLightCount; ++i) {
+        vec3 radiance;
+        const vec3 L = LightVector(i, world.xyz, radiance);
+        if (radiance.x <= 0.0 && radiance.y <= 0.0 && radiance.z <= 0.0) continue;
+
+        float shadow = 1.0;
+        if (i == uLights.uShadowLightIndex) {
+            shadow = ShadowFactor(world.xyz, N);
+        }
+        radiance *= shadow;
+
+        if (uShading == 0) color += ShadeFlat(N, L, radiance, albedoMetallic.rgb);
+        else if (uShading == 1) color += ShadePhong(N, V, L, radiance, albedoMetallic.rgb);
+        else color += ShadePbr(N, V, L, radiance, albedoMetallic.rgb,
+                               albedoMetallic.a, normalRoughness.a);
+    }
+
+    color += emissive;
+    fragColor = vec4(color, 1.0);
+}
+)";
+
+const char* const kTonemapVertex = kLightingVertex;
+
+const char* const kTonemapFragment = R"(
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uHdr;
+uniform float uExposure;
+
+void main() {
+    vec3 color = texture(uHdr, vUv).rgb * uExposure;
+    color = color / (color + vec3(1.0));
+    color = pow(color, vec3(1.0 / 2.2));
+    fragColor = vec4(color, 1.0);
+}
+)";
+
+const char* const kShadowVertex = R"(
+layout(location = 0) in vec3 aPosition;
+
+layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
+layout(std430, binding = 3) readonly buffer VisibleIndices { uint uVisibleIndices[]; };
+layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; };
+
+uniform mat4 uViewProjection;
+uniform uint uCommandIndex;
+
+void main() {
+    const uint command = uCommandIndex;
+    const uint instanceIndex =
+        uVisibleIndices[uCommandInfo[command].z + uint(gl_InstanceID)];
+    gl_Position = uViewProjection * uInstanceMatrices[instanceIndex] * vec4(aPosition, 1.0);
+}
+)";
+
+const char* const kShadowFragment = R"(
+void main() {}
+)";
+
+const char* const kCullCompute = R"(
+layout(local_size_x = 64) in;
+
+layout(std140, binding = 2) uniform FrustumBlock { vec4 uPlanes[6]; };
+
+layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
+layout(std430, binding = 2) readonly buffer InstanceCommands { uint uInstanceCommands[]; };
+layout(std430, binding = 6) readonly buffer BoundsMin { vec4 uBoundsMin[]; };
+layout(std430, binding = 7) readonly buffer BoundsMax { vec4 uBoundsMax[]; };
+layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; };
+layout(std430, binding = 3) buffer VisibleIndices { uint uVisibleIndices[]; };
+layout(std430, binding = 4) buffer Counters { uint uCounters[]; };
+
+uniform uint uInstanceCount;
+
+void main() {
+    const uint instance = gl_GlobalInvocationID.x;
+    if (instance >= uInstanceCount) return;
+
+    const uint command = uInstanceCommands[instance];
+    const mat4 model = uInstanceMatrices[instance];
+
+    const vec3 localCenter = (uBoundsMin[command].xyz + uBoundsMax[command].xyz) * 0.5;
+    const vec3 localExtents = (uBoundsMax[command].xyz - uBoundsMin[command].xyz) * 0.5;
+    const vec3 worldCenter = (model * vec4(localCenter, 1.0)).xyz;
+    const mat3 rotationScale = mat3(model);
+    const vec3 worldExtents = abs(rotationScale[0]) * localExtents.x +
+                              abs(rotationScale[1]) * localExtents.y +
+                              abs(rotationScale[2]) * localExtents.z;
+
+    for (int i = 0; i < 6; ++i) {
+        const vec3 normal = uPlanes[i].xyz;
+        const float radius = dot(abs(normal), worldExtents);
+        if (dot(normal, worldCenter) + uPlanes[i].w + radius < 0.0) return;
+    }
+
+    const uint slot = atomicAdd(uCounters[command], 1u);
+    if (slot < uCommandInfo[command].y) {
+        uVisibleIndices[uCommandInfo[command].z + slot] = instance;
+    }
+}
+)";
+
+const char* const kFinalizeCompute = R"(
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 5) buffer Commands { uint uCommands[]; };
+layout(std430, binding = 4) readonly buffer Counters { uint uCounters[]; };
+
+uniform uint uCommandCount;
+
+void main() {
+    const uint command = gl_GlobalInvocationID.x;
+    if (command >= uCommandCount) return;
+    uCommands[command * 5u + 1u] = uCounters[command];
+}
+)";
+
+// ─── Shader-Zusammenbau ─────────────────────────────────────────────────────
+
+std::string BuildSurfaceShader(const bool bindless, const bool gbuffer) {
+    std::string source;
+    source += "#pragma stage vertex\n";
+    source += kVertexShader;
+    source += "\n#pragma stage fragment\n";
+    source += bindless ? kBindlessMaterial : kClassicMaterial;
+    source += kLightCommon;
+    source += kShadowSampling;
+    source += gbuffer ? kGBufferBody : kForwardBody;
+    return source;
+}
+
+// ─── Hilfsfunktionen ────────────────────────────────────────────────────────
+
+bool HasExtension(const char* name) {
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (GLint i = 0; i < count; ++i) {
+        const char* extension = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i));
+        if (extension != nullptr && std::strcmp(extension, name) == 0) return true;
+    }
+    return false;
+}
+
+void LoadBindless(Bindless3d& bindless) {
+    if (!HasExtension("GL_ARB_bindless_texture")) return;
+
+    // Software-Rasterizer (llvmpipe/softpipe/swrast) stuerzen in einigen
+    // Mesa-Versionen beim Kompilieren der Bindless-Shader ab.
+    if (const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        renderer != nullptr) {
+        std::string name(renderer);
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name.find("llvmpipe") != std::string::npos ||
+            name.find("softpipe") != std::string::npos ||
+            name.find("swrast") != std::string::npos) {
+            return;
+        }
+    }
+
+    bindless.getTextureHandle =
+        reinterpret_cast<Bindless3d::PFN_GetTextureHandle>(GetProcAddress("glGetTextureHandleARB"));
+    bindless.makeResident =
+        reinterpret_cast<Bindless3d::PFN_MakeResident>(GetProcAddress("glMakeTextureHandleResidentARB"));
+    bindless.makeNonResident =
+        reinterpret_cast<Bindless3d::PFN_MakeNonResident>(GetProcAddress("glMakeTextureHandleNonResidentARB"));
+
+    bindless.available = bindless.getTextureHandle != nullptr &&
+                         bindless.makeResident != nullptr;
+}
+
+Texture2d MakeTexture(const Image& image, const bool srgb) {
+    TextureOptions options;
+    options.mipmaps = MipmapMode::Linear;
+    options.minFilter = TextureFilter::Linear;
+    options.magFilter = TextureFilter::Linear;
+    options.wrapS = TextureWrap::Repeat;
+    options.wrapT = TextureWrap::Repeat;
+    options.isSrgb = srgb;
+    return Texture2d::FromImage(image, options);
+}
+
+u64 HandleFor(Render3dDevice& device, Texture2d& texture) {
+    if (!device.bindless.available || !texture.isValid()) return 0;
+
+    const u64 handle = device.bindless.getTextureHandle(texture.getId());
+    if (handle != 0) device.bindless.makeResident(handle);
+    return handle;
+}
+
+void EnsureSharedTextures(Render3dDevice& device) {
+    if (device.white.isValid()) return;
+
+    Image white(1, 1, ImageFormat::Rgba);
+    white.fill(std::array<u8, 4>{255, 255, 255, 255});
+    device.white = MakeTexture(white, false);
+
+    Image flat(1, 1, ImageFormat::Rgba);
+    flat.setChannel(0, 0, 0, 128);
+    flat.setChannel(0, 0, 1, 128);
+    flat.setChannel(0, 0, 2, 255);
+    flat.setChannel(0, 0, 3, 255);
+    device.flatNormal = MakeTexture(flat, false);
+}
+
+GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material) {
+    const auto found = device.materials.find(&material);
+    if (found != device.materials.end()) return found->second;
+
+    GpuMaterial3d gpu;
+    try {
+        gpu.albedo = MakeTexture(material.getAlbedoMap(), true);
+        gpu.metallic = MakeTexture(material.getMetallicMap(), false);
+        gpu.roughness = MakeTexture(material.getRoughnessMap(), false);
+        gpu.ao = MakeTexture(material.getAmbientOcclusionMap(), false);
+        gpu.normal = MakeTexture(material.getNormalMap(), false);
+        gpu.emissive = MakeTexture(material.getEmissiveMap(), true);
+    } catch (const std::exception& error) {
+        SLOGW << "Render3d: Materialtextur konnte nicht erzeugt werden: " << error.what();
+    }
+
+    gpu.albedoFactor = vec4(1.0f);
+    gpu.emissiveFactor = vec4(1.0f);
+    gpu.metallicFactor = 1.0f;
+    gpu.roughnessFactor = 1.0f;
+    gpu.aoFactor = 1.0f;
+    gpu.normalScale = material.getNormalScale();
+    gpu.occlusionStrength = material.getOcclusionStrength();
+    gpu.emissiveStrength = material.getEmissiveStrength();
+    gpu.alphaCutoff = material.getAlphaCutoff();
+    gpu.alphaMode = static_cast<u32>(material.getAlphaMode());
+
+    if (device.bindless.available) {
+        gpu.albedoHandle = HandleFor(device, gpu.albedo);
+        gpu.metallicHandle = HandleFor(device, gpu.metallic);
+        gpu.roughnessHandle = HandleFor(device, gpu.roughness);
+        gpu.aoHandle = HandleFor(device, gpu.ao);
+        gpu.normalHandle = HandleFor(device, gpu.normal);
+        gpu.emissiveHandle = HandleFor(device, gpu.emissive);
+    }
+
+    auto [entry, inserted] = device.materials.emplace(&material, std::move(gpu));
+    return entry->second;
+}
+
+Aabb MeshBounds(const Mesh& mesh) {
+    if (mesh.getVertices().empty()) return Aabb{vec3(0.0f), vec3(0.0f)};
+
+    std::vector<vec3> positions;
+    positions.reserve(mesh.getVertices().size());
+    for (const MeshVertex& vertex : mesh.getVertices()) positions.push_back(vertex.getPosition());
+    return Aabb::FromPoints(positions);
+}
+
+void CreatePoolObjects(GeometryPool3d& pool) {
+    if (pool.vao != 0) return;
+
+    glCreateVertexArrays(1, &pool.vao);
+    glCreateBuffers(1, &pool.vbo);
+    glCreateBuffers(1, &pool.ebo);
+
+    const GLsizei stride = static_cast<GLsizei>(sizeof(MeshVertex));
+
+    glVertexArrayVertexBuffer(pool.vao, 0, pool.vbo, 0, stride);
+    glVertexArrayElementBuffer(pool.vao, pool.ebo);
+
+    const auto attribute = [&pool](const GLuint index, const GLint components,
+                                   const GLenum type, const std::size_t offset,
+                                   const bool integer) {
+        if (integer) {
+            glVertexArrayAttribIFormat(pool.vao, index, components, type,
+                                       static_cast<GLuint>(offset));
+        } else {
+            glVertexArrayAttribFormat(pool.vao, index, components, type, GL_FALSE,
+                                      static_cast<GLuint>(offset));
+        }
+        glVertexArrayAttribBinding(pool.vao, index, 0);
+        glEnableVertexArrayAttrib(pool.vao, index);
+    };
+
+    attribute(0, 3, GL_FLOAT, MeshVertex::PositionOffset(), false);
+    attribute(1, 3, GL_FLOAT, MeshVertex::NormalOffset(), false);
+    attribute(2, 2, GL_FLOAT, MeshVertex::UvOffset(), false);
+    attribute(3, 4, GL_FLOAT, MeshVertex::TangentOffset(), false);
+    attribute(4, 4, GL_UNSIGNED_INT, MeshVertex::BoneIdsOffset(), true);
+    attribute(5, 4, GL_FLOAT, MeshVertex::BoneWeightsOffset(), false);
+}
+
+void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes) {
+    CreatePoolObjects(pool);
+
+    std::vector<MeshVertex> vertices;
+    std::vector<u32> indices;
+
+    pool.order.clear();
+    pool.meshes.clear();
+    pool.order.reserve(meshes.size());
+
+    for (const Mesh* mesh : meshes) {
+        if (mesh == nullptr || mesh->getVertices().empty()) continue;
+
+        const u32 vertexOffset = static_cast<u32>(vertices.size());
+        const u32 indexOffset = static_cast<u32>(indices.size());
+
+        vertices.insert(vertices.end(), mesh->getVertices().begin(), mesh->getVertices().end());
+        indices.insert(indices.end(), mesh->getIndices().begin(), mesh->getIndices().end());
+
+        MeshEntry3d entry;
+        entry.firstIndexBytes = static_cast<u64>(indexOffset) * sizeof(u32);
+        entry.indexCount = static_cast<u32>(mesh->getIndices().size());
+        entry.baseVertex = static_cast<i32>(vertexOffset);
+        entry.bounds = MeshBounds(*mesh);
+        entry.vertexData = mesh->getVertices().data();
+        entry.vertexCount = mesh->getVertices().size();
+        entry.indexData = mesh->getIndices().data();
+        entry.indexCountCpu = mesh->getIndices().size();
+
+        pool.order.push_back(mesh);
+        pool.meshes.emplace(mesh, entry);
+    }
+
+    glNamedBufferData(pool.vbo,
+                      static_cast<GLsizeiptr>(vertices.size() * sizeof(MeshVertex)),
+                      vertices.empty() ? nullptr : vertices.data(), GL_DYNAMIC_DRAW);
+    glNamedBufferData(pool.ebo,
+                      static_cast<GLsizeiptr>(indices.size() * sizeof(u32)),
+                      indices.empty() ? nullptr : indices.data(), GL_DYNAMIC_DRAW);
+}
+
+void EnsureMeshes(Render3dDevice& device, const std::vector<const Mesh*>& meshes) {
+    bool rebuild = false;
+
+    for (const Mesh* mesh : meshes) {
+        if (mesh == nullptr) continue;
+
+        const auto found = device.pool.meshes.find(mesh);
+        if (found == device.pool.meshes.end()) {
+            rebuild = true;
+            break;
+        }
+
+        const MeshEntry3d& entry = found->second;
+        if (entry.vertexData != mesh->getVertices().data() ||
+            entry.vertexCount != mesh->getVertices().size() ||
+            entry.indexData != mesh->getIndices().data() ||
+            entry.indexCountCpu != mesh->getIndices().size()) {
+            rebuild = true;
+            break;
+        }
+    }
+
+    if (!rebuild) return;
+
+    std::vector<const Mesh*> all = device.pool.order;
+    for (const Mesh* mesh : meshes) {
+        if (mesh != nullptr && std::find(all.begin(), all.end(), mesh) == all.end()) {
+            all.push_back(mesh);
+        }
+    }
+    RebuildPool(device.pool, all);
+}
+
+void EnsureBuffer(const u32 buffer, const void* data, const std::size_t size) {
+    if (buffer == 0 || size == 0) return;
+
+    GLint64 capacity = 0;
+    glGetNamedBufferParameteri64v(buffer, GL_BUFFER_SIZE, &capacity);
+
+    if (capacity >= static_cast<GLint64>(size)) {
+        glNamedBufferSubData(buffer, 0, static_cast<GLsizeiptr>(size), data);
+    } else {
+        glNamedBufferData(buffer, static_cast<GLsizeiptr>(size), data, GL_DYNAMIC_DRAW);
+    }
+}
+
+u32 CreateBuffer() {
+    u32 buffer = 0;
+    glCreateBuffers(1, &buffer);
+    return buffer;
+}
+
+void EnsureFrameBuffers(Render3dDevice& device) {
+    FrameBuffers3d& buffers = device.buffers;
+    if (buffers.instanceMatrices != 0) return;
+
+    buffers.instanceMatrices = CreateBuffer();
+    buffers.instanceCommands = CreateBuffer();
+    buffers.boundsMin = CreateBuffer();
+    buffers.boundsMax = CreateBuffer();
+    buffers.commandInfo = CreateBuffer();
+    buffers.commands = CreateBuffer();
+    buffers.visibleIndices = CreateBuffer();
+    buffers.counters = CreateBuffer();
+    buffers.materials = CreateBuffer();
+
+    glCreateBuffers(1, &buffers.lightUbo);
+    glCreateBuffers(1, &buffers.shadowUbo);
+    glCreateBuffers(1, &buffers.frustumUbo);
+}
+
+void DestroyTarget(RenderTarget3d& target) {
+    if (target.color != 0) glDeleteTextures(1, &target.color);
+    if (target.depth != 0) glDeleteTextures(1, &target.depth);
+    if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+    target = {};
+}
+
+void EnsureHdrTarget(Render3dDevice& device, const i32 width, const i32 height) {
+    RenderTarget3d& target = device.hdr;
+    if (target.width == width && target.height == height && target.fbo != 0) return;
+
+    DestroyTarget(target);
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.color);
+    glTextureStorage2D(target.color, 1, GL_RGBA16F, width, height);
+    glTextureParameteri(target.color, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(target.color, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(target.color, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.color, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.depth);
+    glTextureStorage2D(target.depth, 1, GL_DEPTH_COMPONENT24, width, height);
+    glTextureParameteri(target.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glCreateFramebuffers(1, &target.fbo);
+    glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT0, target.color, 0);
+    glNamedFramebufferTexture(target.fbo, GL_DEPTH_ATTACHMENT, target.depth, 0);
+
+    const GLenum attachment = GL_COLOR_ATTACHMENT0;
+    glNamedFramebufferDrawBuffers(target.fbo, 1, &attachment);
+
+    target.width = width;
+    target.height = height;
+}
+
+void EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height) {
+    GBuffer3d& target = device.gbuffer;
+    if (target.width == width && target.height == height && target.fbo != 0) return;
+
+    if (target.albedo != 0) glDeleteTextures(1, &target.albedo);
+    if (target.normal != 0) glDeleteTextures(1, &target.normal);
+    if (target.emissive != 0) glDeleteTextures(1, &target.emissive);
+    if (target.depth != 0) glDeleteTextures(1, &target.depth);
+    if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+    target = {};
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.albedo);
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.normal);
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.emissive);
+
+    for (const u32 texture : {target.albedo, target.normal, target.emissive}) {
+        glTextureStorage2D(texture, 1, GL_RGBA16F, width, height);
+        glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.depth);
+    glTextureStorage2D(target.depth, 1, GL_DEPTH_COMPONENT24, width, height);
+    glTextureParameteri(target.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glCreateFramebuffers(1, &target.fbo);
+    glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT0, target.albedo, 0);
+    glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT1, target.normal, 0);
+    glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT2, target.emissive, 0);
+    glNamedFramebufferTexture(target.fbo, GL_DEPTH_ATTACHMENT, target.depth, 0);
+
+    const GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                   GL_COLOR_ATTACHMENT2};
+    glNamedFramebufferDrawBuffers(target.fbo, 3, attachments);
+
+    target.width = width;
+    target.height = height;
+}
+
+void EnsureShadowTarget(ShadowTarget3d& target, const i32 resolution) {
+    if (target.depth != 0 && target.width == resolution && target.height == resolution) return;
+
+    if (target.depth != 0) glDeleteTextures(1, &target.depth);
+    if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+    target = {};
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.depth);
+    glTextureStorage2D(target.depth, 1, GL_DEPTH_COMPONENT24, resolution, resolution);
+    glTextureParameteri(target.depth, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    const f32 border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    glTextureParameterfv(target.depth, GL_TEXTURE_BORDER_COLOR, border);
+    // 0x884E = GL_COMPARE_REF_TO_TEXTURE; der Loader-Header verwendet an
+    // dieser Stelle den in dieser Umgebung nicht definierten Alias
+    // GL_COMPARE_R_TO_TEXTURE.
+    glTextureParameteri(target.depth, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
+    glTextureParameteri(target.depth, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+    glCreateFramebuffers(1, &target.fbo);
+    glNamedFramebufferTexture(target.fbo, GL_DEPTH_ATTACHMENT, target.depth, 0);
+    glNamedFramebufferDrawBuffer(target.fbo, GL_NONE);
+    glNamedFramebufferReadBuffer(target.fbo, GL_NONE);
+
+    target.width = resolution;
+    target.height = resolution;
+}
+
+Render3dDevice* DeviceForCurrentContext() {
+    Window* window = GetCurrentWindow();
+    if (window == nullptr || glCreateTextures == nullptr) {
+        SLOGE << "Render3d: kein aktiver OpenGL-Kontext (Window noetig)";
+        return nullptr;
+    }
+
+    static auto* devices = new std::vector<std::unique_ptr<Render3dDevice>>();
+    const u64 contextId = window->getWindowId();
+
+    for (const auto& device : *devices) {
+        if (device->contextId == contextId) return device.get();
+    }
+
+    auto device = std::make_unique<Render3dDevice>();
+    device->contextId = contextId;
+    LoadBindless(device->bindless);
+    device->bindlessActive = device->bindless.available;
+    EnsureSharedTextures(*device);
+
+    if (device->bindless.available) {
+        device->whiteHandle = HandleFor(*device, device->white);
+        device->flatNormalHandle = HandleFor(*device, device->flatNormal);
+    }
+
+    glCreateVertexArrays(1, &device->emptyVao);
+
+    devices->push_back(std::move(device));
+    return devices->back().get();
+}
+
+// ─── Command-/Material-Aufbau ───────────────────────────────────────────────
+
+uvec2 SplitHandle(const u64 handle) {
+    return uvec2(static_cast<u32>(handle & 0xffffffffull),
+                 static_cast<u32>(handle >> 32u));
+}
+
+u64 OverrideHash(const Batch3d::MaterialOverride& material) {
+    u64 hash = 1469598103934665603ull;
+    const auto mix = [&hash](const u64 value) {
+        hash ^= value;
+        hash *= 1099511628211ull;
+    };
+    const auto colorHash = [](const Color& color) {
+        return (static_cast<u64>(color.r) << 24u) | (static_cast<u64>(color.g) << 16u) |
+               (static_cast<u64>(color.b) << 8u) | static_cast<u64>(color.a);
+    };
+    mix(colorHash(material.albedo));
+    mix(colorHash(material.emissive));
+    mix(static_cast<u64>(material.metallic * 1000.0f));
+    mix(static_cast<u64>(material.roughness * 1000.0f));
+    return hash;
+}
+
+MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& instance) {
+    MaterialBinding binding;
+
+    if (instance.material != nullptr) {
+        GpuMaterial3d& gpu = EnsureMaterial(device, *instance.material);
+        binding.gpu = &gpu;
+
+        binding.record.albedoHandle = SplitHandle(gpu.albedoHandle);
+        binding.record.metallicHandle = SplitHandle(gpu.metallicHandle);
+        binding.record.roughnessHandle = SplitHandle(gpu.roughnessHandle);
+        binding.record.aoHandle = SplitHandle(gpu.aoHandle);
+        binding.record.normalHandle = SplitHandle(gpu.normalHandle);
+        binding.record.emissiveHandle = SplitHandle(gpu.emissiveHandle);
+        binding.record.albedoFactor = gpu.albedoFactor;
+        binding.record.emissiveFactor = gpu.emissiveFactor;
+        binding.record.params0 = vec4(gpu.metallicFactor, gpu.roughnessFactor, gpu.aoFactor,
+                                      gpu.normalScale);
+        binding.record.params1 = vec4(gpu.occlusionStrength, gpu.emissiveStrength,
+                                      gpu.alphaCutoff, static_cast<f32>(gpu.alphaMode));
+        return binding;
+    }
+
+    const Batch3d::MaterialOverride& overrideMaterial = instance.overrideMaterial;
+    const u64 white = device.whiteHandle;
+    const u64 flatNormal = device.flatNormalHandle;
+
+    binding.record.albedoHandle = SplitHandle(white);
+    binding.record.metallicHandle = SplitHandle(white);
+    binding.record.roughnessHandle = SplitHandle(white);
+    binding.record.aoHandle = SplitHandle(white);
+    binding.record.normalHandle = SplitHandle(flatNormal);
+    binding.record.emissiveHandle = SplitHandle(white);
+
+    binding.record.albedoFactor = overrideMaterial.albedo.toVec4();
+    binding.record.emissiveFactor = overrideMaterial.emissive.toVec4();
+    binding.record.params0 = vec4(overrideMaterial.metallic, overrideMaterial.roughness,
+                                  1.0f, 1.0f);
+    binding.record.params1 = vec4(1.0f, 1.0f, 0.5f, 0.0f);
+    return binding;
+}
+
+void BuildFrameData(Render3dDevice& device, const Batch3d& batch, FrameData& frame) {
+    frame = {};
+
+    const std::vector<Batch3d::Instance>& instances = detail::Batch3dAccess::Instances(batch);
+
+    std::vector<const Batch3d::Instance*> sorted;
+    sorted.reserve(instances.size());
+    for (const Batch3d::Instance& instance : instances) {
+        if (instance.mesh != nullptr && !instance.mesh->getVertices().empty() &&
+            !instance.mesh->getIndices().empty()) {
+            sorted.push_back(&instance);
+        }
+    }
+
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const Batch3d::Instance* a, const Batch3d::Instance* b) {
+                         if (a->material != b->material) {
+                             return std::less<const Material*>{}(a->material, b->material);
+                         }
+                         if (a->material == nullptr) {
+                             return OverrideHash(a->overrideMaterial) <
+                                    OverrideHash(b->overrideMaterial);
+                         }
+                         return false;
+                     });
+
+    for (const Batch3d::Instance* instance : sorted) {
+        if (std::find(frame.uniqueMeshes.begin(), frame.uniqueMeshes.end(), instance->mesh) ==
+            frame.uniqueMeshes.end()) {
+            frame.uniqueMeshes.push_back(instance->mesh);
+        }
+    }
+
+    EnsureMeshes(device, frame.uniqueMeshes);
+
+    std::size_t instanceIndex = 0;
+    std::size_t current = 0;
+
+    while (current < sorted.size()) {
+        const Batch3d::Instance* first = sorted[current];
+        std::size_t end = current + 1;
+
+        const auto sameGroup = [first](const Batch3d::Instance* other) {
+            if (first->material != other->material) return false;
+            if (first->material == nullptr) {
+                return OverrideHash(first->overrideMaterial) == OverrideHash(other->overrideMaterial);
+            }
+            return true;
+        };
+
+        while (end < sorted.size() && sameGroup(sorted[end])) ++end;
+
+        const auto meshEntry = device.pool.meshes.find(first->mesh);
+        if (meshEntry == device.pool.meshes.end()) {
+            current = end;
+            continue;
+        }
+
+        const u32 commandIndex = static_cast<u32>(frame.commands.size());
+        const u32 instanceCount = static_cast<u32>(end - current);
+        const u32 visibleBase = static_cast<u32>(frame.instanceMatrices.size());
+
+        CommandGroup group;
+        group.mesh = first->mesh;
+        group.material = first->material;
+        if (first->material == nullptr) group.overrideMaterial = first->overrideMaterial;
+        group.firstCommand = commandIndex;
+        group.commandCount = 1;
+        group.binding = MakeBinding(device, *first);
+
+        frame.groups.push_back(group);
+
+        const std::size_t materialIndex = frame.materials.size();
+        frame.materials.push_back(group.binding.record);
+
+        const MeshEntry3d& entry = meshEntry->second;
+
+        DrawElementsIndirectCommand command;
+        command.indexCount = entry.indexCount;
+        command.instanceCount = instanceCount;
+        command.firstIndex = static_cast<u32>(entry.firstIndexBytes);
+        command.baseVertex = entry.baseVertex;
+        command.baseInstance = commandIndex;
+        frame.commands.push_back(command);
+
+        frame.boundsMin.emplace_back(entry.bounds.min, 0.0f);
+        frame.boundsMax.emplace_back(entry.bounds.max, 0.0f);
+        frame.commandInfo.emplace_back(
+            static_cast<u32>(instanceIndex), instanceCount, visibleBase,
+            static_cast<u32>(materialIndex));
+        frame.commandMaterial.push_back(static_cast<u32>(materialIndex));
+
+        for (std::size_t i = current; i < end; ++i) {
+            frame.instanceMatrices.push_back(sorted[i]->transform);
+            frame.instanceCommands.push_back(commandIndex);
+            ++instanceIndex;
+        }
+
+        current = end;
+    }
+
+    frame.visible.resize(frame.instanceMatrices.size(), 0);
+    frame.commandMaterial.resize(frame.commands.size(), 0);
+}
+
+// ─── Culling ────────────────────────────────────────────────────────────────
+
+void UploadFrameBuffers(Render3dDevice& device, FrameData& frame) {
+    FrameBuffers3d& buffers = device.buffers;
+
+    EnsureBuffer(buffers.instanceMatrices, frame.instanceMatrices.data(),
+                 frame.instanceMatrices.size() * sizeof(mat4));
+    EnsureBuffer(buffers.instanceCommands, frame.instanceCommands.data(),
+                 frame.instanceCommands.size() * sizeof(u32));
+    EnsureBuffer(buffers.boundsMin, frame.boundsMin.data(),
+                 frame.boundsMin.size() * sizeof(vec4));
+    EnsureBuffer(buffers.boundsMax, frame.boundsMax.data(),
+                 frame.boundsMax.size() * sizeof(vec4));
+    EnsureBuffer(buffers.commandInfo, frame.commandInfo.data(),
+                 frame.commandInfo.size() * sizeof(uvec4));
+    EnsureBuffer(buffers.commands, frame.commands.data(),
+                 frame.commands.size() * sizeof(DrawElementsIndirectCommand));
+    EnsureBuffer(buffers.visibleIndices, frame.visible.data(),
+                 frame.visible.size() * sizeof(u32));
+    EnsureBuffer(buffers.materials, frame.materials.data(),
+                 frame.materials.size() * sizeof(MaterialRecord));
+
+    if (buffers.counters != 0) {
+        glNamedBufferData(buffers.counters,
+                          static_cast<GLsizeiptr>(frame.commands.size() * sizeof(u32)),
+                          nullptr, GL_DYNAMIC_DRAW);
+    }
+}
+
+void CullCpu(FrameData& frame, const Frustum& frustum, Render3dStats& stats) {
+    std::vector<u32> counts(frame.commands.size(), 0);
+
+    for (std::size_t i = 0; i < frame.instanceMatrices.size(); ++i) {
+        const u32 command = frame.instanceCommands[i];
+        const Aabb world = Aabb::Transform(
+            Aabb{vec3(frame.boundsMin[command]), vec3(frame.boundsMax[command])},
+            frame.instanceMatrices[i]);
+
+        if (frustum.intersects(world)) {
+            const u32 slot = counts[command]++;
+            frame.visible[frame.commandInfo[command].z + slot] = static_cast<u32>(i);
+        }
+    }
+
+    u64 visible = 0;
+    for (std::size_t i = 0; i < frame.commands.size(); ++i) {
+        frame.commands[i].instanceCount = counts[i];
+        visible += counts[i];
+    }
+
+    stats.instances = frame.instanceMatrices.size();
+    stats.visible = visible;
+    stats.culled = stats.instances - visible;
+}
+
+void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
+             Render3dStats& stats) {
+    FrameBuffers3d& buffers = device.buffers;
+
+    const GLuint zero = 0;
+    glClearNamedBufferSubData(buffers.counters, GL_R32UI, 0,
+                             static_cast<GLsizeiptr>(frame.commands.size() * sizeof(u32)),
+                             GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+
+    struct FrustumBlock {
+        vec4 planes[6];
+    } block{};
+    for (std::size_t i = 0; i < 6; ++i) block.planes[i] = frustum.planes[i];
+
+    glNamedBufferData(buffers.frustumUbo, sizeof(FrustumBlock), &block, GL_DYNAMIC_DRAW);
+
+    glUseProgram(device.cull.getId());
+
+    glBindBufferBase(GL_UNIFORM_BUFFER, 2, buffers.frustumUbo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers.instanceMatrices);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, buffers.instanceCommands);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, buffers.boundsMin);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, buffers.boundsMax);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, buffers.commandInfo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buffers.visibleIndices);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, buffers.counters);
+
+    device.cull.setUniform("uInstanceCount", static_cast<u32>(frame.instanceMatrices.size()));
+    glDispatchCompute(static_cast<GLuint>((frame.instanceMatrices.size() + 63) / 64), 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT |
+                    GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+
+    glUseProgram(device.finalize.getId());
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, buffers.commands);
+    device.finalize.setUniform("uCommandCount", static_cast<u32>(frame.commands.size()));
+    glDispatchCompute(static_cast<GLuint>((frame.commands.size() + 63) / 64), 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT |
+                    GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+
+    // Statistik auf der CPU, damit kein Readback nötig ist.
+    CullCpu(frame, frustum, stats);
+    stats.gpuCulling = true;
+}
+
+void CullAll(Render3dDevice& device, FrameData& frame, Render3dStats& stats) {
+    for (std::size_t i = 0; i < frame.visible.size(); ++i) {
+        frame.visible[i] = static_cast<u32>(i);
+    }
+    for (std::size_t i = 0; i < frame.commands.size(); ++i) {
+        frame.commands[i].instanceCount = frame.commandInfo[i].y;
+    }
+
+    stats.instances = frame.instanceMatrices.size();
+    stats.visible = stats.instances;
+    stats.culled = 0;
+    stats.gpuCulling = false;
+
+    EnsureBuffer(device.buffers.visibleIndices, frame.visible.data(),
+                 frame.visible.size() * sizeof(u32));
+    EnsureBuffer(device.buffers.commands, frame.commands.data(),
+                 frame.commands.size() * sizeof(DrawElementsIndirectCommand));
+}
+
+void Cull(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
+          const bool culling, const bool useGpu, Render3dStats& stats) {
+    if (!culling) {
+        CullAll(device, frame, stats);
+        return;
+    }
+
+    if (useGpu && device.cull.isValid() && device.finalize.isValid()) {
+        CullGpu(device, frame, frustum, stats);
+    } else {
+        CullCpu(frame, frustum, stats);
+        stats.gpuCulling = false;
+        EnsureBuffer(device.buffers.visibleIndices, frame.visible.data(),
+                     frame.visible.size() * sizeof(u32));
+        EnsureBuffer(device.buffers.commands, frame.commands.data(),
+                     frame.commands.size() * sizeof(DrawElementsIndirectCommand));
+    }
+}
+
+struct LightBlock {
+    vec4 positionType[17];
+    vec4 directionRange[17];
+    vec4 colorIntensity[17];
+    vec4 spot[17];
+    i32  lightCount{0};
+    i32  shadowLightIndex{0};
+    i32  pad0{0};
+    i32  pad1{0};
+};
+
+struct ShadowUniforms {
+    std::array<mat4, 3> matrices{};
+    vec4 splits{0.0f};
+    vec4 params{0.0f};
+    u32  count{0};
+};
+
+void EnsureShaders(Render3dDevice& device) {
+    if (!device.forwardClassic.isValid()) {
+        device.forwardClassic = Shader::FromSource(BuildSurfaceShader(false, false));
+        device.gbufferClassic = Shader::FromSource(BuildSurfaceShader(false, true));
+    }
+
+    if (device.bindlessActive && !device.forwardBindless.isValid()) {
+        ShaderSourceOptions bindlessOptions;
+        bindlessOptions.defines.push_back({"MULTIDRAW", "1"});
+        device.forwardBindless =
+            Shader::FromSource(BuildSurfaceShader(true, false), bindlessOptions);
+        device.gbufferBindless =
+            Shader::FromSource(BuildSurfaceShader(true, true), bindlessOptions);
+        if (!device.forwardBindless.isValid() || !device.gbufferBindless.isValid()) {
+            SLOGW << "Render3d: Bindless-Shader nicht verfuegbar, Fallback auf Texturgruppen";
+            device.bindlessActive = false;
+        }
+    }
+
+    if (!device.lighting.isValid()) {
+        std::string source;
+        source += "#pragma stage vertex\n";
+        source += kLightingVertex;
+        source += "\n#pragma stage fragment\n";
+        source += kLightCommon;
+        source += kShadowSampling;
+        source += kLightingFragment;
+        device.lighting = Shader::FromSource(source);
+    }
+
+    if (!device.shadow.isValid()) {
+        std::string source;
+        source += "#pragma stage vertex\n";
+        source += kShadowVertex;
+        source += "\n#pragma stage fragment\n";
+        source += kShadowFragment;
+        device.shadow = Shader::FromSource(source);
+    }
+
+    if (!device.tonemap.isValid()) {
+        std::string source;
+        source += "#pragma stage vertex\n";
+        source += kTonemapVertex;
+        source += "\n#pragma stage fragment\n";
+        source += kTonemapFragment;
+        device.tonemap = Shader::FromSource(source);
+    }
+
+    if (!device.cull.isValid()) {
+        device.cull = Shader::FromSource(ShaderStage::Compute, kCullCompute);
+    }
+    if (!device.finalize.isValid()) {
+        device.finalize = Shader::FromSource(ShaderStage::Compute, kFinalizeCompute);
+    }
+}
+
+void UploadLights(Render3dDevice& device, const Render3dSettings& settings) {
+    FrameBuffers3d& buffers = device.buffers;
+
+    LightBlock block{};
+    block.shadowLightIndex = 0;
+
+    const vec3 shadowDirection = glm::length(settings.shadowLight.direction) > kEpsilon
+                                     ? glm::normalize(settings.shadowLight.direction)
+                                     : vec3(0.0f, -1.0f, 0.0f);
+    block.positionType[0] = vec4(0.0f);
+    block.directionRange[0] = vec4(shadowDirection, 0.0f);
+    block.colorIntensity[0] = vec4(settings.shadowLight.color, settings.shadowLight.intensity);
+    block.spot[0] = vec4(0.0f);
+
+    const u32 extra = std::min<u32>(settings.lightCount, 16);
+    for (u32 i = 0; i < extra; ++i) {
+        const Light3d& light = settings.lights[i];
+        const u32 index = i + 1;
+        const vec3 direction = glm::length(light.direction) > kEpsilon
+                                   ? glm::normalize(light.direction)
+                                   : vec3(0.0f, -1.0f, 0.0f);
+
+        block.positionType[index] = vec4(light.position, static_cast<f32>(light.type));
+        block.directionRange[index] = vec4(direction, light.range);
+        block.colorIntensity[index] = vec4(light.color, light.intensity);
+        block.spot[index] = vec4(std::cos(glm::radians(light.innerConeDegrees)),
+                                 std::cos(glm::radians(light.outerConeDegrees)), 0.0f, 0.0f);
+    }
+
+    block.lightCount = static_cast<i32>(1 + extra);
+    glNamedBufferData(buffers.lightUbo, sizeof(LightBlock), &block, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, buffers.lightUbo);
+}
+
+void BindFrameBuffers(const FrameBuffers3d& buffers) {
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers.instanceMatrices);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, buffers.instanceCommands);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buffers.visibleIndices);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, buffers.counters);
+    // Binding 5 (Commands) wird nur vom Compute-Culling verwendet.
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, buffers.boundsMin);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, buffers.boundsMax);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, buffers.commandInfo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, buffers.materials);
+}
+
+void DrawIndirect(const FrameBuffers3d& buffers, const u32 first, const u32 count) {
+    if (count == 0) return;
+
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, buffers.commands);
+    const auto offset = reinterpret_cast<const void*>(
+        static_cast<std::uintptr_t>(first) * sizeof(DrawElementsIndirectCommand));
+
+    glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, offset,
+                                static_cast<GLsizei>(count),
+                                sizeof(DrawElementsIndirectCommand));
+}
+
+void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
+    shader.setUniform("uShadowMatrices", shadow.matrices.data(), 3);
+    shader.setUniform("uShadowSplits", shadow.splits);
+    shader.setUniform("uShadowParams", shadow.params);
+    shader.setUniform("uShadowMap0", 6);
+    shader.setUniform("uShadowMap1", 7);
+    shader.setUniform("uShadowMap2", 8);
+}
+
+void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
+    for (u32 i = 0; i < 3; ++i) {
+        glBindTextureUnit(6 + i, i < shadow.count ? device.shadows[i].depth : 0);
+    }
+}
+
+void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
+                           const mat4& projection, const f32 aspect, ShadowUniforms& shadow) {
+    (void)projection;
+    const u32 count = settings.shadows.mode == ShadowMode::Cascaded ? 3u : 1u;
+    shadow.count = count;
+
+    const f32 nearPlane = std::max(settings.camera.nearPlane, 0.01f);
+    const f32 farPlane =
+        std::min(settings.camera.farPlane, nearPlane + std::max(settings.shadows.maxDistance, 1.0f));
+
+    std::array<f32, 3> splits{farPlane, farPlane, farPlane};
+    if (count == 3) {
+        const f32 lambda = std::clamp(settings.shadows.splitLambda, 0.0f, 1.0f);
+        for (u32 i = 0; i < 3; ++i) {
+            const f32 p = static_cast<f32>(i + 1) / 3.0f;
+            const f32 logarithmic = nearPlane * std::pow(farPlane / nearPlane, p);
+            const f32 uniform = nearPlane + (farPlane - nearPlane) * p;
+            splits[i] = lambda * logarithmic + (1.0f - lambda) * uniform;
+        }
+    }
+
+    const vec3 lightDirection = glm::length(settings.shadowLight.direction) > kEpsilon
+                                    ? glm::normalize(settings.shadowLight.direction)
+                                    : vec3(0.0f, -1.0f, 0.0f);
+
+    vec3 up(0.0f, 1.0f, 0.0f);
+    if (std::abs(glm::dot(lightDirection, up)) > 0.99f) up = vec3(1.0f, 0.0f, 0.0f);
+
+    f32 previousSplit = nearPlane;
+    for (u32 cascade = 0; cascade < count; ++cascade) {
+        const f32 subNear = std::max(previousSplit, 0.01f);
+        const f32 subFar = std::max(splits[cascade], subNear + 0.01f);
+
+        const mat4 subProjection = glm::perspective(
+            glm::radians(settings.camera.fovYDegrees), aspect > 0.0f ? aspect : 1.0f, subNear,
+            subFar);
+        const mat4 inverse = glm::inverse(subProjection * view);
+
+        std::array<vec3, 8> corners{};
+        u32 index = 0;
+        for (const f32 x : {-1.0f, 1.0f}) {
+            for (const f32 y : {-1.0f, 1.0f}) {
+                for (const f32 z : {-1.0f, 1.0f}) {
+                    const vec4 point = inverse * vec4(x, y, z, 1.0f);
+                    corners[index++] = vec3(point) / point.w;
+                }
+            }
+        }
+
+        vec3 center(0.0f);
+        for (const vec3& corner : corners) center += corner;
+        center /= 8.0f;
+
+        f32 radius = 0.0f;
+        for (const vec3& corner : corners) radius = std::max(radius, glm::length(corner - center));
+        radius = std::max(radius, 1.0f);
+
+        const mat4 lightView =
+            glm::lookAt(center - lightDirection * (radius * 1.5f + 1.0f), center, up);
+
+        vec3 minimum(1e30f);
+        vec3 maximum(-1e30f);
+        for (const vec3& corner : corners) {
+            const vec3 lightSpace = vec3(lightView * vec4(corner, 1.0f));
+            minimum = glm::min(minimum, lightSpace);
+            maximum = glm::max(maximum, lightSpace);
+        }
+
+        const f32 margin = 1.0f;
+        const mat4 lightProjection =
+            glm::ortho(minimum.x - margin, maximum.x + margin, minimum.y - margin,
+                       maximum.y + margin, -maximum.z - margin, -minimum.z + margin);
+
+        shadow.matrices[cascade] = lightProjection * lightView;
+        previousSplit = splits[cascade];
+    }
+
+    for (u32 i = count; i < 3; ++i) shadow.matrices[i] = mat4(1.0f);
+
+    shadow.splits = vec4(splits[0], splits[1], splits[2], static_cast<f32>(count));
+    shadow.params = vec4(settings.shadows.depthBias, settings.shadows.normalBias,
+                         settings.shadows.pcf ? 1.0f : 0.0f, 0.0f);
+}
+
+void RenderShadowPass(Render3dDevice& device, FrameData& frame,
+                      const Render3dSettings& settings, const ShadowUniforms& shadow,
+                      const u32 cascade, const bool useGpu, Render3dStats& stats) {
+    if (shadow.count == 0) return;
+
+    ShadowTarget3d& target = device.shadows[cascade];
+    if (target.fbo == 0) return;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glViewport(0, 0, target.width, target.height);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+
+    Shader& shader = device.shadow;
+    shader.use();
+    shader.setUniform("uViewProjection", shadow.matrices[cascade]);
+
+    BindFrameBuffers(device.buffers);
+
+    Render3dStats shadowStats;
+    Cull(device, frame, Frustum::FromViewProjection(shadow.matrices[cascade]),
+         settings.frustumCulling, useGpu, shadowStats);
+
+    glBindVertexArray(device.pool.vao);
+
+    for (const CommandGroup& group : frame.groups) {
+        const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
+        if (command.instanceCount == 0 || command.indexCount == 0) continue;
+
+        shader.setUniform("uCommandIndex", group.firstCommand);
+        DrawIndirect(device.buffers, group.firstCommand, 1);
+    }
+
+    glBindVertexArray(0);
+    stats.shadowCascades = shadow.count;
+}
+
+void BindClassicMaterial(Shader& shader, Render3dDevice& device,
+                         const MaterialBinding& binding) {
+    const auto use = [&device](const Texture2d& texture, const Texture2d& fallback,
+                               const i32 unit) {
+        if (texture.isValid()) texture.use(unit);
+        else fallback.use(unit);
+    };
+
+    if (binding.gpu != nullptr) {
+        use(binding.gpu->albedo, device.white, 0);
+        use(binding.gpu->metallic, device.white, 1);
+        use(binding.gpu->roughness, device.white, 2);
+        use(binding.gpu->ao, device.white, 3);
+        use(binding.gpu->normal, device.flatNormal, 4);
+        use(binding.gpu->emissive, device.white, 5);
+    } else {
+        device.white.use(0);
+        device.white.use(1);
+        device.white.use(2);
+        device.white.use(3);
+        device.flatNormal.use(4);
+        device.white.use(5);
+    }
+
+    shader.setUniform("uAlbedo", 0);
+    shader.setUniform("uMetallic", 1);
+    shader.setUniform("uRoughness", 2);
+    shader.setUniform("uAo", 3);
+    shader.setUniform("uNormal", 4);
+    shader.setUniform("uEmissive", 5);
+    shader.setUniform("uAlbedoFactor", binding.record.albedoFactor);
+    shader.setUniform("uEmissiveFactor", binding.record.emissiveFactor);
+    shader.setUniform("uParams0", binding.record.params0);
+    shader.setUniform("uParams1", binding.record.params1);
+}
+
+void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSettings& settings,
+                   const mat4& viewProjection, const vec3& cameraPosition,
+                   const ShadowUniforms& shadow, const bool useGpu, Render3dStats& stats) {
+    RenderTarget3d& target = device.hdr;
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glViewport(0, 0, target.width, target.height);
+    glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
+                 settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    Shader& shader = device.bindlessActive ? device.forwardBindless : device.forwardClassic;
+    if (!shader.isValid()) return;
+
+    shader.use();
+    shader.setUniform("uViewProjection", viewProjection);
+    shader.setUniform("uCameraPosition", cameraPosition);
+    shader.setUniform("uShading", static_cast<i32>(settings.shading));
+    ApplyShadowUniforms(shader, shadow);
+
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, device.buffers.lightUbo);
+    BindFrameBuffers(device.buffers);
+    BindShadowMaps(device, shadow);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    Cull(device, frame, Frustum::FromViewProjection(viewProjection),
+         settings.frustumCulling, useGpu, stats);
+
+    glBindVertexArray(device.pool.vao);
+
+    if (device.bindlessActive) {
+        DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
+        stats.drawCalls = 1;
+    } else {
+        for (const CommandGroup& group : frame.groups) {
+            const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
+            if (command.instanceCount == 0 || command.indexCount == 0) continue;
+
+            BindClassicMaterial(shader, device, group.binding);
+            shader.setUniform("uCommandIndex", group.firstCommand);
+            DrawIndirect(device.buffers, group.firstCommand, 1);
+        }
+        stats.drawCalls = frame.groups.size();
+    }
+
+    stats.bindless = device.bindlessActive;
+
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+}
+
+void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
+                      const mat4& viewProjection, const bool culling, const bool useGpu,
+                      Render3dStats& stats) {
+    GBuffer3d& target = device.gbuffer;
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glViewport(0, 0, target.width, target.height);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    Shader& shader = device.bindlessActive ? device.gbufferBindless : device.gbufferClassic;
+    if (!shader.isValid()) return;
+
+    shader.use();
+    shader.setUniform("uViewProjection", viewProjection);
+
+    BindFrameBuffers(device.buffers);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+
+    Cull(device, frame, Frustum::FromViewProjection(viewProjection), culling, useGpu,
+         stats);
+
+    glBindVertexArray(device.pool.vao);
+
+    if (device.bindlessActive) {
+        DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
+        stats.drawCalls = 1;
+    } else {
+        for (const CommandGroup& group : frame.groups) {
+            const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
+            if (command.instanceCount == 0 || command.indexCount == 0) continue;
+
+            BindClassicMaterial(shader, device, group.binding);
+            shader.setUniform("uCommandIndex", group.firstCommand);
+            DrawIndirect(device.buffers, group.firstCommand, 1);
+        }
+        stats.drawCalls = frame.groups.size();
+    }
+
+    stats.bindless = device.bindlessActive;
+    glBindVertexArray(0);
+}
+
+void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSettings& settings,
+                    const mat4& viewProjection, const vec3& cameraPosition,
+                    const ShadowUniforms& shadow, const bool useGpu, Render3dStats& stats) {
+    DrawGeometryPass(device, frame, viewProjection, settings.frustumCulling, useGpu, stats);
+
+    RenderTarget3d& target = device.hdr;
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glViewport(0, 0, target.width, target.height);
+    glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
+                 settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    Shader& shader = device.lighting;
+    if (!shader.isValid()) return;
+
+    shader.use();
+    shader.setUniform("uCameraPosition", cameraPosition);
+    shader.setUniform("uShading", static_cast<i32>(settings.shading));
+    shader.setUniform("uInverseViewProjection", glm::inverse(viewProjection));
+    shader.setUniform("uNearFar", vec2(settings.camera.nearPlane, settings.camera.farPlane));
+    ApplyShadowUniforms(shader, shadow);
+
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, device.buffers.lightUbo);
+
+    glBindTextureUnit(9, device.gbuffer.albedo);
+    glBindTextureUnit(10, device.gbuffer.normal);
+    glBindTextureUnit(11, device.gbuffer.emissive);
+    glBindTextureUnit(12, device.gbuffer.depth);
+    shader.setUniform("uGAlbedo", 9);
+    shader.setUniform("uGNormal", 10);
+    shader.setUniform("uGEmissive", 11);
+    shader.setUniform("uDepth", 12);
+
+    BindShadowMaps(device, shadow);
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindVertexArray(device.emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    stats.drawCalls += 1;
+}
+
+void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, const GLint drawFbo,
+                   const std::array<GLint, 4>& viewport) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+
+    Shader& shader = device.tonemap;
+    if (!shader.isValid()) return;
+
+    shader.use();
+    glBindTextureUnit(13, device.hdr.color);
+    shader.setUniform("uHdr", 13);
+    shader.setUniform("uExposure", settings.exposure);
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindVertexArray(device.emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    if (settings.clearDepthAfter) {
+        glDepthMask(GL_TRUE);
+        glClear(GL_DEPTH_BUFFER_BIT);
+    }
+}
+
+Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings) {
+    Render3dStats stats;
+    stats.path = settings.path;
+    stats.shading = settings.shading;
+
+    Render3dDevice* device = DeviceForCurrentContext();
+    if (device == nullptr) return stats;
+
+    EnsureFrameBuffers(*device);
+    device->bindlessActive = device->bindless.available && settings.bindlessTextures;
+    EnsureShaders(*device);
+
+    GLint viewport[4] = {};
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    const i32 width = viewport[2];
+    const i32 height = viewport[3];
+    if (width <= 0 || height <= 0) return stats;
+
+    GLint savedDraw = 0;
+    GLint savedRead = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &savedDraw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &savedRead);
+
+    FrameData frame;
+    BuildFrameData(*device, batch, frame);
+    if (frame.commands.empty()) return stats;
+
+    UploadFrameBuffers(*device, frame);
+
+    const f32 aspect = static_cast<f32>(width) / static_cast<f32>(height);
+    mat4 view;
+    mat4 projection;
+    vec3 cameraPosition;
+
+    if (settings.useExplicitMatrices) {
+        view = settings.view;
+        projection = settings.projection;
+        cameraPosition = vec3(glm::inverse(view)[3]);
+    } else {
+        view = settings.camera.viewMatrix();
+        projection = settings.camera.projectionMatrix(aspect);
+        cameraPosition = settings.camera.position;
+    }
+
+    const mat4 viewProjection = projection * view;
+
+    EnsureHdrTarget(*device, width, height);
+    if (settings.path == RenderPath::Deferred) EnsureGBuffer(*device, width, height);
+
+    UploadLights(*device, settings);
+
+    ShadowUniforms shadow;
+    if (settings.shadows.mode != ShadowMode::None) {
+        ComputeShadowMatrices(settings, view, projection, aspect, shadow);
+        for (u32 i = 0; i < shadow.count; ++i) {
+            const i32 resolution = shadow.count == 1
+                                       ? static_cast<i32>(settings.shadows.simpleResolution)
+                                       : static_cast<i32>(settings.shadows.cascadeResolutions[i]);
+            EnsureShadowTarget(device->shadows[i], std::max(resolution, 1));
+        }
+
+        for (u32 i = 0; i < shadow.count; ++i) {
+            RenderShadowPass(*device, frame, settings, shadow, i, settings.gpuCulling, stats);
+        }
+    }
+
+    const bool useGpu = settings.gpuCulling && settings.frustumCulling;
+    const bool culling = settings.frustumCulling;
+
+    if (settings.path == RenderPath::Deferred) {
+        RenderDeferred(*device, frame, settings, viewProjection, cameraPosition, shadow, useGpu,
+                       stats);
+    } else {
+        RenderForward(*device, frame, settings, viewProjection, cameraPosition, shadow,
+                      culling ? useGpu : false, stats);
+    }
+
+    stats.instances = frame.instanceMatrices.size();
+    stats.lights = 1 + std::min<u32>(settings.lightCount, 16);
+    stats.shadowCascades = shadow.count;
+    stats.bindless = device->bindlessActive;
+    stats.path = settings.path;
+    stats.shading = settings.shading;
+
+    RenderTonemap(*device, settings, savedDraw,
+                  {viewport[0], viewport[1], viewport[2], viewport[3]});
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, savedRead);
+    return stats;
+}
+
+}  // namespace
+
+namespace {
+
+template <typename Fn>
+void Collect3d(Fn&& function) {
+    if (g_collectingBatch == nullptr) {
+        if (!g_warnedNoCollection) {
+            SLOGW << "Render3d: Draw ohne aktiven Batch3d (BeginBatch3d fehlt)";
+            g_warnedNoCollection = true;
+        }
+        return;
+    }
+    function();
+}
+
+const Mesh& Primitive(const detail::PrimitiveKey& key) {
+    return detail::GetPrimitiveMesh(key);
+}
+
+void DrawColoredPrimitive(const detail::PrimitiveKey& key, const mat4& transform,
+                          const Color color) {
+    Collect3d([&] {
+        detail::Batch3dAccess::AddColored(*g_collectingBatch, Primitive(key), transform, color,
+                                          0.0f, 0.6f);
+    });
+}
+
+void DrawMaterialPrimitive(const detail::PrimitiveKey& key, const mat4& transform,
+                           const Material& material) {
+    Collect3d([&] {
+        detail::Batch3dAccess::AddMaterial(*g_collectingBatch, Primitive(key), transform,
+                                           material);
+    });
+}
+
+mat4 BoxTransform(const vec3 center, const vec3 size) {
+    mat4 transform(1.0f);
+    transform = glm::translate(transform, center);
+    transform = glm::scale(transform, size);
+    return transform;
+}
+
+}  // namespace
+
+// ─── Batch3d ────────────────────────────────────────────────────────────────
+
+void Batch3d::clear() { m_instances.clear(); }
+
+Batch3d& GetDefaultBatch3d() {
+    static Batch3d batch;
+    return batch;
+}
+
+Render3d& GetDefaultRender3d() {
+    static Render3d renderer;
+    return renderer;
+}
+
+Render3d::Render3d(Batch3d* batch) : m_batch(batch) {}
+
+void Render3d::begin(Batch3d* batch, const Render3dSettings& settings) {
+    if (m_active) {
+        SLOGW << "Render3d::begin: Rendering laeuft bereits";
+        return;
+    }
+    if (g_collectingBatch != nullptr) {
+        SLOGW << "Render3d::begin: Batch wird noch gesammelt (EndBatch3d fehlt)";
+        return;
+    }
+
+    Batch3d* target = batch;
+    if (target == nullptr && m_batch != nullptr) target = m_batch;
+    if (target == nullptr) target = &GetDefaultBatch3d();
+
+    m_activeBatch = target;
+    m_settings = settings;
+    m_active = true;
+}
+
+void Render3d::end() {
+    if (!m_active) {
+        SLOGW << "Render3d::end: kein aktives Rendering";
+        return;
+    }
+
+    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) {
+        m_stats = RenderFrame(*m_activeBatch, m_settings);
+    }
+
+    m_activeBatch = nullptr;
+    m_active = false;
+}
+
+void BeginBatch3d(Batch3d* batch) {
+    if (g_collectingBatch != nullptr) EndBatch3d();
+
+    Batch3d* target = batch != nullptr ? batch : &GetDefaultBatch3d();
+    target->clear();
+    g_collectingBatch = target;
+    g_warnedNoCollection = false;
+}
+
+void EndBatch3d() {
+    if (g_collectingBatch == nullptr) {
+        SLOGW << "EndBatch3d: kein aktiver Batch";
+        return;
+    }
+    g_collectingBatch = nullptr;
+}
+
+void BeginRender3d(Batch3d* batch, const Render3dSettings& settings) {
+    GetDefaultRender3d().begin(batch, settings);
+}
+
+void EndRender3d() { GetDefaultRender3d().end(); }
+
+const Render3dStats& GetLastRender3dStats() { return GetDefaultRender3d().getStats(); }
+
+// ─── Freie Zeichenfunktionen ────────────────────────────────────────────────
+
+void DrawMesh(const Mesh& mesh, const mat4& transform) {
+    Collect3d([&] { detail::Batch3dAccess::AddMesh(*g_collectingBatch, mesh, transform); });
+}
+
+void DrawCube(const mat4& transform, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Cube}, transform, color);
+}
+
+void DrawCube(const mat4& transform, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Cube}, transform, material);
+}
+
+void DrawBox(const vec3 center, const vec3 size, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Cube}, BoxTransform(center, size), color);
+}
+
+void DrawBox(const vec3 center, const vec3 size, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Cube}, BoxTransform(center, size), material);
+}
+
+void DrawTetrahedron(const mat4& transform, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Tetrahedron}, transform, color);
+}
+
+void DrawTetrahedron(const mat4& transform, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Tetrahedron}, transform, material);
+}
+
+void DrawSphere(const mat4& transform, const Color color, const u32 segments, const u32 rings) {
+    DrawColoredPrimitive({detail::PrimitiveType::Sphere, segments, rings}, transform, color);
+}
+
+void DrawSphere(const mat4& transform, const Material& material, const u32 segments,
+                const u32 rings) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Sphere, segments, rings}, transform, material);
+}
+
+void DrawCone(const mat4& transform, const Color color, const u32 segments) {
+    DrawColoredPrimitive({detail::PrimitiveType::Cone, segments}, transform, color);
+}
+
+void DrawCone(const mat4& transform, const Material& material, const u32 segments) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Cone, segments}, transform, material);
+}
+
+void DrawCylinder(const mat4& transform, const Color color, const u32 segments) {
+    DrawColoredPrimitive({detail::PrimitiveType::Cylinder, segments}, transform, color);
+}
+
+void DrawCylinder(const mat4& transform, const Material& material, const u32 segments) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Cylinder, segments}, transform, material);
+}
+
+void DrawPyramid(const mat4& transform, const Color color) {
+    DrawColoredPrimitive({detail::PrimitiveType::Pyramid}, transform, color);
+}
+
+void DrawPyramid(const mat4& transform, const Material& material) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Pyramid}, transform, material);
+}
+
+void DrawTorus(const mat4& transform, const Color color, const u32 majorSegments,
+               const u32 minorSegments) {
+    DrawColoredPrimitive({detail::PrimitiveType::Torus, majorSegments, minorSegments}, transform,
+                         color);
+}
+
+void DrawTorus(const mat4& transform, const Material& material, const u32 majorSegments,
+               const u32 minorSegments) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Torus, majorSegments, minorSegments}, transform,
+                          material);
+}
+
+void DrawKnot(const mat4& transform, const Color color, const u32 segments,
+              const u32 tubeSegments, const u32 p, const u32 q) {
+    DrawColoredPrimitive({detail::PrimitiveType::Knot, segments, tubeSegments, p, q}, transform,
+                         color);
+}
+
+void DrawKnot(const mat4& transform, const Material& material, const u32 segments,
+              const u32 tubeSegments, const u32 p, const u32 q) {
+    DrawMaterialPrimitive({detail::PrimitiveType::Knot, segments, tubeSegments, p, q}, transform,
+                          material);
+}
+
+}  // namespace sgl

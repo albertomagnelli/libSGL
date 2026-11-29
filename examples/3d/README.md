@@ -1,0 +1,30 @@
+# 3D-Beispiel
+
+`sgl_example_3d_scratch` zeigt `Batch3d`/`Render3d` mit einer vollständig
+prozeduralen Szene: Boden, Würfel, Quader, Tetraeder, Kugel, Kegel, Zylinder,
+Pyramide, Torus und Torusknoten sowie 16 zusätzliche Lichter.
+
+## Steuerung
+
+| Taste | Funktion |
+|---|---|
+| Maus links ziehen | Kamera orbiten |
+| Mausrad | Zoom |
+| `1` / `2` / `3` | Flat / Phong / PBR |
+| `F` / `D` | Forward / Deferred |
+| `S` | Schatten aus / simple / cascaded |
+| `C` | CPU-/GPU-Frustumculling |
+| `B` | Bindless-Texturen an/aus |
+| `+` / `-` | Exposure |
+| `Esc` | beenden |
+
+Die Statuszeile zeigt Instanzen, sichtbare/gecullte Objekte, Draw-Calls, die
+aktive Lichtanzahl und ob der Bindless-Pfad aktiv ist.
+
+## Bauen
+
+```bash
+cmake -S . -B build -G Ninja -DSGL_BUILD_EXAMPLES=ON
+cmake --build build
+./build/examples/3d/sgl_example_3d_scratch
+```
