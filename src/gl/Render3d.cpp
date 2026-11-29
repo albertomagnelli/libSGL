@@ -1780,6 +1780,11 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
     vec3 up(0.0f, 1.0f, 0.0f);
     if (std::abs(glm::dot(lightDirection, up)) > 0.99f) up = vec3(1.0f, 0.0f, 0.0f);
 
+    // Reine Lichtrotation ohne Translation: Die Shadow-Map-Texel bleiben damit
+    // weltfest. Wuerde die Lichtkamera dem Kamerazentrum folgen, wandert das
+    // Texelraster bei jeder Drehung unter der Szene und der Schatten flimmert.
+    const mat4 lightRotation = glm::lookAt(vec3(0.0f), lightDirection, up);
+
     f32 previousSplit = nearPlane;
     for (u32 cascade = 0; cascade < count; ++cascade) {
         const f32 subNear = std::max(previousSplit, 0.01f);
@@ -1807,25 +1812,32 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
 
         f32 radius = 0.0f;
         for (const vec3& corner : corners) radius = std::max(radius, glm::length(corner - center));
-        radius = std::max(radius, 1.0f);
 
-        const mat4 lightView =
-            glm::lookAt(center - lightDirection * (radius * 1.5f + 1.0f), center, up);
+        // Kantenlaenge auf ein festes Raster runden, damit die Texelgroesse nur
+        // in diskreten Schritten wechselt (z. B. beim Zoom).
+        const f32 halfExtent = std::max(std::ceil(std::max(radius, 0.5f) * 4.0f) / 4.0f, 0.5f);
 
-        vec3 minimum(1e30f);
-        vec3 maximum(-1e30f);
-        for (const vec3& corner : corners) {
-            const vec3 lightSpace = vec3(lightView * vec4(corner, 1.0f));
-            minimum = glm::min(minimum, lightSpace);
-            maximum = glm::max(maximum, lightSpace);
-        }
+        const i32 resolution = static_cast<i32>(
+            count == 3 ? settings.shadows.cascadeResolutions[cascade]
+                       : settings.shadows.simpleResolution);
+        const f32 texel = (2.0f * halfExtent) / static_cast<f32>(std::max(resolution, 1));
 
-        const f32 margin = 1.0f;
+        // Ortho-Zentrum in Lichtkoordinaten auf ganze Texel snappen.
+        vec3 centerLight = vec3(lightRotation * vec4(center, 1.0f));
+        centerLight.x = std::floor(centerLight.x / texel) * texel;
+        centerLight.y = std::floor(centerLight.y / texel) * texel;
+
+        // Kugelbasierter Tiefenbereich: rotationsinvariant und damit frei von
+        // springender Tiefenquantisierung.
+        const f32 depthMargin = halfExtent * 0.1f + 0.5f;
+        const f32 zNear = -(centerLight.z + halfExtent + depthMargin);
+        const f32 zFar = -(centerLight.z - halfExtent - depthMargin);
+
         const mat4 lightProjection =
-            glm::ortho(minimum.x - margin, maximum.x + margin, minimum.y - margin,
-                       maximum.y + margin, -maximum.z - margin, -minimum.z + margin);
+            glm::ortho(centerLight.x - halfExtent, centerLight.x + halfExtent,
+                       centerLight.y - halfExtent, centerLight.y + halfExtent, zNear, zFar);
 
-        shadow.matrices[cascade] = lightProjection * lightView;
+        shadow.matrices[cascade] = lightProjection * lightRotation;
         previousSplit = splits[cascade];
     }
 
