@@ -346,6 +346,17 @@ endif()
 # ---------------------------------------------------------------------------
 # Examples
 # ---------------------------------------------------------------------------
+function(sgl_add_example target)
+    add_executable(${target} ${ARGN})
+    target_link_libraries(${target} PRIVATE sgl::sgl)
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../common)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
 if(SGL_BUILD_EXAMPLES)
     add_subdirectory(examples/2d)
     add_subdirectory(examples/3d)

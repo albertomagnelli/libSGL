@@ -10,7 +10,7 @@
 
 #include <sgl/sgl.hpp>
 
-#include "example_helpers.hpp"
+#include "ExampleCommon.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -202,7 +202,7 @@ auto main(int argc, char** argv) -> i32 {
         if (arg == "--frame" && i + 1 < argc) {
             framePath = argv[++i];
         } else if (arg == "--msaa" && i + 1 < argc) {
-            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = example::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (!arg.empty() && arg.front() != '-') {
             selected = FromName(arg);
         }

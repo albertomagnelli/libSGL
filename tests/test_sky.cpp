@@ -204,3 +204,64 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
     skybox.unload();
     std::filesystem::remove_all(directory);
 }
+
+TEST_CASE("Skybox ordnet die sechs Flaechen korrekt zu", "[gl][sky]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    SkyTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-skybox-faces";
+    std::filesystem::remove_all(directory);
+
+    // Alle Flaechen blau, nur -Z (back) rot. Die Kamera blickt entlang -Z.
+    for (const char* name : {"right", "left", "top", "bottom", "front"}) {
+        Image face(2, 2, ImageFormat::Rgba);
+        face.fill(std::array<u8, 4>{0, 0, 255, 255});
+        ImageIO::Save(face, directory / (std::string(name) + ".png"));
+    }
+    Image backFace(2, 2, ImageFormat::Rgba);
+    backFace.fill(std::array<u8, 4>{255, 0, 0, 255});
+    ImageIO::Save(backFace, directory / "back.png");
+
+    Skybox skybox;
+    REQUIRE(skybox.loadFromDirectory(directory.string()));
+    REQUIRE(skybox.isValid());
+
+    constexpr i32 size = 64;
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 0.0f, 5.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.pointShadows.enabled = false;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+    settings.clearColor = Color{0, 0, 0, 255};
+    settings.skybox = &skybox;
+
+    target.bind();
+    target.setViewport();
+    BeginFrame3d(settings);
+    EndFrame3d();
+    Framebuffer::BindDefault();
+
+    const Image image = target.readPixels();
+    const std::array<u8, 4> center = image.getPixel(size / 2, size / 2);
+    INFO("Mitte: " << static_cast<int>(center[0]) << "," << static_cast<int>(center[1]) << ","
+                   << static_cast<int>(center[2]));
+    REQUIRE(center[0] > center[2]);
+
+    skybox.unload();
+    std::filesystem::remove_all(directory);
+}

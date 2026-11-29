@@ -21,7 +21,7 @@
 
 #include <sgl/sgl.hpp>
 
-#include "example_helpers.hpp"
+#include "ExampleCommon.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,7 +53,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = example::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         }
@@ -216,7 +216,7 @@ auto main(int argc, char** argv) -> i32 {
         if (IsKeyPressed(Key::D)) settings.path = RenderPath::Deferred;
         if (IsKeyPressed(Key::C)) settings.gpuCulling = !settings.gpuCulling;
         if (IsKeyPressed(Key::B)) settings.bindlessTextures = !settings.bindlessTextures;
-        if (IsKeyPressed(Key::M)) settings.msaaSamples = examples::NextSampleCount(settings.msaaSamples);
+        if (IsKeyPressed(Key::M)) settings.msaaSamples = example::NextSampleCount(settings.msaaSamples);
         if (IsKeyPressed(Key::S)) {
             shadowMode = (shadowMode + 1) % 3;
             shadowCycle = static_cast<ShadowCycle>(shadowMode);

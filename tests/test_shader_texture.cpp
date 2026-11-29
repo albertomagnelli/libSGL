@@ -609,6 +609,65 @@ TEST_CASE("Render2d komponiert mehrere Batches uebereinander", "[gl][render2d]")
     REQUIRE(corner[0] < 60);
 }
 
+TEST_CASE("Render2d clearDepth=false erhaelt die vorhandene Tiefe", "[gl][render2d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x > 8);
+    REQUIRE(size.y > 8);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    const f32 width = static_cast<f32>(size.x);
+    const f32 height = static_cast<f32>(size.y);
+    const Rectangle full{0.0f, 0.0f, width, height};
+    const Rectangle center{width * 0.25f, height * 0.25f, width * 0.5f, height * 0.5f};
+
+    const auto readCenter = [&]() {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(size.x / 2, size.y - 1 - size.y / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                         pixel.data());
+        return pixel;
+    };
+
+    Batch2d background;
+    BeginBatch2d(&background);
+    DrawRectangle(full, BLUE);
+    DrawRectangle(center, RED);
+    EndBatch2d();
+
+    Batch2d overlay;
+    BeginBatch2d(&overlay);
+    DrawRectangle(center, GREEN);
+    EndBatch2d();
+
+    BeginRender2d(&background);
+    EndRender2d();
+
+    // Tiefe bleibt erhalten: Rot liegt vorne, Gruen wird verworfen.
+    BeginRender2d(&overlay, mat3(1.0f), false);
+    EndRender2d();
+    std::array<u8, 4> pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+    REQUIRE(pixel[1] < 60);
+
+    // Mit Clear liegt Gruen oben.
+    BeginRender2d(&overlay, mat3(1.0f), true);
+    EndRender2d();
+    pixel = readCenter();
+    REQUIRE(pixel[1] > 200);
+    REQUIRE(pixel[0] < 60);
+}
+
 TEST_CASE("Draw ohne Batch und Rendern waehrend Collection werden ignoriert", "[gl][render2d]") {
     if (std::getenv("DISPLAY") == nullptr) {
         SKIP("DISPLAY ist nicht gesetzt.");

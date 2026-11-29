@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -135,6 +136,31 @@ inline void PrintAttribs(const sgl::Window& window) {
 
 inline void PrintKeyHelp(std::string_view text) {
     SLOGI("%s\n", std::string(text).c_str());
+}
+
+/// Naechster MSAA-Wert im Zyklus 1x -> 2x -> 4x -> 8x -> 1x.
+inline sgl::SampleCount NextSampleCount(const sgl::SampleCount current) {
+    switch (current) {
+        case sgl::SampleCount::One: return sgl::SampleCount::Two;
+        case sgl::SampleCount::Two: return sgl::SampleCount::Four;
+        case sgl::SampleCount::Four: return sgl::SampleCount::Eight;
+        default: return sgl::SampleCount::One;
+    }
+}
+
+inline sgl::SampleCount SampleCountFromInt(const i32 value) {
+    switch (value) {
+        case 8: return sgl::SampleCount::Eight;
+        case 4: return sgl::SampleCount::Four;
+        case 2: return sgl::SampleCount::Two;
+        default: return sgl::SampleCount::One;
+    }
+}
+
+inline void SaveFrame(sgl::Framebuffer& target, const std::filesystem::path& path) {
+    sgl::Image image = target.readPixels();
+    image.flipVertically();
+    sgl::ImageIO::Save(image, path);
 }
 
 } // namespace example

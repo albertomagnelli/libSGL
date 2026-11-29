@@ -16,7 +16,7 @@
 
 #include <sgl/sgl.hpp>
 
-#include "example_helpers.hpp"
+#include "ExampleCommon.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -95,7 +95,7 @@ auto main(int argc, char** argv) -> i32 {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
         } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
-            msaa = examples::SampleCountFromInt(std::atoi(argv[++i]));
+            msaa = example::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
         }
@@ -183,7 +183,7 @@ auto main(int argc, char** argv) -> i32 {
             path = path == RenderPath::Deferred ? RenderPath::Forward : RenderPath::Deferred;
         }
         if (IsKeyPressed(Key::X))
-            msaa = examples::NextSampleCount(msaa);
+            msaa = example::NextSampleCount(msaa);
 
         const Render3dSettings settings = MakeSettings(activeSkybox(), path, msaa);
 

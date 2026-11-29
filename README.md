@@ -265,6 +265,7 @@ Punktlichter ohne Directional Light, inklusive Cube-Shadow-Maps pro Licht.
 
 ```bash
 ./build/examples/3d/sgl_example_3d_scratch
+./build/examples/3d/sgl_example_3d_scratch --frame /tmp/scratch.png
 ./build/examples/3d/sgl_example_3d_shadow
 ./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
 ./build/examples/3d/sgl_example_3d_primitives all --frame /tmp/primitives.png
