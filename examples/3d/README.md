@@ -8,9 +8,12 @@ Praktisch zum Prüfen von Schatten, Kamera und Grundbeleuchtung.
 ```bash
 ./build/examples/3d/sgl_example_3d_shadow
 ./build/examples/3d/sgl_example_3d_shadow --frame /tmp/shadow.png
+./build/examples/3d/sgl_example_3d_shadow --deferred --msaa 4 --frame /tmp/shadow_msaa.png
 ```
 
-`S` schaltet den Schatten an/aus, `1`/`2`/`3` wechseln Flat/Phong/PBR.
+`S` schaltet den Schatten an/aus, `M` wechselt MSAA 1x/2x/4x/8x und `P`
+schaltet zwischen Forward und Deferred. `--msaa 1|2|4|8` und `--deferred`
+setzen dasselbe für `--frame`.
 
 ## `sgl_example_3d_primitives`
 
@@ -26,6 +29,7 @@ rendert ein PNG.
 ```
 
 `1`–`9` und `K` wählen ein Primitiv, `0`/`A` alle, `S` schaltet den Schatten.
+`--msaa 4` aktiviert Multisample-Antialiasing für die Ausgabe.
 
 ## `sgl_example_3d_scratch`
 
@@ -45,11 +49,16 @@ sowie 16 zusätzliche Lichter.
 | `S` | Schatten aus / simple / cascaded |
 | `C` | CPU-/GPU-Frustumculling |
 | `B` | Bindless-Texturen an/aus |
+| `M` | MSAA 1x / 2x / 4x / 8x |
 | `+` / `-` | Exposure |
 | `Esc` | beenden |
 
 Die Statuszeile zeigt Instanzen, sichtbare/gecullte Objekte, Draw-Calls, die
-aktive Lichtanzahl und ob der Bindless-Pfad aktiv ist.
+aktive Lichtanzahl, die Samplezahl und ob der Bindless-Pfad aktiv ist.
+
+MSAA gilt für Forward und Deferred. Im Deferred-Pfad wird der G-Buffer
+multisample-aufgelöst und pro Sample beleuchtet, damit auch Silhouetten ohne
+Halos geglättet werden. Shadow-Maps bleiben bewusst Single-Sample.
 
 ## Bauen
 

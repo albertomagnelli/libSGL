@@ -8,6 +8,8 @@
 //   ./sgl_example_3d_shadow --frame /tmp/shadow.png
 //
 //   S : Schatten an/aus
+//   M : MSAA 1x/2x/4x/8x
+//   P : Forward/Deferred
 //   1/2/3 : Flat/Phong/PBR
 //   Esc : beenden
 // ─────────────────────────────────────────────────────────────────────────────
@@ -25,6 +27,24 @@ using namespace gl;
 
 namespace {
 
+SampleCount NextSampleCount(const SampleCount current) {
+    switch (current) {
+        case SampleCount::One: return SampleCount::Two;
+        case SampleCount::Two: return SampleCount::Four;
+        case SampleCount::Four: return SampleCount::Eight;
+        default: return SampleCount::One;
+    }
+}
+
+SampleCount SampleCountFromInt(const i32 value) {
+    switch (value) {
+        case 8: return SampleCount::Eight;
+        case 4: return SampleCount::Four;
+        case 2: return SampleCount::Two;
+        default: return SampleCount::One;
+    }
+}
+
 void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
                  const char* status) {
     BeginRender3d(&batch, settings);
@@ -41,8 +61,16 @@ void RenderScene(Batch3d& batch, const Render3dSettings& settings, Batch2d& ui,
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
-    for (i32 i = 1; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--frame") == 0) framePath = argv[i + 1];
+    SampleCount msaa = SampleCount::One;
+    bool deferred = false;
+    for (i32 i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
+            framePath = argv[++i];
+        } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
+            msaa = SampleCountFromInt(std::atoi(argv[++i]));
+        } else if (std::strcmp(argv[i], "--deferred") == 0) {
+            deferred = true;
+        }
     }
 
     std::unique_ptr<Window> window;
@@ -85,7 +113,7 @@ auto main(int argc, char** argv) -> i32 {
     settings.camera.target = vec3(0.0f, 0.7f, 0.0f);
     settings.camera.fovYDegrees = 45.0f;
     settings.shading = ShadingModel::Phong;
-    settings.path = RenderPath::Forward;
+    settings.path = deferred ? RenderPath::Deferred : RenderPath::Forward;
     settings.shadows.mode = ShadowMode::Simple;
     settings.shadowLight.direction = vec3(0.5f, -1.0f, 0.3f);
     settings.shadowLight.color = vec3(1.0f, 0.98f, 0.95f);
@@ -96,6 +124,7 @@ auto main(int argc, char** argv) -> i32 {
     settings.lightCount = 0;
     settings.gpuCulling = true;
     settings.bindlessTextures = true;
+    settings.msaaSamples = msaa;
     settings.exposure = 1.15f;
     settings.clearColor = Color{18, 22, 30, 255};
 
@@ -105,9 +134,10 @@ auto main(int argc, char** argv) -> i32 {
 
     const auto updateStatus = [&]() {
         static char status[192] = {};
-        std::snprintf(status, sizeof(status), "Shading %s  |  Schatten %s",
+        std::snprintf(status, sizeof(status), "Shading %s  |  %s  |  Schatten %s  |  MSAA %s",
                       shading == 0 ? "Flat" : shading == 1 ? "Phong" : "PBR",
-                      shadows ? "an" : "aus");
+                      settings.path == RenderPath::Deferred ? "Deferred" : "Forward",
+                      shadows ? "an" : "aus", ToString(settings.msaaSamples));
         return status;
     };
 
@@ -134,6 +164,13 @@ auto main(int argc, char** argv) -> i32 {
         if (IsKeyPressed(Key::S)) {
             shadows = !shadows;
             settings.shadows.mode = shadows ? ShadowMode::Simple : ShadowMode::None;
+        }
+        if (IsKeyPressed(Key::M)) {
+            settings.msaaSamples = NextSampleCount(settings.msaaSamples);
+        }
+        if (IsKeyPressed(Key::P)) {
+            settings.path = settings.path == RenderPath::Deferred ? RenderPath::Forward
+                                                                  : RenderPath::Deferred;
         }
         if (IsKeyPressed(Key::Num1)) {
             shading = 0;

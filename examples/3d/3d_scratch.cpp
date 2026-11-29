@@ -12,6 +12,7 @@
 //   S                 : Schatten aus / simple / cascaded
 //   C                 : GPU-Culling an/aus
 //   B                 : Bindless an/aus
+//   M                 : MSAA 1x/2x/4x/8x
 //   + / -             : Exposure
 //   Esc               : beenden
 // ─────────────────────────────────────────────────────────────────────────────
@@ -30,6 +31,15 @@ using namespace sgl;
 using namespace gl;
 
 namespace {
+
+SampleCount NextSampleCount(const SampleCount current) {
+    switch (current) {
+        case SampleCount::One: return SampleCount::Two;
+        case SampleCount::Two: return SampleCount::Four;
+        case SampleCount::Four: return SampleCount::Eight;
+        default: return SampleCount::One;
+    }
+}
 
 enum class ShadowCycle : i32 { None = 0, Simple = 1, Cascaded = 2 };
 
@@ -152,6 +162,7 @@ auto main() -> i32 {
         if (IsKeyPressed(Key::D)) settings.path = RenderPath::Deferred;
         if (IsKeyPressed(Key::C)) settings.gpuCulling = !settings.gpuCulling;
         if (IsKeyPressed(Key::B)) settings.bindlessTextures = !settings.bindlessTextures;
+        if (IsKeyPressed(Key::M)) settings.msaaSamples = NextSampleCount(settings.msaaSamples);
         if (IsKeyPressed(Key::S)) {
             shadowMode = (shadowMode + 1) % 3;
             shadowCycle = static_cast<ShadowCycle>(shadowMode);
@@ -181,12 +192,14 @@ auto main() -> i32 {
         const Render3dStats& stats = GetLastRender3dStats();
         char status[256] = {};
         std::snprintf(status, sizeof(status),
-                      "Shading %s  |  %s  |  Schatten %s  |  Culling %s  |  Bindless %s\n"
+                      "Shading %s  |  %s  |  MSAA %ux  |  Schatten %s  |  Culling %s  |  "
+                      "Bindless %s\n"
                       "Instanzen %llu  sichtbar %llu  gecullt %llu  Draws %llu  Lichter %u",
                       settings.shading == ShadingModel::Flat  ? "Flat"
                       : settings.shading == ShadingModel::Phong ? "Phong"
                                                                 : "PBR",
                       settings.path == RenderPath::Forward ? "Forward" : "Deferred",
+                      static_cast<unsigned>(stats.samples),
                       shadowCycle == ShadowCycle::None     ? "aus"
                       : shadowCycle == ShadowCycle::Simple ? "simple"
                                                            : "cascaded",

@@ -341,6 +341,114 @@ TEST_CASE("Render3d zeichnet jedes Mesh an seinem Index-Offset", "[gl][render3d]
     }
 }
 
+TEST_CASE("Render3d MSAA glaettet Kanten in Forward und Deferred", "[gl][render3d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    constexpr i32 size = 192;
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(size, size, options);
+    REQUIRE(target.isComplete());
+
+    // Konstante Emissive-Farbe: der Wuerfel hat keine Beleuchtungsgradienten,
+    // damit nur die Silhouette weiche Kanten erzeugt.
+    Material material;
+    material.setAlbedo(Color{0, 0, 0, 255});
+    material.setEmissive(Color{255, 255, 255, 255});
+    material.setMetallic(0.0f);
+    material.setRoughness(1.0f);
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    DrawCube(glm::translate(mat4(1.0f), vec3(0.0f)) *
+                 glm::rotate(mat4(1.0f), glm::radians(30.0f), vec3(0.0f, 1.0f, 0.0f)) *
+                 glm::rotate(mat4(1.0f), glm::radians(20.0f), vec3(1.0f, 0.0f, 0.0f)) *
+                 glm::scale(mat4(1.0f), vec3(1.1f)),
+             material);
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.6f, 1.1f, 3.4f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.camera.fovYDegrees = 45.0f;
+    settings.shading = ShadingModel::Phong;
+    settings.shadows.mode = ShadowMode::None;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+    settings.clearColor = Color{0, 0, 0, 255};
+    settings.lightCount = 0;
+
+    const auto render = [&](const RenderPath path, const SampleCount msaa) {
+        settings.path = path;
+        settings.msaaSamples = msaa;
+        target.bind();
+        target.setViewport();
+        BeginRender3d(&batch, settings);
+        EndRender3d();
+        Framebuffer::BindDefault();
+        return std::make_pair(target.readPixels(), GetLastRender3dStats().samples);
+    };
+
+    const auto [forwardOne, forwardOneSamples] = render(RenderPath::Forward, SampleCount::One);
+    const auto [forwardFour, forwardFourSamples] =
+        render(RenderPath::Forward, SampleCount::Four);
+    const auto [deferredOne, deferredOneSamples] =
+        render(RenderPath::Deferred, SampleCount::One);
+    const auto [deferredFour, deferredFourSamples] =
+        render(RenderPath::Deferred, SampleCount::Four);
+
+    REQUIRE(forwardOneSamples == 1);
+    REQUIRE(deferredOneSamples == 1);
+
+    if (forwardFourSamples < 4 || deferredFourSamples < 4) {
+        WARN("MSAA 4x wird von diesem Treiber nicht unterstuetzt.");
+        return;
+    }
+    REQUIRE(forwardFourSamples == 4);
+    REQUIRE(deferredFourSamples == 4);
+
+    // Mischpixel: weder Hintergrund noch die volle Objektfarbe. Die
+    // Objektfarbe wird in der Bildmitte gemessen.
+    const auto intermediate = [&](const Image& image) {
+        const auto center = image.getPixel(size / 2, size / 2);
+        const i32 objectSum = center[0] + center[1] + center[2];
+        i32 count = 0;
+        for (i32 y = 0; y < size; ++y) {
+            for (i32 x = 0; x < size; ++x) {
+                const auto pixel = image.getPixel(x, y);
+                const i32 sum = pixel[0] + pixel[1] + pixel[2];
+                if (sum > objectSum / 10 && sum < objectSum * 9 / 10) ++count;
+            }
+        }
+        return count;
+    };
+
+    const i32 forwardOneIntermediate = intermediate(forwardOne);
+    const i32 forwardFourIntermediate = intermediate(forwardFour);
+    const i32 deferredOneIntermediate = intermediate(deferredOne);
+    const i32 deferredFourIntermediate = intermediate(deferredFour);
+
+    INFO("Forward: Mischpixel 1x " << forwardOneIntermediate << ", 4x "
+                                   << forwardFourIntermediate);
+    INFO("Deferred: Mischpixel 1x " << deferredOneIntermediate << ", 4x "
+                                    << deferredFourIntermediate);
+
+    REQUIRE(forwardOneIntermediate < 40);
+    REQUIRE(deferredOneIntermediate < 40);
+    REQUIRE(forwardFourIntermediate > 100);
+    REQUIRE(deferredFourIntermediate > 100);
+    REQUIRE(forwardFourIntermediate > forwardOneIntermediate * 3 + 40);
+    REQUIRE(deferredFourIntermediate > deferredOneIntermediate * 3 + 40);
+}
+
 TEST_CASE("Render3d Primitive erzeugen gueltige Meshes", "[render3d][primitives]") {
     Batch3d batch;
     BeginBatch3d(&batch);

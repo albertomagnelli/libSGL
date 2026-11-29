@@ -34,6 +34,7 @@
 
 #include "Camera3d.hpp"
 #include "Color.hpp"
+#include "Framebuffer.hpp"
 #include "MeshFont.hpp"
 #include "Types.hpp"
 
@@ -103,6 +104,8 @@ struct Render3dSettings {
     bool         frustumCulling{true};
     bool         gpuCulling{true};
     bool         bindlessTextures{true};
+    // Multisample-Antialiasing für Forward und Deferred. One = aus.
+    SampleCount  msaaSamples{SampleCount::One};
     f32          exposure{1.0f};
     Color        clearColor{20, 24, 32, 255};
     bool         clearDepthAfter{true};
@@ -115,6 +118,7 @@ struct Render3dStats {
     u64          drawCalls{0};
     u32          lights{0};
     u32          shadowCascades{0};
+    u32          samples{1};
     RenderPath   path{RenderPath::Forward};
     ShadingModel shading{ShadingModel::Phong};
     bool         gpuCulling{false};

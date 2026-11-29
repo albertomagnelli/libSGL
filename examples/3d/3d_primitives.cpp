@@ -58,6 +58,15 @@ const char* NameOf(const Primitive primitive) {
     return "all";
 }
 
+SampleCount SampleCountFromInt(const i32 value) {
+    switch (value) {
+        case 8: return SampleCount::Eight;
+        case 4: return SampleCount::Four;
+        case 2: return SampleCount::Two;
+        default: return SampleCount::One;
+    }
+}
+
 Primitive FromName(const std::string_view name) {
     for (const auto& [candidate, value] : kPrimitives) {
         if (candidate == name) return value;
@@ -159,7 +168,7 @@ void BuildScene(Batch3d& batch, const Primitive selected) {
     EndBatch3d();
 }
 
-Render3dSettings MakeSettings(const Primitive selected) {
+Render3dSettings MakeSettings(const Primitive selected, const SampleCount msaa) {
     Render3dSettings settings;
     if (selected == Primitive::All) {
         settings.camera.position = vec3(0.0f, 6.0f, 18.0f);
@@ -177,6 +186,7 @@ Render3dSettings MakeSettings(const Primitive selected) {
     settings.exposure = 1.15f;
     settings.gpuCulling = true;
     settings.bindlessTextures = true;
+    settings.msaaSamples = msaa;
 
     // Eine schwache Füllrichtung für die Schattenseiten.
     settings.lightCount = 1;
@@ -191,12 +201,15 @@ Render3dSettings MakeSettings(const Primitive selected) {
 
 auto main(int argc, char** argv) -> i32 {
     Primitive selected = Primitive::All;
+    SampleCount msaa = SampleCount::One;
     std::filesystem::path framePath;
 
     for (i32 i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         if (arg == "--frame" && i + 1 < argc) {
             framePath = argv[++i];
+        } else if (arg == "--msaa" && i + 1 < argc) {
+            msaa = SampleCountFromInt(std::atoi(argv[++i]));
         } else if (!arg.empty() && arg.front() != '-') {
             selected = FromName(arg);
         }
@@ -236,7 +249,7 @@ auto main(int argc, char** argv) -> i32 {
 
     if (!framePath.empty()) {
         BuildScene(batch, selected);
-        const Render3dSettings settings = MakeSettings(selected);
+        const Render3dSettings settings = MakeSettings(selected, msaa);
 
         FramebufferOptions options;
         options.isDepth = true;
@@ -282,7 +295,7 @@ auto main(int argc, char** argv) -> i32 {
 
         BuildScene(batch, selected);
 
-        Render3dSettings settings = MakeSettings(selected);
+        Render3dSettings settings = MakeSettings(selected, msaa);
         settings.shadows.mode = shadows ? ShadowMode::Simple : ShadowMode::None;
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

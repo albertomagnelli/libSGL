@@ -163,9 +163,12 @@ static_assert(sizeof(DrawElementsIndirectCommand) == 20, "Indirect-Command-Layou
 struct RenderTarget3d {
     u32 fbo{0};
     u32 color{0};
+    u32 resolve{0};
+    u32 resolveFbo{0};
     u32 depth{0};
     i32 width{0};
     i32 height{0};
+    i32 samples{1};
 };
 
 struct GBuffer3d {
@@ -176,6 +179,7 @@ struct GBuffer3d {
     u32 depth{0};
     i32 width{0};
     i32 height{0};
+    i32 samples{1};
 };
 
 struct ShadowTarget3d {
@@ -230,6 +234,7 @@ struct Render3dDevice {
     Shader gbufferBindless;
     Shader gbufferClassic;
     Shader lighting;
+    Shader lightingMsaa;
     Shader shadow;
     Shader tonemap;
     Shader cull;
@@ -241,6 +246,7 @@ struct Render3dDevice {
 
     FrameBuffers3d buffers;
     u32 emptyVao{0};
+    bool warnedMsaaFallback{false};
 };
 
 struct MaterialBinding {
@@ -626,17 +632,30 @@ const char* const kLightingFragment = R"(
 in vec2 vUv;
 out vec4 fragColor;
 
+#ifdef MSAA
+uniform sampler2DMS uGAlbedo;
+uniform sampler2DMS uGNormal;
+uniform sampler2DMS uGEmissive;
+uniform sampler2DMS uDepth;
+#define SAMPLE_GBUFFER(tex) texelFetch(tex, ivec2(gl_FragCoord.xy), gl_SampleID)
+#else
 uniform sampler2D uGAlbedo;
 uniform sampler2D uGNormal;
 uniform sampler2D uGEmissive;
 uniform sampler2D uDepth;
+#define SAMPLE_GBUFFER(tex) texture(tex, vUv)
+#endif
+
 uniform mat4 uInverseViewProjection;
 uniform vec2 uNearFar;
+uniform vec4 uClearColor;
 
 void main() {
-    const float depth = texture(uDepth, vUv).r;
+    const float depth = SAMPLE_GBUFFER(uDepth).r;
     if (depth >= 1.0) {
-        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        // Im Deferred-Pfad schreibt der Lighting-Pass jedes Pixel; der
+        // Hintergrund bekommt dieselbe Farbe wie im Forward-Pfad.
+        fragColor = uClearColor;
         return;
     }
 
@@ -644,9 +663,9 @@ void main() {
     vec4 world = uInverseViewProjection * ndc;
     world /= world.w;
 
-    const vec4 albedoMetallic = texture(uGAlbedo, vUv);
-    const vec4 normalRoughness = texture(uGNormal, vUv);
-    const vec3 emissive = texture(uGEmissive, vUv).rgb;
+    const vec4 albedoMetallic = SAMPLE_GBUFFER(uGAlbedo);
+    const vec4 normalRoughness = SAMPLE_GBUFFER(uGNormal);
+    const vec3 emissive = SAMPLE_GBUFFER(uGEmissive).rgb;
 
     vec3 N = normalize(normalRoughness.xyz);
     const vec3 V = normalize(uCameraPosition - world.xyz);
@@ -1060,32 +1079,69 @@ void EnsureFrameBuffers(Render3dDevice& device) {
     glCreateBuffers(1, &buffers.frustumUbo);
 }
 
+i32 ClampTextureSamples(const SampleCount wanted) {
+    GLint maxSamples = 1;
+    GLint maxColorSamples = 1;
+    GLint maxDepthSamples = 1;
+    glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    glGetIntegerv(GL_MAX_COLOR_TEXTURE_SAMPLES, &maxColorSamples);
+    glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES, &maxDepthSamples);
+
+    const i32 limit = std::min({static_cast<i32>(maxSamples),
+                                static_cast<i32>(maxColorSamples),
+                                static_cast<i32>(maxDepthSamples)});
+    const i32 requested = ToSamples(wanted);
+
+    // Abrunden, damit ein vom Treiber gemeldetes Limit nie ueberschritten wird.
+    for (const i32 candidate : {8, 4, 2}) {
+        if (requested >= candidate && limit >= candidate) return candidate;
+    }
+    return 1;
+}
+
+void CreateColorTexture(u32& texture, const i32 width, const i32 height, const i32 samples,
+                        const GLenum internalFormat, const GLenum filter) {
+    if (samples > 1) {
+        glCreateTextures(GL_TEXTURE_2D_MULTISAMPLE, 1, &texture);
+        glTextureStorage2DMultisample(texture, samples, internalFormat, width, height, GL_TRUE);
+        return;
+    }
+
+    glCreateTextures(GL_TEXTURE_2D, 1, &texture);
+    glTextureStorage2D(texture, 1, internalFormat, width, height);
+    glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, filter);
+    glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, filter);
+    glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+bool FramebufferComplete(const u32 fbo) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
 void DestroyTarget(RenderTarget3d& target) {
     if (target.color != 0) glDeleteTextures(1, &target.color);
+    if (target.resolve != 0) glDeleteTextures(1, &target.resolve);
     if (target.depth != 0) glDeleteTextures(1, &target.depth);
     if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+    if (target.resolveFbo != 0) glDeleteFramebuffers(1, &target.resolveFbo);
     target = {};
 }
 
-void EnsureHdrTarget(Render3dDevice& device, const i32 width, const i32 height) {
+bool EnsureHdrTarget(Render3dDevice& device, const i32 width, const i32 height,
+                     const i32 samples) {
     RenderTarget3d& target = device.hdr;
-    if (target.width == width && target.height == height && target.fbo != 0) return;
+    if (target.width == width && target.height == height && target.samples == samples &&
+        target.fbo != 0) {
+        return true;
+    }
 
     DestroyTarget(target);
+    target.samples = samples;
 
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.color);
-    glTextureStorage2D(target.color, 1, GL_RGBA16F, width, height);
-    glTextureParameteri(target.color, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTextureParameteri(target.color, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTextureParameteri(target.color, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(target.color, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.depth);
-    glTextureStorage2D(target.depth, 1, GL_DEPTH_COMPONENT24, width, height);
-    glTextureParameteri(target.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    CreateColorTexture(target.color, width, height, samples, GL_RGBA16F, GL_LINEAR);
+    CreateColorTexture(target.depth, width, height, samples, GL_DEPTH_COMPONENT24, GL_NEAREST);
 
     glCreateFramebuffers(1, &target.fbo);
     glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT0, target.color, 0);
@@ -1094,13 +1150,32 @@ void EnsureHdrTarget(Render3dDevice& device, const i32 width, const i32 height) 
     const GLenum attachment = GL_COLOR_ATTACHMENT0;
     glNamedFramebufferDrawBuffers(target.fbo, 1, &attachment);
 
+    if (samples > 1) {
+        CreateColorTexture(target.resolve, width, height, 1, GL_RGBA16F, GL_LINEAR);
+        glCreateFramebuffers(1, &target.resolveFbo);
+        glNamedFramebufferTexture(target.resolveFbo, GL_COLOR_ATTACHMENT0, target.resolve, 0);
+        const GLenum resolveAttachment = GL_COLOR_ATTACHMENT0;
+        glNamedFramebufferDrawBuffers(target.resolveFbo, 1, &resolveAttachment);
+    }
+
     target.width = width;
     target.height = height;
+
+    if (!FramebufferComplete(target.fbo)) {
+        SLOGW << "Render3d: MSAA-HDR-Ziel unvollstaendig, Fallback auf 1x";
+        DestroyTarget(target);
+        return samples > 1 && EnsureHdrTarget(device, width, height, 1);
+    }
+    return true;
 }
 
-void EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height) {
+bool EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height,
+                   const i32 samples) {
     GBuffer3d& target = device.gbuffer;
-    if (target.width == width && target.height == height && target.fbo != 0) return;
+    if (target.width == width && target.height == height && target.samples == samples &&
+        target.fbo != 0) {
+        return true;
+    }
 
     if (target.albedo != 0) glDeleteTextures(1, &target.albedo);
     if (target.normal != 0) glDeleteTextures(1, &target.normal);
@@ -1108,25 +1183,12 @@ void EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height) {
     if (target.depth != 0) glDeleteTextures(1, &target.depth);
     if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
     target = {};
+    target.samples = samples;
 
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.albedo);
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.normal);
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.emissive);
-
-    for (const u32 texture : {target.albedo, target.normal, target.emissive}) {
-        glTextureStorage2D(texture, 1, GL_RGBA16F, width, height);
-        glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    }
-
-    glCreateTextures(GL_TEXTURE_2D, 1, &target.depth);
-    glTextureStorage2D(target.depth, 1, GL_DEPTH_COMPONENT24, width, height);
-    glTextureParameteri(target.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    CreateColorTexture(target.albedo, width, height, samples, GL_RGBA16F, GL_NEAREST);
+    CreateColorTexture(target.normal, width, height, samples, GL_RGBA16F, GL_NEAREST);
+    CreateColorTexture(target.emissive, width, height, samples, GL_RGBA16F, GL_NEAREST);
+    CreateColorTexture(target.depth, width, height, samples, GL_DEPTH_COMPONENT24, GL_NEAREST);
 
     glCreateFramebuffers(1, &target.fbo);
     glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT0, target.albedo, 0);
@@ -1140,6 +1202,28 @@ void EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height) {
 
     target.width = width;
     target.height = height;
+
+    if (!FramebufferComplete(target.fbo)) {
+        SLOGW << "Render3d: MSAA-G-Buffer unvollstaendig, Fallback auf 1x";
+        if (target.albedo != 0) glDeleteTextures(1, &target.albedo);
+        if (target.normal != 0) glDeleteTextures(1, &target.normal);
+        if (target.emissive != 0) glDeleteTextures(1, &target.emissive);
+        if (target.depth != 0) glDeleteTextures(1, &target.depth);
+        if (target.fbo != 0) glDeleteFramebuffers(1, &target.fbo);
+        target = {};
+        return samples > 1 && EnsureGBuffer(device, width, height, 1);
+    }
+    return true;
+}
+
+void ResolveHdrTarget(Render3dDevice& device) {
+    RenderTarget3d& target = device.hdr;
+    if (target.samples <= 1 || target.resolveFbo == 0) return;
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target.resolveFbo);
+    glBlitFramebuffer(0, 0, target.width, target.height, 0, 0, target.width, target.height,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 void EnsureShadowTarget(ShadowTarget3d& target, const i32 resolution) {
@@ -1560,6 +1644,13 @@ void EnsureShaders(Render3dDevice& device) {
         source += kShadowSampling;
         source += kLightingFragment;
         device.lighting = Shader::FromSource(source);
+
+        ShaderSourceOptions msaaOptions;
+        msaaOptions.defines.push_back({"MSAA", "1"});
+        device.lightingMsaa = Shader::FromSource(source, msaaOptions);
+        if (!device.lightingMsaa.isValid()) {
+            SLOGW << "Render3d: MSAA-Lighting-Shader nicht verfuegbar";
+        }
     }
 
     if (!device.shadow.isValid()) {
@@ -1947,7 +2038,7 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
                  settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    Shader& shader = device.lighting;
+    Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
     if (!shader.isValid()) return;
 
     shader.use();
@@ -1955,6 +2046,9 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     shader.setUniform("uShading", static_cast<i32>(settings.shading));
     shader.setUniform("uInverseViewProjection", glm::inverse(viewProjection));
     shader.setUniform("uNearFar", vec2(settings.camera.nearPlane, settings.camera.farPlane));
+    shader.setUniform("uClearColor",
+                      vec4(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
+                           settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f));
     ApplyShadowUniforms(shader, shadow);
 
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, device.buffers.lightUbo);
@@ -1973,14 +2067,21 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBindVertexArray(device.emptyVao);
+    if (device.hdr.samples > 1) {
+        // Ein Fragment-Durchlauf pro Sample, damit jede Abtastung ihre eigenen
+        // G-Buffer-Werte (Tiefe, Normale, Albedo) bekommt.
+        glEnable(GL_SAMPLE_SHADING);
+        glMinSampleShading(1.0f);
+    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (device.hdr.samples > 1) glDisable(GL_SAMPLE_SHADING);
     glBindVertexArray(0);
 
     stats.drawCalls += 1;
 }
 
 void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, const GLint drawFbo,
-                   const std::array<GLint, 4>& viewport) {
+                   const std::array<GLint, 4>& viewport, const u32 hdrColor) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 
@@ -1988,7 +2089,7 @@ void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, con
     if (!shader.isValid()) return;
 
     shader.use();
-    glBindTextureUnit(13, device.hdr.color);
+    glBindTextureUnit(13, hdrColor);
     shader.setUniform("uHdr", 13);
     shader.setUniform("uExposure", settings.exposure);
 
@@ -2049,8 +2150,30 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
     }
 
     const mat4 viewProjection = projection * view;
-    EnsureHdrTarget(*device, width, height);
-    if (settings.path == RenderPath::Deferred) EnsureGBuffer(*device, width, height);
+
+    i32 samples = ClampTextureSamples(settings.msaaSamples);
+    if (samples > 1 && settings.path == RenderPath::Deferred &&
+        !device->lightingMsaa.isValid()) {
+        if (!device->warnedMsaaFallback) {
+            SLOGW << "Render3d: MSAA im Deferred-Pfad nicht verfuegbar, Fallback auf 1x";
+            device->warnedMsaaFallback = true;
+        }
+        samples = 1;
+    }
+
+    EnsureHdrTarget(*device, width, height, samples);
+    if (settings.path == RenderPath::Deferred) {
+        EnsureGBuffer(*device, width, height, samples);
+        // Beide Ziele muessen dieselbe Samplezahl haben: der MSAA-Lighting-
+        // Shader liest den G-Buffer per Sample und schreibt in das HDR-Ziel.
+        const i32 effective = std::min(device->hdr.samples, device->gbuffer.samples);
+        if (effective != device->hdr.samples) {
+            EnsureHdrTarget(*device, width, height, effective);
+        }
+        if (effective != device->gbuffer.samples) {
+            EnsureGBuffer(*device, width, height, effective);
+        }
+    }
 
     UploadLights(*device, settings);
 
@@ -2082,8 +2205,13 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
 
     stats.instances = frame.instanceMatrices.size();
     stats.lights = 1 + std::min<u32>(settings.lightCount, 16);
+    stats.samples = static_cast<u32>(device->hdr.samples);
+
+    ResolveHdrTarget(*device);
+    const u32 hdrColor =
+        device->hdr.samples > 1 ? device->hdr.resolve : device->hdr.color;
     RenderTonemap(*device, settings, savedDraw,
-                  {viewport[0], viewport[1], viewport[2], viewport[3]});
+                  {viewport[0], viewport[1], viewport[2], viewport[3]}, hdrColor);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, savedRead);
     return stats;

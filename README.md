@@ -249,9 +249,10 @@ Bitmap- oder einen SDF-`Font`.
 ```
 
 Unter `examples/3d/` zeigt `sgl_example_3d_scratch` eine prozedurale 3D-Szene
-mit allen Primitiven, 16 Lichtern, Schatten, Forward/Deferred, Flat/Phong/PBR
-sowie CPU-/GPU-Culling. Steuerung: Maus orbiten/zoomen, `1`/`2`/`3` Shading,
-`F`/`D` Renderpfad, `S` Schatten, `C` Culling, `B` Bindless, `+`/`-` Exposure.
+mit allen Primitiven, 16 Lichtern, Schatten, Forward/Deferred, Flat/Phong/PBR,
+MSAA sowie CPU-/GPU-Culling. Steuerung: Maus orbiten/zoomen, `1`/`2`/`3`
+Shading, `F`/`D` Renderpfad, `S` Schatten, `C` Culling, `B` Bindless,
+`M` MSAA, `+`/`-` Exposure.
 
 Für einen schnellen Schatten-Test gibt es `sgl_example_3d_shadow` mit
 flachem Boden, einem Würfel und einfachem Shadowmapping; `--frame` rendert ein
