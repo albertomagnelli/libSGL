@@ -276,12 +276,13 @@ Mesh BuildTorus(const u32 majorSegments, const u32 minorSegments) {
     constexpr f32 majorRadius = 0.35f;
     constexpr f32 minorRadius = 0.15f;
 
-    for (u32 i = 0; i <= safeMajor; ++i) {
+    // Keine doppelten Nahtvertices: die Ringe werden über Modulo verbunden.
+    for (u32 i = 0; i < safeMajor; ++i) {
         const f32 u = kTwoPi * static_cast<f32>(i) / static_cast<f32>(safeMajor);
         const f32 cosU = std::cos(u);
         const f32 sinU = std::sin(u);
 
-        for (u32 j = 0; j <= safeMinor; ++j) {
+        for (u32 j = 0; j < safeMinor; ++j) {
             const f32 v = kTwoPi * static_cast<f32>(j) / static_cast<f32>(safeMinor);
             const f32 cosV = std::cos(v);
             const f32 sinV = std::sin(v);
@@ -299,13 +300,16 @@ Mesh BuildTorus(const u32 majorSegments, const u32 minorSegments) {
         }
     }
 
-    const u32 stride = safeMinor + 1;
+    const u32 stride = safeMinor;
     for (u32 i = 0; i < safeMajor; ++i) {
+        const u32 nextI = (i + 1) % safeMajor;
         for (u32 j = 0; j < safeMinor; ++j) {
+            const u32 nextJ = (j + 1) % safeMinor;
+
             const u32 a = i * stride + j;
-            const u32 b = (i + 1) * stride + j;
-            const u32 c = b + 1;
-            const u32 d = a + 1;
+            const u32 b = nextI * stride + j;
+            const u32 c = nextI * stride + nextJ;
+            const u32 d = i * stride + nextJ;
 
             AddTriangle(mesh, a, b, d);
             AddTriangle(mesh, b, c, d);
@@ -334,7 +338,8 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
     constexpr f32 tubeRadius = 0.075f;
     constexpr f32 epsilon = 0.001f;
 
-    for (u32 i = 0; i <= safeSegments; ++i) {
+    // Geschlossener Schlauch: keine doppelten Nahtvertices.
+    for (u32 i = 0; i < safeSegments; ++i) {
         const f32 t = kTwoPi * static_cast<f32>(i) / static_cast<f32>(safeSegments);
         const vec3 center = curve(t);
         const vec3 tangent = SafeNormalize(curve(t + epsilon) - curve(t - epsilon));
@@ -345,7 +350,7 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
         const vec3 normal = SafeNormalize(glm::cross(tangent, up));
         const vec3 binormal = glm::cross(tangent, normal);
 
-        for (u32 j = 0; j <= safeTube; ++j) {
+        for (u32 j = 0; j < safeTube; ++j) {
             const f32 v = kTwoPi * static_cast<f32>(j) / static_cast<f32>(safeTube);
             const vec3 ringNormal = std::cos(v) * normal + std::sin(v) * binormal;
             const vec3 position = center + ringNormal * tubeRadius;
@@ -357,13 +362,16 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
         }
     }
 
-    const u32 stride = safeTube + 1;
+    const u32 stride = safeTube;
     for (u32 i = 0; i < safeSegments; ++i) {
+        const u32 nextI = (i + 1) % safeSegments;
         for (u32 j = 0; j < safeTube; ++j) {
+            const u32 nextJ = (j + 1) % safeTube;
+
             const u32 a = i * stride + j;
-            const u32 b = (i + 1) * stride + j;
-            const u32 c = b + 1;
-            const u32 d = a + 1;
+            const u32 b = nextI * stride + j;
+            const u32 c = nextI * stride + nextJ;
+            const u32 d = i * stride + nextJ;
 
             AddTriangle(mesh, a, b, d);
             AddTriangle(mesh, b, c, d);

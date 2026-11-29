@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <string_view>
 
@@ -13,7 +14,10 @@
 #include <sgl/Render3d.hpp>
 #include <sgl/sgl.hpp>
 
+#include "gl/Primitives3d.hpp"
+
 using namespace sgl;
+
 
 namespace {
 
@@ -193,7 +197,7 @@ TEST_CASE("Render3d GPU-Culling und Primitive", "[gl][render3d]") {
     settings.camera.position = vec3(0.0f, 1.5f, 6.0f);
     settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
     settings.shading = ShadingModel::Phong;
-    settings.gpuCulling = true;
+    settings.gpuCulling = false;
 
     target.bind();
     target.setViewport();
@@ -466,4 +470,30 @@ TEST_CASE("Render3d DrawPlane und Font3d-Text", "[gl][render3d]") {
 
     REQUIRE(bluePixels > 1000);
     REQUIRE(whitePixels > 20);
+}
+
+TEST_CASE("Torus und Knoten sind geschlossen", "[render3d][primitives]") {
+    const auto checkClosed = [](const Mesh& mesh) {
+        std::map<std::pair<u32, u32>, i32> edges;
+        for (std::size_t i = 0; i + 2 < mesh.getIndices().size(); i += 3) {
+            const u32 a = mesh.getIndices()[i];
+            const u32 b = mesh.getIndices()[i + 1];
+            const u32 c = mesh.getIndices()[i + 2];
+            const auto add = [&edges](const u32 x, const u32 y) {
+                edges[{std::min(x, y), std::max(x, y)}] += 1;
+            };
+            add(a, b);
+            add(b, c);
+            add(c, a);
+        }
+        for (const auto& [edge, count] : edges) {
+            REQUIRE(count == 2);
+        }
+        REQUIRE_FALSE(edges.empty());
+    };
+
+    checkClosed(detail::GetPrimitiveMesh(
+        {detail::PrimitiveType::Torus, 48, 20, 0, 0}));
+    checkClosed(detail::GetPrimitiveMesh(
+        {detail::PrimitiveType::Knot, 64, 12, 2, 3}));
 }

@@ -101,17 +101,17 @@ auto main() -> i32 {
     EndBatch3d();
 
     Render3dSettings settings;
-    settings.camera.target = vec3(0.0f, 0.6f, 0.0f);
+    settings.camera.target = vec3(0.0f, 0.8f, 0.0f);
     settings.camera.fovYDegrees = 50.0f;
     settings.shading = ShadingModel::Pbr;
     settings.path = RenderPath::Forward;
     settings.shadows.mode = ShadowMode::Simple;
-    settings.shadowLight.direction = vec3(-0.55f, -1.0f, -0.35f);
+    settings.shadowLight.direction = vec3(-0.7f, -1.0f, -0.5f);
     settings.shadowLight.color = vec3(0.95f, 0.98f, 1.0f);
-    settings.shadowLight.intensity = 1.15f;
+    settings.shadowLight.intensity = 3.0f;
     settings.gpuCulling = true;
     settings.bindlessTextures = true;
-    settings.exposure = 1.15f;
+    settings.exposure = 1.2f;
 
     for (i32 i = 0; i < 16; ++i) {
         const f32 angle = static_cast<f32>(i) * (2.0f * 3.14159265f / 16.0f);
@@ -122,15 +122,15 @@ auto main() -> i32 {
             FromHsv(Hsv{static_cast<f32>(i) * (360.0f / 16.0f), 0.75f, 1.0f});
         light.color = vec3(lightColor.r / 255.0f, lightColor.g / 255.0f,
                            lightColor.b / 255.0f);
-        light.intensity = 2.4f;
-        light.range = 9.0f;
+        light.intensity = 0.6f;
+        light.range = 7.5f;
     }
     settings.lightCount = 16;
 
     Batch2d ui;
     f32 yaw = 38.0f;
-    f32 pitch = 22.0f;
-    f32 distance = 16.0f;
+    f32 pitch = 30.0f;
+    f32 distance = 12.0f;
 
     ShadowCycle shadowCycle = ShadowCycle::Simple;
     i32 shadowMode = 1;

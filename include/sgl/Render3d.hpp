@@ -79,8 +79,8 @@ struct ShadowSettings {
     std::array<u32, 3> cascadeResolutions{4096, 2048, 1024};
     f32                maxDistance{100.0f};
     f32                splitLambda{0.5f};
-    f32                depthBias{0.0015f};
-    f32                normalBias{0.02f};
+    f32                depthBias{0.0035f};
+    f32                normalBias{0.05f};
     bool               pcf{true};
     u32                pcfKernel{3};
 };

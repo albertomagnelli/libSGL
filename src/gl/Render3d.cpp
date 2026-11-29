@@ -1759,6 +1759,8 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.0f, 4.0f);
 
     Shader& shader = device.shadow;
     shader.use();
@@ -1782,6 +1784,7 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     }
 
     glBindVertexArray(0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
     stats.shadowCascades = shadow.count;
 }
 
@@ -1871,7 +1874,6 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
         }
         stats.drawCalls = frame.groups.size();
     }
-
     stats.bindless = device.bindlessActive;
 
     glBindVertexArray(0);
@@ -2040,7 +2042,6 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
     }
 
     const mat4 viewProjection = projection * view;
-
     EnsureHdrTarget(*device, width, height);
     if (settings.path == RenderPath::Deferred) EnsureGBuffer(*device, width, height);
 
@@ -2074,11 +2075,6 @@ Render3dStats RenderFrame(const Batch3d& batch, const Render3dSettings& settings
 
     stats.instances = frame.instanceMatrices.size();
     stats.lights = 1 + std::min<u32>(settings.lightCount, 16);
-    stats.shadowCascades = shadow.count;
-    stats.bindless = device->bindlessActive;
-    stats.path = settings.path;
-    stats.shading = settings.shading;
-
     RenderTonemap(*device, settings, savedDraw,
                   {viewport[0], viewport[1], viewport[2], viewport[3]});
 
