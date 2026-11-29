@@ -40,8 +40,8 @@ Cube-Map-Himmel aus `resources/sky` (right/left/…) bzw. `resources/day`
 
 ```cpp
 SkyDome sky;
-sky.Create();
-sky.SetTimeOfDay(17.5f);
+sky.create();
+sky.setTimeOfDay(17.5f);
 
 Render3dSettings settings;
 settings.skyDome = &sky;          // oder settings.skybox = &box;
@@ -50,8 +50,8 @@ SubmitBatch3d(scene);
 EndFrame3d();
 ```
 
-`HdrOutput` ist standardmäßig `true`; die Klassen liefern dann lineare Werte
-und Render3d übernimmt Exposure und Tonemap. Mit `SetHdrOutput(false)` liefern
+`hdrOutput` ist standardmäßig `true`; die Klassen liefern dann lineare Werte
+und Render3d übernimmt exposure und Tonemap. Mit `setHdrOutput(false)` liefern
 sie fertig tonemapptes LDR (für die Nutzung ohne Render3d).
 
 ## Assets

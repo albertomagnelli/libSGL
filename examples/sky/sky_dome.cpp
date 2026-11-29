@@ -88,8 +88,8 @@ Render3dSettings MakeSettings(const SkyDome& sky, const RenderPath path, const S
     settings.shadows.pcfKernel = 3;
     settings.shadowLight.color = vec3(1.0f, 0.94f, 0.84f);
 
-    const vec3 sun = sky.SunDirection();
-    const vec3 moon = sky.MoonDirection();
+    const vec3 sun = sky.sunDirection();
+    const vec3 moon = sky.moonDirection();
 
     // 0 = Sonne unter dem Horizont, 1 = voller Tag. Damit blenden die
     // Schatten beim Sonnenuntergang weich aus und beim Sonnenaufgang ein.
@@ -183,7 +183,7 @@ auto main(int argc, char** argv) -> i32 {
     config.cloudScale = 2200.0f;
     config.cloudCoverage = 0.5f;
     config.hdrOutput = true;
-    if (!sky.Create(config)) {
+    if (!sky.create(config)) {
         std::fprintf(stderr, "SkyDome konnte nicht erzeugt werden.\n");
         return 1;
     }
@@ -201,13 +201,13 @@ auto main(int argc, char** argv) -> i32 {
         static char text[192] = {};
         std::snprintf(text, sizeof(text),
                       "SkyDome  |  %.2f h  |  %s  |  Wolken %s  |  Schatten %s  |  MSAA %s",
-                      sky.TimeOfDay(), path == RenderPath::Deferred ? "Deferred" : "Forward",
+                      sky.timeOfDay(), path == RenderPath::Deferred ? "Deferred" : "Forward",
                       clouds ? "an" : "aus", shadows ? "an" : "aus", ToString(msaa));
         return text;
     };
 
     if (!framePath.empty()) {
-        sky.Update(1.0f);
+        sky.update(1.0f);
         const Render3dSettings settings = MakeSettings(sky, path, msaa, shadows);
 
         FramebufferOptions options;
@@ -222,7 +222,7 @@ auto main(int argc, char** argv) -> i32 {
         Image image = target.readPixels();
         image.flipVertically();
         ImageIO::Save(image, framePath);
-        sky.Unload();
+        sky.unload();
         window.reset();
         Terminate();
         return 0;
@@ -238,20 +238,20 @@ auto main(int argc, char** argv) -> i32 {
         if (IsKeyPressed(Key::X)) msaa = NextSampleCount(msaa);
         if (IsKeyPressed(Key::C)) {
             clouds = !clouds;
-            sky.SetCloudsVisible(clouds);
+            sky.setCloudsVisible(clouds);
         }
         if (IsKeyPressed(Key::S)) shadows = !shadows;
         if (IsKeyDown(Key::Equal) || IsKeyDown(Key::KPAdd)) {
             timeOfDay = std::min(timeOfDay + 0.05f, 24.0f);
-            sky.SetTimeOfDay(timeOfDay);
+            sky.setTimeOfDay(timeOfDay);
         }
         if (IsKeyDown(Key::Minus) || IsKeyDown(Key::KPSubtract)) {
             timeOfDay = std::max(timeOfDay - 0.05f, 0.0f);
-            sky.SetTimeOfDay(timeOfDay);
+            sky.setTimeOfDay(timeOfDay);
         }
 
         const f64 now = GetTime();
-        sky.Update(static_cast<f32>(now - lastTime));
+        sky.update(static_cast<f32>(now - lastTime));
         lastTime = now;
 
         const Render3dSettings settings = MakeSettings(sky, path, msaa, shadows);
@@ -263,7 +263,7 @@ auto main(int argc, char** argv) -> i32 {
         SwapBuffers();
     }
 
-    sky.Unload();
+    sky.unload();
     window.reset();
     Terminate();
     return 0;

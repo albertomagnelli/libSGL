@@ -170,7 +170,7 @@ void main() {
   }
 } // namespace
 
-Skybox::~Skybox() { Unload(); }
+Skybox::~Skybox() { unload(); }
 
 Skybox::Skybox(Skybox &&other) noexcept
     : m_texture(other.m_texture), m_vertexArray(other.m_vertexArray), m_shader(other.m_shader), m_size(other.m_size),
@@ -185,7 +185,7 @@ Skybox::Skybox(Skybox &&other) noexcept
 Skybox &Skybox::operator=(Skybox &&other) noexcept {
   if (this == &other) return *this;
 
-  Unload();
+  unload();
 
   m_texture     = other.m_texture;
   m_vertexArray = other.m_vertexArray;
@@ -204,24 +204,24 @@ Skybox &Skybox::operator=(Skybox &&other) noexcept {
   return *this;
 }
 
-bool Skybox::LoadFromFiles(const std::string &right, const std::string &left, const std::string &top,
+bool Skybox::loadFromFiles(const std::string &right, const std::string &left, const std::string &top,
                            const std::string &bottom, const std::string &front, const std::string &back) {
   if (!HasCurrentContext()) return false;
 
-  Unload();
+  unload();
 
   const std::array<std::string, 6> files = {right, left, top, bottom, front, back};
 
   for (i32 face = 0; face < 6; ++face) {
-    if (!LoadFace(face, files[static_cast<std::size_t>(face)])) {
-      Unload();
+    if (!loadFace(face, files[static_cast<std::size_t>(face)])) {
+      unload();
 
       return false;
     }
   }
 
-  if (!Finish()) {
-    Unload();
+  if (!finish()) {
+    unload();
 
     return false;
   }
@@ -229,7 +229,7 @@ bool Skybox::LoadFromFiles(const std::string &right, const std::string &left, co
   return true;
 }
 
-bool Skybox::LoadFace(const i32 index, const std::string &path) {
+bool Skybox::loadFace(const i32 index, const std::string &path) {
   Image image;
 
   try {
@@ -279,7 +279,7 @@ bool Skybox::LoadFace(const i32 index, const std::string &path) {
   return true;
 }
 
-bool Skybox::LoadFromDirectory(const std::string &directory) {
+bool Skybox::loadFromDirectory(const std::string &directory) {
   const std::string prefix = directory.empty() ? "" : (directory + "/");
 
   std::array<std::string, 6> paths;
@@ -320,10 +320,10 @@ bool Skybox::LoadFromDirectory(const std::string &directory) {
     return false;
   }
 
-  return LoadFromFiles(paths[0], paths[1], paths[2], paths[3], paths[4], paths[5]);
+  return loadFromFiles(paths[0], paths[1], paths[2], paths[3], paths[4], paths[5]);
 }
 
-bool Skybox::Finish() {
+bool Skybox::finish() {
   if (m_loadedFaces < 6) return false;
 
   glGenerateTextureMipmap(m_texture);
@@ -345,7 +345,7 @@ bool Skybox::Finish() {
   return true;
 }
 
-void Skybox::Unload() {
+void Skybox::unload() {
   if (GetCurrentWindow() != nullptr) {
     if (m_texture != 0) glDeleteTextures(1, &m_texture);
     if (m_shader != 0) glDeleteProgram(m_shader);
@@ -359,18 +359,18 @@ void Skybox::Unload() {
   m_loadedFaces = 0;
 }
 
-bool Skybox::IsValid() const { return (m_texture != 0) && (m_shader != 0) && (m_loadedFaces == 6); }
+bool Skybox::isValid() const { return (m_texture != 0) && (m_shader != 0) && (m_loadedFaces == 6); }
 
-void Skybox::SetBrightness(const f32 brightness) { m_brightness = (brightness < 0.0f) ? 0.0f : brightness; }
+void Skybox::setBrightness(const f32 brightness) { m_brightness = (brightness < 0.0f) ? 0.0f : brightness; }
 
-f32 Skybox::Brightness() const { return m_brightness; }
+f32 Skybox::brightness() const { return m_brightness; }
 
-void Skybox::SetHdrOutput(const bool hdr) { m_hdrOutput = hdr; }
+void Skybox::setHdrOutput(const bool hdr) { m_hdrOutput = hdr; }
 
-bool Skybox::HdrOutput() const { return m_hdrOutput; }
+bool Skybox::hdrOutput() const { return m_hdrOutput; }
 
-void Skybox::Draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition) const {
-  if (!IsValid()) return;
+void Skybox::draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition) const {
+  if (!isValid()) return;
 
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);

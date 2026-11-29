@@ -143,11 +143,11 @@ auto main(int argc, char** argv) -> i32 {
 
     Skybox skyboxSky;
     Skybox skyboxDay;
-    if (!skyboxSky.LoadFromDirectory(SGL_SKY_RESOURCES "/sky")) {
+    if (!skyboxSky.loadFromDirectory(SGL_SKY_RESOURCES "/sky")) {
         std::fprintf(stderr, "Skybox 'sky' konnte nicht geladen werden.\n");
         return 1;
     }
-    if (!skyboxDay.LoadFromDirectory(SGL_SKY_RESOURCES "/day")) {
+    if (!skyboxDay.loadFromDirectory(SGL_SKY_RESOURCES "/day")) {
         std::fprintf(stderr, "Skybox 'day' konnte nicht geladen werden.\n");
         return 1;
     }
@@ -186,8 +186,8 @@ auto main(int argc, char** argv) -> i32 {
         Image image = target.readPixels();
         image.flipVertically();
         ImageIO::Save(image, framePath);
-        skyboxSky.Unload();
-        skyboxDay.Unload();
+        skyboxSky.unload();
+        skyboxDay.unload();
         window.reset();
         Terminate();
         return 0;
@@ -211,8 +211,8 @@ auto main(int argc, char** argv) -> i32 {
         SwapBuffers();
     }
 
-    skyboxSky.Unload();
-    skyboxDay.Unload();
+    skyboxSky.unload();
+    skyboxDay.unload();
     window.reset();
     Terminate();
     return 0;

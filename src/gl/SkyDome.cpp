@@ -598,7 +598,7 @@ void main()
   }
 } // namespace
 
-SkyDome::~SkyDome() { Unload(); }
+SkyDome::~SkyDome() { unload(); }
 
 SkyDome::SkyDome(SkyDome &&other) noexcept
     : m_config(other.m_config), m_animationTime(other.m_animationTime), m_starAngle(other.m_starAngle),
@@ -612,7 +612,7 @@ SkyDome::SkyDome(SkyDome &&other) noexcept
 SkyDome &SkyDome::operator=(SkyDome &&other) noexcept {
   if (this == &other) return *this;
 
-  Unload();
+  unload();
 
   m_config        = other.m_config;
   m_animationTime = other.m_animationTime;
@@ -631,12 +631,12 @@ SkyDome &SkyDome::operator=(SkyDome &&other) noexcept {
   return *this;
 }
 
-bool SkyDome::Create() { return Create(Config{}); }
+bool SkyDome::create() { return create(Config{}); }
 
-bool SkyDome::Create(const Config &config) {
+bool SkyDome::create(const Config &config) {
   if (!HasCurrentContext()) return false;
 
-  Unload();
+  unload();
 
   m_config        = config;
   m_config.noiseSize = std::clamp(config.noiseSize, 16, 128);
@@ -679,13 +679,13 @@ bool SkyDome::Create(const Config &config) {
     if (m_noiseTexture == 0) {
       SLOGE << "SkyDome: Wolkenvolumen laesst sich nicht erzeugen";
 
-      Unload();
+      unload();
 
       return false;
     }
   }
 
-  SetTimeOfDay(m_config.timeOfDay);
+  setTimeOfDay(m_config.timeOfDay);
 
   SLOGD << "SkyDome bereit: " << m_config.noiseSize << "^3 Wolkenvolumen, " << m_config.cloudSteps
         << " Schritte, Tageszeit " << m_config.timeOfDay << " h";
@@ -693,7 +693,7 @@ bool SkyDome::Create(const Config &config) {
   return true;
 }
 
-void SkyDome::Unload() {
+void SkyDome::unload() {
   if (GetCurrentWindow() != nullptr) {
     if (m_program != 0) glDeleteProgram(m_program);
     if (m_vertexArray != 0) glDeleteVertexArrays(1, &m_vertexArray);
@@ -705,14 +705,14 @@ void SkyDome::Unload() {
   m_noiseTexture = 0;
 }
 
-bool SkyDome::IsValid() const { return m_program != 0; }
+bool SkyDome::isValid() const { return m_program != 0; }
 
-void SkyDome::Update(const f32 deltaTime) {
+void SkyDome::update(const f32 deltaTime) {
   m_animationTime += deltaTime;
   m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
 }
 
-void SkyDome::SetTimeOfDay(const f32 hours) {
+void SkyDome::setTimeOfDay(const f32 hours) {
   m_config.timeOfDay = std::fmod(std::fmod(hours, 24.0f) + 24.0f, 24.0f);
 
   // Sonne laeuft auf einem um celestialTilt geneigten Kreis:
@@ -729,50 +729,50 @@ void SkyDome::SetTimeOfDay(const f32 hours) {
   m_starAngle = (m_config.timeOfDay / 24.0f) * 2.0f * Pi;
 }
 
-f32 SkyDome::TimeOfDay() const { return m_config.timeOfDay; }
+f32 SkyDome::timeOfDay() const { return m_config.timeOfDay; }
 
-void SkyDome::SetCloudCoverage(const f32 coverage) { m_config.cloudCoverage = std::clamp(coverage, 0.0f, 1.0f); }
+void SkyDome::setCloudCoverage(const f32 coverage) { m_config.cloudCoverage = std::clamp(coverage, 0.0f, 1.0f); }
 
-f32 SkyDome::CloudCoverage() const { return m_config.cloudCoverage; }
+f32 SkyDome::cloudCoverage() const { return m_config.cloudCoverage; }
 
-void SkyDome::SetCloudOpacity(const f32 opacity) { m_config.cloudOpacity = std::clamp(opacity, 0.0f, 1.0f); }
+void SkyDome::setCloudOpacity(const f32 opacity) { m_config.cloudOpacity = std::clamp(opacity, 0.0f, 1.0f); }
 
-f32 SkyDome::CloudOpacity() const { return m_config.cloudOpacity; }
+f32 SkyDome::cloudOpacity() const { return m_config.cloudOpacity; }
 
-void SkyDome::SetCloudWind(const vec2 &wind) { m_config.cloudWind = wind; }
+void SkyDome::setCloudWind(const vec2 &wind) { m_config.cloudWind = wind; }
 
-vec2 SkyDome::CloudWind() const { return m_config.cloudWind; }
+vec2 SkyDome::cloudWind() const { return m_config.cloudWind; }
 
-void SkyDome::SetCloudSteps(const i32 steps) { m_config.cloudSteps = std::clamp(steps, 4, 128); }
+void SkyDome::setCloudSteps(const i32 steps) { m_config.cloudSteps = std::clamp(steps, 4, 128); }
 
-i32 SkyDome::CloudSteps() const { return m_config.cloudSteps; }
+i32 SkyDome::cloudSteps() const { return m_config.cloudSteps; }
 
-void SkyDome::SetStarsStrength(const f32 strength) { m_config.starsStrength = std::clamp(strength, 0.0f, 1.0f); }
+void SkyDome::setStarsStrength(const f32 strength) { m_config.starsStrength = std::clamp(strength, 0.0f, 1.0f); }
 
-f32 SkyDome::StarsStrength() const { return m_config.starsStrength; }
+f32 SkyDome::starsStrength() const { return m_config.starsStrength; }
 
-void SkyDome::SetExposure(const f32 exposure) { m_config.exposure = std::max(0.0f, exposure); }
+void SkyDome::setExposure(const f32 exposure) { m_config.exposure = std::max(0.0f, exposure); }
 
-f32 SkyDome::Exposure() const { return m_config.exposure; }
+f32 SkyDome::exposure() const { return m_config.exposure; }
 
-void SkyDome::SetHdrOutput(const bool hdr) { m_config.hdrOutput = hdr; }
+void SkyDome::setHdrOutput(const bool hdr) { m_config.hdrOutput = hdr; }
 
-bool SkyDome::HdrOutput() const { return m_config.hdrOutput; }
+bool SkyDome::hdrOutput() const { return m_config.hdrOutput; }
 
-void SkyDome::SetCloudsVisible(const bool visible) { m_config.clouds = visible; }
+void SkyDome::setCloudsVisible(const bool visible) { m_config.clouds = visible; }
 
-bool SkyDome::CloudsVisible() const { return m_config.clouds; }
+bool SkyDome::cloudsVisible() const { return m_config.clouds; }
 
-u32 SkyDome::NoiseTexture() const { return m_noiseTexture; }
+u32 SkyDome::noiseTexture() const { return m_noiseTexture; }
 
-i32 SkyDome::NoiseSize() const { return m_config.noiseSize; }
+i32 SkyDome::noiseSize() const { return m_config.noiseSize; }
 
-vec3 SkyDome::SunDirection() const { return m_sunDirection; }
+vec3 SkyDome::sunDirection() const { return m_sunDirection; }
 
-vec3 SkyDome::MoonDirection() const { return m_moonDirection; }
+vec3 SkyDome::moonDirection() const { return m_moonDirection; }
 
-void SkyDome::Draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition) const {
-  if (!IsValid()) return;
+void SkyDome::draw(const mat4 &inverseViewProjection, const vec3 &cameraPosition) const {
+  if (!isValid()) return;
 
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);

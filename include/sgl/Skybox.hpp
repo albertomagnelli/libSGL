@@ -11,12 +11,12 @@
 // Integration in Render3d:
 //
 //   Skybox skybox;
-//   skybox.LoadFromDirectory(SGL_SKY_RESOURCES "/sky");
+//   skybox.loadFromDirectory(SGL_SKY_RESOURCES "/sky");
 //   settings.skybox = &skybox;
 //
-// HdrOutput() ist standardmaessig true: Die sRGB-Bilder werden beim Sampling
-// nach linear gewandelt und von Render3d tonemappt. Mit HdrOutput(false)
-// liefert Draw() die Rohwerte fuer die direkte Ausgabe.
+// hdrOutput() ist standardmaessig true: Die sRGB-Bilder werden beim Sampling
+// nach linear gewandelt und von Render3d tonemappt. Mit hdrOutput(false)
+// liefert draw() die Rohwerte fuer die direkte Ausgabe.
 //
 // Alle GL-Aufrufe brauchen einen aktiven Kontext (CreateWindow/InitWindow).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -40,36 +40,36 @@ public:
 
     // Sechs Dateien in der Reihenfolge rechts, links, oben, unten, vorne, hinten
     // (= +X, -X, +Y, -Y, +Z, -Z).
-    bool LoadFromFiles(const std::string& right, const std::string& left,
+    bool loadFromFiles(const std::string& right, const std::string& left,
                        const std::string& top, const std::string& bottom,
                        const std::string& front, const std::string& back);
 
     // Verzeichnis mit sechs Bildern. Gesucht werden right/left/top/bottom/
     // front/back, px/nx/... und posx/negx/... (png/jpg/jpeg/tga).
-    bool LoadFromDirectory(const std::string& directory);
+    bool loadFromDirectory(const std::string& directory);
 
-    void Unload();
-    [[nodiscard]] bool IsValid() const;
+    void unload();
+    [[nodiscard]] bool isValid() const;
 
-    [[nodiscard]] u32 Id() const { return m_texture; }
-    [[nodiscard]] i32 Size() const { return m_size; }
-    [[nodiscard]] i32 FaceCount() const { return m_loadedFaces; }
+    [[nodiscard]] u32 id() const { return m_texture; }
+    [[nodiscard]] i32 size() const { return m_size; }
+    [[nodiscard]] i32 faceCount() const { return m_loadedFaces; }
 
-    void SetBrightness(f32 brightness);
-    [[nodiscard]] f32 Brightness() const;
+    void setBrightness(f32 brightness);
+    [[nodiscard]] f32 brightness() const;
 
-    void SetHdrOutput(bool hdr);
-    [[nodiscard]] bool HdrOutput() const;
+    void setHdrOutput(bool hdr);
+    [[nodiscard]] bool hdrOutput() const;
 
     // inverseViewProjection = inverse(projection * view).
-    void Draw(const mat4& inverseViewProjection, const vec3& cameraPosition) const;
+    void draw(const mat4& inverseViewProjection, const vec3& cameraPosition) const;
 
     static void SetSeamless(bool seamless);
     [[nodiscard]] static bool IsSeamless();
 
 private:
-    bool LoadFace(i32 index, const std::string& path);
-    bool Finish();
+    bool loadFace(i32 index, const std::string& path);
+    bool finish();
 
     u32 m_texture{0};
     u32 m_vertexArray{0};

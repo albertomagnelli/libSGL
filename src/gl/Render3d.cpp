@@ -1937,16 +1937,16 @@ void DrawIndirect(const FrameBuffers3d& buffers, const u32 first, const u32 coun
 }
 
 bool HasSky(const Render3dSettings& settings) {
-    if (settings.skyDome != nullptr && settings.skyDome->IsValid()) return true;
-    return settings.skybox != nullptr && settings.skybox->IsValid();
+    if (settings.skyDome != nullptr && settings.skyDome->isValid()) return true;
+    return settings.skybox != nullptr && settings.skybox->isValid();
 }
 
 void DrawSky(const Render3dSettings& settings, const mat4& inverseViewProjection,
              const vec3& cameraPosition) {
-    if (settings.skyDome != nullptr && settings.skyDome->IsValid()) {
-        settings.skyDome->Draw(inverseViewProjection, cameraPosition);
-    } else if (settings.skybox != nullptr && settings.skybox->IsValid()) {
-        settings.skybox->Draw(inverseViewProjection, cameraPosition);
+    if (settings.skyDome != nullptr && settings.skyDome->isValid()) {
+        settings.skyDome->draw(inverseViewProjection, cameraPosition);
+    } else if (settings.skybox != nullptr && settings.skybox->isValid()) {
+        settings.skybox->draw(inverseViewProjection, cameraPosition);
     }
 }
 
@@ -2576,7 +2576,7 @@ template <typename Fn>
 void Collect3d(Fn&& function) {
     if (g_collectingBatch == nullptr) {
         if (!g_warnedNoCollection) {
-            SLOGW << "Render3d: Draw ohne aktiven Batch3d (BeginBatch3d fehlt)";
+            SLOGW << "Render3d: draw ohne aktiven Batch3d (BeginBatch3d fehlt)";
             g_warnedNoCollection = true;
         }
         return;

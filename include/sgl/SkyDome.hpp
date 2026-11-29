@@ -15,15 +15,15 @@
 // Integration in Render3d:
 //
 //   SkyDome sky;
-//   sky.Create();
-//   sky.SetTimeOfDay(17.5f);
+//   sky.create();
+//   sky.setTimeOfDay(17.5f);
 //   ...
 //   settings.skyDome = &sky;
 //
 // Der Himmel wird in das HDR-Ziel gezeichnet und von Render3d tonemappt.
-// Dafür muss HdrOutput() true sein (Default); die interne Tonemap-Schleife
-// wird dann übersprungen. Für die Nutzung ohne Render3d kann HdrOutput(false)
-// gesetzt werden, dann liefert Draw() ein fertig tonemapptes LDR-Bild.
+// Dafür muss hdrOutput() true sein (Default); die interne Tonemap-Schleife
+// wird dann übersprungen. Für die Nutzung ohne Render3d kann hdrOutput(false)
+// gesetzt werden, dann liefert draw() ein fertig tonemapptes LDR-Bild.
 //
 // Alle GL-Aufrufe brauchen einen aktiven Kontext (CreateWindow/InitWindow).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -66,49 +66,49 @@ public:
     SkyDome(SkyDome&& other) noexcept;
     SkyDome& operator=(SkyDome&& other) noexcept;
 
-    bool Create();
-    bool Create(const Config& config);
-    void Unload();
-    [[nodiscard]] bool IsValid() const;
+    bool create();
+    bool create(const Config& config);
+    void unload();
+    [[nodiscard]] bool isValid() const;
 
-    void Update(f32 deltaTime);
+    void update(f32 deltaTime);
 
-    void SetTimeOfDay(f32 hours);
-    [[nodiscard]] f32 TimeOfDay() const;
+    void setTimeOfDay(f32 hours);
+    [[nodiscard]] f32 timeOfDay() const;
 
-    void SetCloudCoverage(f32 coverage);
-    [[nodiscard]] f32 CloudCoverage() const;
+    void setCloudCoverage(f32 coverage);
+    [[nodiscard]] f32 cloudCoverage() const;
 
-    void SetCloudOpacity(f32 opacity);
-    [[nodiscard]] f32 CloudOpacity() const;
+    void setCloudOpacity(f32 opacity);
+    [[nodiscard]] f32 cloudOpacity() const;
 
-    void SetCloudWind(const vec2& wind);
-    [[nodiscard]] vec2 CloudWind() const;
+    void setCloudWind(const vec2& wind);
+    [[nodiscard]] vec2 cloudWind() const;
 
-    void SetCloudSteps(i32 steps);
-    [[nodiscard]] i32 CloudSteps() const;
+    void setCloudSteps(i32 steps);
+    [[nodiscard]] i32 cloudSteps() const;
 
-    void SetStarsStrength(f32 strength);
-    [[nodiscard]] f32 StarsStrength() const;
+    void setStarsStrength(f32 strength);
+    [[nodiscard]] f32 starsStrength() const;
 
-    void SetExposure(f32 exposure);
-    [[nodiscard]] f32 Exposure() const;
+    void setExposure(f32 exposure);
+    [[nodiscard]] f32 exposure() const;
 
-    void SetCloudsVisible(bool visible);
-    [[nodiscard]] bool CloudsVisible() const;
+    void setCloudsVisible(bool visible);
+    [[nodiscard]] bool cloudsVisible() const;
 
-    void SetHdrOutput(bool hdr);
-    [[nodiscard]] bool HdrOutput() const;
+    void setHdrOutput(bool hdr);
+    [[nodiscard]] bool hdrOutput() const;
 
-    [[nodiscard]] u32 NoiseTexture() const;
-    [[nodiscard]] i32 NoiseSize() const;
+    [[nodiscard]] u32 noiseTexture() const;
+    [[nodiscard]] i32 noiseSize() const;
 
-    [[nodiscard]] vec3 SunDirection() const;
-    [[nodiscard]] vec3 MoonDirection() const;
+    [[nodiscard]] vec3 sunDirection() const;
+    [[nodiscard]] vec3 moonDirection() const;
 
     // inverseViewProjection = inverse(projection * view).
     // Zeichnet in das aktuell gebundene Ziel; Tiefentest/-schreiben bleiben aus.
-    void Draw(const mat4& inverseViewProjection, const vec3& cameraPosition) const;
+    void draw(const mat4& inverseViewProjection, const vec3& cameraPosition) const;
 
 private:
     Config m_config{};

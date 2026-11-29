@@ -72,10 +72,10 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
     config.clouds = false;
     config.stars = false;
     config.hdrOutput = true;
-    REQUIRE(sky.Create(config));
-    REQUIRE(sky.IsValid());
+    REQUIRE(sky.create(config));
+    REQUIRE(sky.isValid());
     // Wolken sind aus: kein Compute-Volumen noetig.
-    REQUIRE(sky.NoiseTexture() == 0);
+    REQUIRE(sky.noiseTexture() == 0);
 
     Batch3d batch;
     BeginBatch3d(&batch);
@@ -136,7 +136,7 @@ TEST_CASE("SkyDome rendert den Hintergrund in Forward und Deferred", "[gl][sky]"
     REQUIRE(Luminance(skyOnly.getPixel(2, 2)) > 20);
     REQUIRE(GetLastRender3dStats().instances == 0);
 
-    sky.Unload();
+    sky.unload();
 }
 
 TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]") {
@@ -159,9 +159,9 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
     }
 
     Skybox skybox;
-    REQUIRE(skybox.LoadFromDirectory(directory.string()));
-    REQUIRE(skybox.IsValid());
-    REQUIRE(skybox.FaceCount() == 6);
+    REQUIRE(skybox.loadFromDirectory(directory.string()));
+    REQUIRE(skybox.isValid());
+    REQUIRE(skybox.faceCount() == 6);
 
     Batch3d batch;
     BeginBatch3d(&batch);
@@ -201,5 +201,5 @@ TEST_CASE("Skybox laedt sechs Flaechen und rendert den Hintergrund", "[gl][sky]"
     REQUIRE(Luminance(corner) > 20);
     REQUIRE(corner[2] > corner[0]);
 
-    skybox.Unload();
+    skybox.unload();
 }
