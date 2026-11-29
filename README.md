@@ -67,10 +67,13 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - 2D-Sprites: Textur, Atlas-Ausschnitt, Tint, Rotation und pixelgenaue
   Kollision (`sgl::Sprite`); animierte Atlanten mit benannten Animationen,
   Tempo und Kollision pro Rahmen (`sgl::AnimatedSprite`)
-- 2D-Shapes: gebatchte Rechtecke (auch mit runden Ecken), Kreise, Ellipsen,
-  Dreiecke, Linien und (konkave) Polygone in Pixelkoordinaten. Die Tiefe
-  ergibt sich automatisch aus der Zeichenreihenfolge; Depth-Test und
-  `glMultiDrawElements` (`BeginShapes`/`EndShapes`, `Draw*` in `sgl::Shapes`)
+- 2D-Rendering: gebatchte Rechtecke (auch mit runden Ecken), Kreise, Ellipsen,
+  Dreiecke, Linien und (konkave) Polygone in Pixelkoordinaten. Sammlung und
+  Rendering sind getrennt (`Batch2d`, `Render2d`, `BeginBatch2d`/`EndBatch2d`,
+  `BeginRender2d`/`EndRender2d`); die Tiefe ergibt sich automatisch aus der
+  Zeichenreihenfolge, gezeichnet wird mit `glMultiDrawElements`. Text zeichnet
+  `DrawText` wahlweise als `Font2d`-Mesh (Default, scharf) oder als
+  Bitmap-/SDF-`Font`, auch gemischt mit Formen im selben Batch.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve
@@ -216,6 +219,16 @@ Fenstermodus oder headless als PNG gerendert werden:
 ```
 
 Details: [`examples/font/README.md`](examples/font/README.md).
+
+Unter `examples/2d/` zeigt `sgl_example_2d_scratch` gebatchte Formen und Text im
+selben Batch. `DrawText` ohne Font nutzt den Default-`Font2d`, der beim ersten
+`Window::Create` aus den eingebetteten TTF-Daten geladen wird; `SetDefaultFont2d`
+ersetzt ihn, `DrawText(font, ...)` zeichnet explizit einen `Font2d`, einen
+Bitmap- oder einen SDF-`Font`.
+
+```bash
+./build/examples/2d/sgl_example_2d_scratch
+```
 
 Unter `examples/model/` zeigt `sgl_example_model_viewer` zwei glTF-Modelle,
 `zombie.fbx` und `FuturisticGirl.obj` mit ihren Materialien; alle rotieren um

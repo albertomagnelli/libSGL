@@ -76,7 +76,7 @@ set(SGL_SOURCES
     src/gl/Material.cpp
     src/gl/MeshVertex.cpp
     src/gl/Model.cpp
-    src/gl/Shapes.cpp
+    src/gl/Render2d.cpp
     src/gl/ModelObj.cpp
     src/gl/TinyObjLoaderImpl.cpp
     src/gl/Noise.cpp

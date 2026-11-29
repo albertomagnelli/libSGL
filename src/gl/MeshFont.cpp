@@ -149,8 +149,14 @@ Font2d Font2d::FromMemory(std::span<const u8> data) {
     }
     Font2d font;
     ttf_t* raw = nullptr;
+
+    // ttf2mesh konvertiert die Tabellen in-place. Der Aufrufer darf einen
+    // konstanten Puffer (z. B. die eingebettete Standardschrift) uebergeben,
+    // daher arbeitet der Parser auf einer eigenen Kopie.
+    std::vector<u8> mutableData(data.begin(), data.end());
+
     if (const i32 result = ttf_load_from_mem(
-            data.data(), static_cast<int>(data.size()), &raw, false);
+            mutableData.data(), static_cast<int>(mutableData.size()), &raw, false);
         result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, "<Speicher>"));
     }
@@ -398,6 +404,8 @@ GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
 }
 
 // ─── Schriftsuche ───────────────────────────────────────────────────────────
+
+Font2d g_defaultFont2d{};
 
 std::filesystem::path FindSystemFont(const std::string& preferred) {
     for (const char* variable : {"SGL_FONT", "LIBRAY_FONT"}) {

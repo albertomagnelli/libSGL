@@ -187,4 +187,8 @@ protected:
 // Reihenfolge: Umgebungsvariable LIBRAY_FONT, dann die üblichen Systempfade.
 std::filesystem::path FindSystemFont(const std::string& preferred = "DejaVuSans.ttf");
 
+// Eingebettete Standardschrift, beim ersten Window::Create aus den
+// DefaultFont-Daten als Font2d geladen.
+extern Font2d g_defaultFont2d;
+
 }  // namespace sgl

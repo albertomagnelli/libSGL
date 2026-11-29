@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -141,10 +142,12 @@ TEST_CASE("Shape-Batch bestimmt die Tiefe aus der Reihenfolge", "[gl][shapes]") 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Rot zuerst, Gruen danach: Gruen liegt automatisch vorne.
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, Color{255, 0, 0, 255});
     DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, Color{0, 255, 0, 255});
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     std::array<u8, 4> pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[1] > 200);
@@ -153,10 +156,12 @@ TEST_CASE("Shape-Batch bestimmt die Tiefe aus der Reihenfolge", "[gl][shapes]") 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Umgekehrte Reihenfolge: Rot liegt vorne.
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, Color{0, 255, 0, 255});
     DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, Color{255, 0, 0, 255});
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[0] > 200);
@@ -192,9 +197,11 @@ TEST_CASE("Shape-Batch zeichnet Ellipsen, Dreiecke und konkave Polygone", "[gl][
         return pixel;
     };
 
-    BeginShapes();
+    BeginBatch2d();
     DrawEllipse(vec2(width * 0.5f, height * 0.5f), width * 0.4f, height * 0.3f, YELLOW);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     std::array<u8, 4> pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[0] > 200);
@@ -217,9 +224,11 @@ TEST_CASE("Shape-Batch zeichnet Ellipsen, Dreiecke und konkave Polygone", "[gl][
         {4.0f, height - 4.0f},
     }};
 
-    BeginShapes();
+    BeginBatch2d();
     DrawPolygon(std::span<const vec2>(concave), MAGENTA);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(8, 8);
     REQUIRE(pixel[0] > 200);
@@ -248,10 +257,12 @@ TEST_CASE("Shape-Batch zeichnet Ellipsen, Dreiecke und konkave Polygone", "[gl][
         std::span<const vec2>(hole),
     }};
 
-    BeginShapes();
+    BeginBatch2d();
     DrawPolygon(std::span<const vec2>(outer), std::span<const std::span<const vec2>>(holes),
                 MAGENTA);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(8, 8);
     REQUIRE(pixel[0] > 200);
@@ -264,10 +275,12 @@ TEST_CASE("Shape-Batch zeichnet Ellipsen, Dreiecke und konkave Polygone", "[gl][
 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    BeginShapes();
+    BeginBatch2d();
     DrawTriangle(vec2(width * 0.5f, 4.0f), vec2(width - 4.0f, height - 4.0f),
                  vec2(4.0f, height - 4.0f), ORANGE);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[0] > 200);
@@ -306,10 +319,12 @@ TEST_CASE("Shape-Batch zeichnet duenne und dicke Linien sowie Outlines", "[gl][s
     // Duenne Linie vor einem Rechteck: gemischter Batch aus Dreiecken und
     // GL_LINES. Die Linie ist spaeter dran und liegt damit vorne.
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, BLUE);
     DrawLine(vec2(0.0f, height * 0.5f), vec2(width, height * 0.5f), WHITE, 1.0f);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     std::array<u8, 20> column{};
     gl::glReadPixels(centerX, centerY - 2, 1, 5, GL_RGBA, GL_UNSIGNED_BYTE, column.data());
@@ -329,9 +344,11 @@ TEST_CASE("Shape-Batch zeichnet duenne und dicke Linien sowie Outlines", "[gl][s
 
     // Dicke Linie: Dreiecks-Quads.
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    BeginShapes();
+    BeginBatch2d();
     DrawLine(vec2(0.0f, height * 0.5f), vec2(width, height * 0.5f), RED, 5.0f);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[0] > 200);
@@ -339,9 +356,11 @@ TEST_CASE("Shape-Batch zeichnet duenne und dicke Linien sowie Outlines", "[gl][s
 
     // Rechteck-Outline mit dicker Linie.
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangleLines(Rectangle{0.0f, 0.0f, width, height}, BLUE, 5.0f);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(1, 1);
     REQUIRE(pixel[2] > 200);
@@ -384,9 +403,11 @@ TEST_CASE("Shape-Batch zeichnet Rechtecke mit runden Ecken", "[gl][shapes]") {
     const Rectangle rounded{4.0f, 4.0f, width - 8.0f, height - 8.0f};
 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangleRounded(rounded, 0.5f, MAGENTA, 12);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     std::array<u8, 4> pixel = readScreenPixel(centerX, centerY);
     REQUIRE(pixel[0] > 200);
@@ -398,9 +419,11 @@ TEST_CASE("Shape-Batch zeichnet Rechtecke mit runden Ecken", "[gl][shapes]") {
     REQUIRE(pixel[2] < 50);
 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    BeginShapes();
+    BeginBatch2d();
     DrawRectangleRoundedLines(rounded, 0.5f, WHITE, 5.0f, 12);
-    EndShapes();
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
 
     pixel = readScreenPixel(centerX, 4);
     REQUIRE(pixel[0] > 200);
@@ -411,4 +434,311 @@ TEST_CASE("Shape-Batch zeichnet Rechtecke mit runden Ecken", "[gl][shapes]") {
     REQUIRE(pixel[0] < 50);
     REQUIRE(pixel[1] < 50);
     REQUIRE(pixel[2] < 50);
+}
+
+TEST_CASE("Render2d trennt Sammlung und Rendering", "[gl][render2d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x > 4);
+    REQUIRE(size.y > 4);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    const f32 width  = static_cast<f32>(size.x);
+    const f32 height = static_cast<f32>(size.y);
+    const i32 centerX = size.x / 2;
+    const i32 centerY = size.y / 2;
+
+    const auto readCenter = [&]() {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(centerX, size.y - 1 - centerY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                         pixel.data());
+        return pixel;
+    };
+
+    BeginBatch2d();
+    DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, RED);
+    EndBatch2d();
+
+    // Nur gesammelt, noch nicht gezeichnet.
+    std::array<u8, 4> pixel = readCenter();
+    REQUIRE(pixel[0] < 50);
+    REQUIRE(pixel[1] < 50);
+    REQUIRE(pixel[2] < 50);
+
+    BeginRender2d();
+    EndRender2d();
+
+    pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+    REQUIRE(pixel[1] < 50);
+
+    // Mehrfaches Rendern desselben Batches ist erlaubt.
+    BeginRender2d();
+    EndRender2d();
+    pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+}
+
+TEST_CASE("Render2d-Klasse rendert eigene Batches", "[gl][render2d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x > 4);
+    REQUIRE(size.y > 4);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    const f32 width  = static_cast<f32>(size.x);
+    const f32 height = static_cast<f32>(size.y);
+    const i32 centerX = size.x / 2;
+    const i32 centerY = size.y / 2;
+
+    const auto readCenter = [&]() {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(centerX, size.y - 1 - centerY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                         pixel.data());
+        return pixel;
+    };
+
+    Batch2d  first;
+    Batch2d  second;
+    Render2d renderer(&first);
+
+    BeginBatch2d(&first);
+    DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, RED);
+    EndBatch2d();
+
+    BeginBatch2d(&second);
+    DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, GREEN);
+    EndBatch2d();
+
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    renderer.begin();
+    renderer.end();
+
+    std::array<u8, 4> pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+    REQUIRE(pixel[1] < 50);
+
+    renderer.begin(&second);
+    renderer.end();
+
+    pixel = readCenter();
+    REQUIRE(pixel[1] > 200);
+    REQUIRE(pixel[0] < 50);
+
+    renderer.begin(&first);
+    renderer.end();
+
+    pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+    REQUIRE(pixel[1] < 50);
+}
+
+TEST_CASE("Draw ohne Batch und Rendern waehrend Collection werden ignoriert", "[gl][render2d]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x > 4);
+    REQUIRE(size.y > 4);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    const f32 width  = static_cast<f32>(size.x);
+    const f32 height = static_cast<f32>(size.y);
+    const i32 centerX = size.x / 2;
+    const i32 centerY = size.y / 2;
+
+    const auto readCenter = [&]() {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(centerX, size.y - 1 - centerY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                         pixel.data());
+        return pixel;
+    };
+
+    // Kein aktiver Batch -> Draw wird ignoriert.
+    DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, RED);
+
+    std::array<u8, 4> pixel = readCenter();
+    REQUIRE(pixel[0] < 50);
+
+    // Rendern waehrend der Collection ist ein No-op.
+    BeginBatch2d();
+    DrawRectangle(Rectangle{0.0f, 0.0f, width, height}, RED);
+    BeginRender2d();
+    EndRender2d();
+
+    pixel = readCenter();
+    REQUIRE(pixel[0] < 50);
+
+    EndBatch2d();
+
+    // Erst nach EndBatch2d + BeginRender2d/EndRender2d wird gezeichnet.
+    BeginRender2d();
+    EndRender2d();
+
+    pixel = readCenter();
+    REQUIRE(pixel[0] > 200);
+}
+
+TEST_CASE("DrawText mit Default-Font2d, Bitmap-Font und SDF", "[gl][text]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x > 16);
+    REQUIRE(size.y > 16);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    const auto countVisiblePixels = [&]() {
+        std::vector<u8> pixels(static_cast<std::size_t>(size.x) *
+                               static_cast<std::size_t>(size.y) * 4u);
+        gl::glReadPixels(0, 0, size.x, size.y, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+
+        i32 visible = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            if ((pixels[i] > 10) || (pixels[i + 1] > 10) || (pixels[i + 2] > 10)) ++visible;
+        }
+        return visible;
+    };
+
+    // Default-Font2d, beim Window::Create aus den eingebetteten TTF-Daten geladen.
+    REQUIRE(GetDefaultFont2d() != nullptr);
+
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    BeginBatch2d();
+    DrawText("Test", vec2(2.0f, 2.0f), 32.0f, WHITE);
+    EndBatch2d();
+    REQUIRE_FALSE(GetDefaultBatch2d().isEmpty());
+
+    BeginRender2d();
+    EndRender2d();
+    REQUIRE(countVisiblePixels() > 0);
+
+    // Bitmap-Font aus dem eingebetteten TTF-Atlas.
+    const Font bitmap = Font::LoadDefault();
+    REQUIRE(bitmap.isValid());
+
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    BeginBatch2d();
+    DrawText(bitmap, "A", vec2(2.0f, 2.0f), 32.0f, WHITE);
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
+    REQUIRE(countVisiblePixels() > 0);
+
+    // Synthetischer SDF-Font: voll gefuelltes Distanzfeld.
+    Image sdfAtlas(16, 16, ImageFormat::Gray);
+    sdfAtlas.fill(255);
+
+    FontMetrics metrics;
+    metrics.size      = 16.0f;
+    metrics.ascent    = 16.0f;
+    metrics.descent   = 4.0f;
+    metrics.lineHeight = 20.0f;
+
+    Font sdf = Font::FromSdf(std::move(sdfAtlas), metrics, 4.0f);
+
+    Glyph glyph;
+    glyph.codepoint = 'A';
+    glyph.atlas     = Rectangle{0.0f, 0.0f, 16.0f, 16.0f};
+    glyph.bearing   = vec2(0.0f, 16.0f);
+    glyph.advance   = 16.0f;
+    sdf.addGlyph(glyph);
+    REQUIRE(sdf.isValid());
+    REQUIRE(sdf.isSdf());
+
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    BeginBatch2d();
+    DrawText(sdf, "A", vec2(2.0f, 2.0f), 16.0f, WHITE);
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
+    REQUIRE(countVisiblePixels() > 0);
+
+    // Shape, Bitmap-Text und Font2d-Text in einem Batch.
+    gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    BeginBatch2d();
+    DrawRectangle(Rectangle{0.0f, 0.0f, static_cast<f32>(size.x), static_cast<f32>(size.y)},
+                  Color{0, 0, 40, 255});
+    DrawText(bitmap, "A", vec2(2.0f, 2.0f), 24.0f, WHITE);
+    DrawText(*GetDefaultFont2d(), "B", vec2(28.0f, 2.0f), 24.0f, YELLOW);
+    EndBatch2d();
+    BeginRender2d();
+    EndRender2d();
+    REQUIRE(countVisiblePixels() > 0);
+}
+
+TEST_CASE("DrawText ohne Batch und SetDefaultFont2d", "[gl][text]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    // Ohne BeginBatch2d wird nichts gesammelt.
+    Batch2d batch;
+    DrawText("ohne Batch", vec2(0.0f, 0.0f), 16.0f, WHITE);
+    REQUIRE(batch.isEmpty());
+
+    // Der eingebettete Default-Font2d ist nach Window::Create vorhanden.
+    REQUIRE(GetDefaultFont2d() != nullptr);
+
+    // Eine Systemschrift ersetzt den Default, sofern vorhanden.
+    const std::filesystem::path path = FindSystemFont();
+    if (path.empty()) {
+        SKIP("Keine Systemschrift gefunden.");
+    }
+
+    const Font2d* before = GetDefaultFont2d();
+    SetDefaultFont2d(Font2d::FromFile(path));
+
+    const Font2d* after = GetDefaultFont2d();
+    REQUIRE(after != nullptr);
+    REQUIRE(after == before);
+    REQUIRE(after->isValid());
+
+    // Ein ungueltiger Font wird abgelehnt, der Default bleibt erhalten.
+    SetDefaultFont2d(Font2d{});
+    REQUIRE(GetDefaultFont2d() == before);
+    REQUIRE(GetDefaultFont2d()->isValid());
 }
