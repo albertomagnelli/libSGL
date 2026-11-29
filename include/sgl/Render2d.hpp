@@ -100,7 +100,8 @@ public:
     Render2d(Render2d&&) = delete;
     Render2d& operator=(Render2d&&) = delete;
 
-    void begin(Batch2d* batch = nullptr);
+    void begin(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f));
+    void begin(const mat3& transform);
     void end();
 
     [[nodiscard]] Batch2d* getBatch() const noexcept {
@@ -111,6 +112,7 @@ public:
 private:
     Batch2d* m_batch{nullptr};
     Batch2d* m_activeBatch{nullptr};
+    mat3     m_transform{1.0f};
     bool     m_active{false};
 };
 
@@ -122,8 +124,18 @@ void BeginBatch2d(Batch2d* batch = nullptr); // nullptr = Default-Batch
 void EndBatch2d();
 
 // ── Rendering ───────────────────────────────────────────────────────────────
-void BeginRender2d(Batch2d* batch = nullptr); // nullptr = Default-Batch
+// transform ist eine homogene 2D-Matrix (verschieben, rotieren, skalieren),
+// Standard ist die Einheitsmatrix.
+void BeginRender2d(Batch2d* batch = nullptr, const mat3& transform = mat3(1.0f));
+void BeginRender2d(const mat3& transform);
 void EndRender2d();
+
+// ── 2D-Transformation ───────────────────────────────────────────────────────
+// Spaltenvektoren: uTransform * vec3(position, 1.0). Verkettung z. B. mit
+// Translation2d(...) * Rotation2d(...) * Scaling2d(...).
+[[nodiscard]] mat3 Translation2d(vec2 offset);
+[[nodiscard]] mat3 Rotation2d(f32 degrees); // positiv gegen den Uhrzeigersinn
+[[nodiscard]] mat3 Scaling2d(vec2 scale);
 
 // ── Zeichnen ────────────────────────────────────────────────────────────────
 void DrawRectangle(Rectangle rectangle, Color color);

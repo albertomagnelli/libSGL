@@ -3,7 +3,9 @@
 //
 #include <sgl/sgl.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 
 using namespace sgl;
@@ -106,11 +108,45 @@ auto main() -> i32 {
 
   EndBatch2d();
 
+  // Interaktive 2D-Transformation: Cursortasten verschieben, +/- skalieren.
+  vec2 pan{0.0f, 0.0f};
+  f32  viewScale    = 1.0f;
+  f64  previousTime = GetTime();
+
+  constexpr vec2 center{640.0f, 360.0f};
+  constexpr f32  moveSpeed  = 300.0f;
+  constexpr f32  scaleSpeed = 0.8f;
+
   while (!WindowShouldClose()) {
+    const f64 now   = GetTime();
+    const f32 delta = static_cast<f32>(std::clamp(now - previousTime, 0.0, 0.1));
+    previousTime    = now;
+
+    if (IsKeyDown(Key::Left)) pan.x -= moveSpeed * delta;
+    if (IsKeyDown(Key::Right)) pan.x += moveSpeed * delta;
+    if (IsKeyDown(Key::Up)) pan.y -= moveSpeed * delta;
+    if (IsKeyDown(Key::Down)) pan.y += moveSpeed * delta;
+
+    // Plus/Minus inkl. Ziffernblock und deutschem Tastaturlayout.
+    const bool plus = IsKeyDown(Key::Equal) || IsKeyDown(Key::KPAdd) ||
+                      IsKeyDown(Key::RightBracket);
+    const bool minus = IsKeyDown(Key::Minus) || IsKeyDown(Key::KPSubtract) ||
+                       IsKeyDown(Key::Slash);
+
+    if (plus) viewScale *= 1.0f + (scaleSpeed * delta);
+    if (minus) viewScale *= 1.0f - (scaleSpeed * delta);
+    viewScale = std::clamp(viewScale, 0.2f, 4.0f);
+
+    const f32 angle = std::sin(static_cast<f32>(now) * 0.5f) * 6.0f;
+    const mat3 transform =
+        Translation2d(pan) *
+        Translation2d(center) * Rotation2d(angle) * Scaling2d(vec2{viewScale, viewScale}) *
+        Translation2d(-center);
+
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (IsKeyDown(Key::Escape)) window->setCloseRequested(true);
-    // Rendering
-    BeginRender2d(&batch);
+
+    BeginRender2d(&batch, transform);
     EndRender2d();
 
     PollEvents();

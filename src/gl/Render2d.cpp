@@ -187,6 +187,7 @@ layout(location = 4) in vec4  aColor;
 layout(location = 5) in float aMode;
 
 uniform vec2 uViewport;
+uniform mat3 uTransform;
 
 out vec2  vLocal;
 out vec2  vUv;
@@ -199,8 +200,10 @@ void main() {
     vColor = aColor;
     vMode  = aMode;
 
-    gl_Position = vec4(((aPosition.x / uViewport.x) * 2.0) - 1.0,
-                       1.0 - ((aPosition.y / uViewport.y) * 2.0),
+    const vec3 transformed = uTransform * vec3(aPosition, 1.0);
+
+    gl_Position = vec4(((transformed.x / uViewport.x) * 2.0) - 1.0,
+                       1.0 - ((transformed.y / uViewport.y) * 2.0),
                        (aDepth * 2.0) - 1.0,
                        1.0);
 }
@@ -1010,7 +1013,7 @@ void AssignDepths(Batch2d& batch) {
     }
 }
 
-void RenderBatch(Batch2d& batch) {
+void RenderBatch(Batch2d& batch, const mat3& transform) {
     const std::size_t commandCount = detail::Batch2dAccess::CommandCount(batch);
     if (commandCount == 0) return;
 
@@ -1047,6 +1050,7 @@ void RenderBatch(Batch2d& batch) {
     const Shader& shader = device->shader;
     shader.use();
     shader.setUniform("uViewport", vec2(screenWidth, screenHeight));
+    shader.setUniform("uTransform", transform);
     shader.setUniform("uTexture", 0);
 
     glEnable(GL_DEPTH_TEST);
@@ -1156,7 +1160,7 @@ Render2d& GetDefaultRender2d() {
 
 Render2d::Render2d(Batch2d* batch) : m_batch(batch) {}
 
-void Render2d::begin(Batch2d* batch) {
+void Render2d::begin(Batch2d* batch, const mat3& transform) {
     if (m_active) {
         SLOGW << "Render2d::begin: Rendering laeuft bereits";
         return;
@@ -1171,9 +1175,12 @@ void Render2d::begin(Batch2d* batch) {
     if (target == nullptr && m_batch != nullptr) target = m_batch;
     if (target == nullptr) target = &GetDefaultBatch2d();
 
+    m_transform   = transform;
     m_activeBatch = target;
     m_active      = true;
 }
+
+void Render2d::begin(const mat3& transform) { begin(nullptr, transform); }
 
 void Render2d::end() {
     if (!m_active) {
@@ -1181,7 +1188,9 @@ void Render2d::end() {
         return;
     }
 
-    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) RenderBatch(*m_activeBatch);
+    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) {
+        RenderBatch(*m_activeBatch, m_transform);
+    }
 
     m_activeBatch = nullptr;
     m_active      = false;
@@ -1209,9 +1218,38 @@ void EndBatch2d() {
     g_collectingBatch = nullptr;
 }
 
-void BeginRender2d(Batch2d* batch) { GetDefaultRender2d().begin(batch); }
+void BeginRender2d(Batch2d* batch, const mat3& transform) {
+    GetDefaultRender2d().begin(batch, transform);
+}
+
+void BeginRender2d(const mat3& transform) { GetDefaultRender2d().begin(transform); }
 
 void EndRender2d() { GetDefaultRender2d().end(); }
+
+mat3 Translation2d(const vec2 offset) {
+    // Spaltenmajor: dritte Spalte ist die Verschiebung.
+    return mat3(1.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f,
+                offset.x, offset.y, 1.0f);
+}
+
+mat3 Rotation2d(const f32 degrees) {
+    const f32 radians = degrees * kDegreesToRadians;
+    const f32 cosine  = std::cos(radians);
+    const f32 sine    = std::sin(radians);
+
+    // y zeigt nach unten: positives Vorzeichen dreht optisch gegen den
+    // Uhrzeigersinn.
+    return mat3(cosine, -sine, 0.0f,
+                sine, cosine, 0.0f,
+                0.0f, 0.0f, 1.0f);
+}
+
+mat3 Scaling2d(const vec2 scale) {
+    return mat3(scale.x, 0.0f, 0.0f,
+                0.0f, scale.y, 0.0f,
+                0.0f, 0.0f, 1.0f);
+}
 
 void SetDefaultFont2d(Font2d font) {
     if (!font.isValid()) {

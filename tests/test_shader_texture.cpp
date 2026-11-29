@@ -1124,3 +1124,138 @@ TEST_CASE("DrawTexture und DrawSprite zeichnen gebatchte Texturen", "[gl][sprite
         REQUIRE(batch.isEmpty());
     }
 }
+
+TEST_CASE("Render2d wendet eine 2D-Transformation an", "[gl][transform]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const ivec2 size = context.window->getFramebufferSize();
+    REQUIRE(size.x >= 64);
+    REQUIRE(size.y >= 64);
+
+    gl::glViewport(0, 0, size.x, size.y);
+    gl::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+
+    const auto readScreenPixel = [&](const i32 x, const i32 screenY) {
+        std::array<u8, 4> pixel{};
+        gl::glReadPixels(x, size.y - 1 - screenY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        return pixel;
+    };
+
+    const auto renderWith = [&](Batch2d& batch, const mat3& transform) {
+        EndBatch2d();
+        BeginRender2d(&batch, transform);
+        EndRender2d();
+    };
+
+    // Verschieben.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 8.0f, 8.0f}, RED);
+        renderWith(batch, Translation2d(vec2{16.0f, 16.0f}));
+
+        REQUIRE(readScreenPixel(28, 28)[0] > 200);
+        REQUIRE(readScreenPixel(12, 12)[0] < 50);
+    }
+
+    // Skalieren.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 4.0f, 4.0f}, GREEN);
+        renderWith(batch, Scaling2d(vec2{4.0f, 4.0f}));
+
+        REQUIRE(readScreenPixel(40, 40)[1] > 200);
+        REQUIRE(readScreenPixel(12, 12)[1] < 50);
+    }
+
+    // Rotieren um die Bildmitte des Rechtecks.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{16.0f, 20.0f, 16.0f, 8.0f}, BLUE);
+
+        const mat3 transform =
+            Translation2d(vec2{24.0f, 24.0f}) * Rotation2d(90.0f) *
+            Translation2d(vec2{-24.0f, -24.0f});
+        renderWith(batch, transform);
+
+        // Innerhalb des gedrehten, ausserhalb des ungedrehten Rechtecks.
+        REQUIRE(readScreenPixel(24, 30)[2] > 200);
+        REQUIRE(readScreenPixel(18, 24)[2] < 50);
+    }
+
+    // Verkettung: erst skalieren, dann verschieben.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 4.0f, 4.0f}, YELLOW);
+        renderWith(batch, Translation2d(vec2{4.0f, 0.0f}) * Scaling2d(vec2{2.0f, 2.0f}));
+
+        REQUIRE(readScreenPixel(24, 20)[0] > 200);
+        REQUIRE(readScreenPixel(24, 36)[0] < 50);
+    }
+
+    // Ohne Matrix gilt wieder die Einheitsmatrix.
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d translated;
+        BeginBatch2d(&translated);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 8.0f, 8.0f}, RED);
+        renderWith(translated, Translation2d(vec2{16.0f, 16.0f}));
+        REQUIRE(readScreenPixel(28, 28)[0] > 200);
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d plain;
+        BeginBatch2d(&plain);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 8.0f, 8.0f}, RED);
+        EndBatch2d();
+        BeginRender2d(&plain);
+        EndRender2d();
+
+        REQUIRE(readScreenPixel(12, 12)[0] > 200);
+        REQUIRE(readScreenPixel(28, 28)[0] < 50);
+    }
+
+    // BeginRender2d(transform) und Render2d::begin(transform).
+    {
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        BeginBatch2d();
+        DrawRectangle(Rectangle{8.0f, 8.0f, 8.0f, 8.0f}, WHITE);
+        EndBatch2d();
+        BeginRender2d(Translation2d(vec2{16.0f, 16.0f}));
+        EndRender2d();
+        REQUIRE(readScreenPixel(28, 28)[0] > 200);
+
+        gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Batch2d batch;
+        BeginBatch2d(&batch);
+        DrawRectangle(Rectangle{8.0f, 8.0f, 8.0f, 8.0f}, WHITE);
+        EndBatch2d();
+
+        Render2d renderer;
+        renderer.begin(&batch, Translation2d(vec2{0.0f, 16.0f}));
+        renderer.end();
+
+        REQUIRE(readScreenPixel(12, 28)[0] > 200);
+    }
+}

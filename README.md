@@ -80,7 +80,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   `DrawCatmullRomSpline` (alle Punkte liegen auf der Kurve), Linienstärke
   jeweils default 1.0. Texturen und Sprites kommen mit Quelle, Tint, Ursprung
   und Rotation über `DrawTexture(...)` bzw. `DrawSprite(...)` in denselben
-  Batch.
+  Batch. `BeginRender2d`/`Render2d::begin` akzeptieren optional eine homogene
+  2D-Matrix (Default Einheitsmatrix); `Translation2d`, `Rotation2d` und
+  `Scaling2d` bauen die Transformationen.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve
