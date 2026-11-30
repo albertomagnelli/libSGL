@@ -1084,10 +1084,58 @@ void Win32WindowBackend::createContext(Error& error) {
     descriptor.cStencilBits = static_cast<BYTE>(m_hints.stencilBits);
     descriptor.iLayerType = PFD_MAIN_PLANE;
 
-    const int format = ChoosePixelFormat(m_hdc, &descriptor);
-    if (format == 0 || !SetPixelFormat(m_hdc, format, &descriptor)) {
+    int format = ChoosePixelFormat(m_hdc, &descriptor);
+    if (format == 0) {
         ReportWin32Error(ErrorCode::FormatUnavailable,
                          "Kein passendes Win32-Pixelformat gefunden");
+        error = GetError();
+        return;
+    }
+
+    // ChoosePixelFormat kann auf manchen Systemen ein GDI-Softwareformat
+    // (PFD_GENERIC_FORMAT) oder ein nur teilweise beschleunigtes Format
+    // (PFD_GENERIC_ACCELERATED) liefern. In dem Fall nach einem vollstaendig
+    // hardwarebeschleunigten Format suchen, das die angeforderten Puffer
+    // weiterhin erfuellt. Ohne GPU-Treiber bleibt das generische Format die
+    // letzte Moeglichkeit.
+    PIXELFORMATDESCRIPTOR selected{};
+    if (DescribePixelFormat(m_hdc, format, sizeof(selected), &selected) != 0 &&
+        (selected.dwFlags & (PFD_GENERIC_FORMAT | PFD_GENERIC_ACCELERATED)) != 0) {
+        PIXELFORMATDESCRIPTOR probe{};
+        const int maxFormat = DescribePixelFormat(m_hdc, 1, sizeof(probe), &probe);
+        for (int candidate = 1; candidate <= maxFormat; ++candidate) {
+            PIXELFORMATDESCRIPTOR info{};
+            if (DescribePixelFormat(m_hdc, candidate, sizeof(info), &info) == 0) {
+                continue;
+            }
+            if ((info.dwFlags & (PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL)) !=
+                (PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL)) {
+                continue;
+            }
+            if ((info.dwFlags & (PFD_GENERIC_FORMAT | PFD_GENERIC_ACCELERATED)) != 0) {
+                continue;
+            }
+            if (info.iPixelType != PFD_TYPE_RGBA) {
+                continue;
+            }
+            if (m_hints.doublebuffer && (info.dwFlags & PFD_DOUBLEBUFFER) == 0) {
+                continue;
+            }
+            if (info.cColorBits < descriptor.cColorBits ||
+                info.cAlphaBits < descriptor.cAlphaBits ||
+                info.cDepthBits < descriptor.cDepthBits ||
+                info.cStencilBits < descriptor.cStencilBits) {
+                continue;
+            }
+            format = candidate;
+            descriptor = info;
+            break;
+        }
+    }
+
+    if (!SetPixelFormat(m_hdc, format, &descriptor)) {
+        ReportWin32Error(ErrorCode::FormatUnavailable,
+                         "Win32-Pixelformat konnte nicht gesetzt werden");
         error = GetError();
         return;
     }

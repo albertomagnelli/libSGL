@@ -290,6 +290,8 @@ vec3 MoonDisc(vec3 direction)
 //----------------------------------------------------------------------------------
 vec3 StarField(const vec3 direction)
 {
+    if (u_starsStrength <= 0.001) return vec3(0.0);
+
     const vec3 poleAxis = normalize(vec3(0.35, 0.85, 0.25));
     const vec3 rotated = RotationAroundAxis(poleAxis, u_starAngle)*direction;
 
@@ -357,6 +359,15 @@ float CloudDensity(const vec3 position)
     return max(cloud*erosion - detail*0.10, 0.0);
 }
 
+// Grobe Dichte nur fuer die Selbstbeschattung. Die vollen Wolken-Details
+// (Weather-Map, Domain-Warp, Erosion) sind fuer die Lichtproben nicht noetig
+// und kosten pro Probe mehrere 3D-Texturzugriffe.
+float CloudShadowDensity(const vec3 position)
+{
+    const vec3 drift = vec3(u_cloudWind.x, 0.0, u_cloudWind.y)*u_time*0.012;
+    return texture(u_cloudNoise, position/u_cloudScale + drift + vec3(0.0, 0.0, u_time*0.004)).r;
+}
+
 //----------------------------------------------------------------------------------
 // Cloud layer: ray/slab intersection plus a density march with two sun probes per step
 //----------------------------------------------------------------------------------
@@ -397,18 +408,23 @@ vec3 RenderClouds(const vec3 direction, const vec3 skyColor)
 
         if (density > 0.002)
         {
-            // Two density probes towards the sun give a cheap self shadowing
-            const float shadow = CloudDensity(position + u_sunDirection*400.0)*0.6 +
-                                 CloudDensity(position + u_sunDirection*1200.0)*0.4;
-            const float light = exp(-shadow*2.2)*sunUp;
+            // Zwei billige Dichteproben zur Sonne reichen fuer die
+            // Selbstbeschattung. Bei Nacht (sunUp == 0) entfallen sie ganz.
+            float light = 0.0;
+            if (sunUp > 0.001)
+            {
+                const float shadow = CloudShadowDensity(position + u_sunDirection*400.0)*0.6 +
+                                     CloudShadowDensity(position + u_sunDirection*1200.0)*0.4;
+                light = exp(-shadow*2.2)*sunUp;
+            }
 
             // Bases are darker than the tops, the powder term brightens the thin edges
             const float heightFraction = clamp((position.y - base)/CLOUD_THICKNESS, 0.0, 1.0);
             const float heightShade = mix(0.40, 1.20, heightFraction);
 
-            // How thick is the cloud above this sample? Buried bases stay dark, the tops glow
-            const float above = CloudDensity(position + vec3(0.0, 300.0, 0.0));
-            const float occlusion = exp(-above*1.6);
+            // Die aktuelle Dichte ersetzt eine zusaetzliche Probe weiter oben;
+            // dichte Bereiche bleiben dadurch unten dunkel, duenne Raender hell.
+            const float occlusion = exp(-density*1.6);
             const float powder = 1.0 - exp(-density*6.0);
 
             // Forward scattering: the edges facing the sun glow (silver lining)
@@ -464,6 +480,34 @@ void main()
     }
 
     fragColor = vec4(color, 1.0);
+}
+)SKY";
+
+// Skaliert das intern gerenderte Himmelsbild auf das eigentliche Ziel.
+constexpr const char* SkyCopyVertexShader = R"SKY(
+#version 460 core
+
+out vec2 v_uv;
+
+void main()
+{
+    const vec2 position = vec2((gl_VertexID == 1)? 3.0 : -1.0, (gl_VertexID == 2)? 3.0 : -1.0);
+    v_uv = position*0.5 + 0.5;
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+)SKY";
+
+constexpr const char* SkyCopyFragmentShader = R"SKY(
+#version 460 core
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_source;
+
+void main()
+{
+    fragColor = texture(u_source, v_uv);
 }
 )SKY";
 
@@ -608,11 +652,17 @@ SkyDome::SkyDome(SkyDome&& other) noexcept
     : m_config(other.m_config), m_animationTime(other.m_animationTime),
       m_starAngle(other.m_starAngle), m_program(other.m_program),
       m_vertexArray(other.m_vertexArray), m_noiseTexture(other.m_noiseTexture),
-      m_uniforms(other.m_uniforms), m_sunDirection(other.m_sunDirection),
-      m_moonDirection(other.m_moonDirection) {
+      m_copyProgram(other.m_copyProgram), m_copySource(other.m_copySource),
+      m_scaledFramebuffer(other.m_scaledFramebuffer), m_scaledColor(other.m_scaledColor),
+      m_scaledWidth(other.m_scaledWidth), m_scaledHeight(other.m_scaledHeight),
+      m_scaledHdr(other.m_scaledHdr), m_uniforms(other.m_uniforms),
+      m_sunDirection(other.m_sunDirection), m_moonDirection(other.m_moonDirection) {
     other.m_program = 0;
     other.m_vertexArray = 0;
     other.m_noiseTexture = 0;
+    other.m_copyProgram = 0;
+    other.m_scaledFramebuffer = 0;
+    other.m_scaledColor = 0;
 }
 
 SkyDome& SkyDome::operator=(SkyDome&& other) noexcept {
@@ -627,6 +677,13 @@ SkyDome& SkyDome::operator=(SkyDome&& other) noexcept {
     m_program = other.m_program;
     m_vertexArray = other.m_vertexArray;
     m_noiseTexture = other.m_noiseTexture;
+    m_copyProgram = other.m_copyProgram;
+    m_copySource = other.m_copySource;
+    m_scaledFramebuffer = other.m_scaledFramebuffer;
+    m_scaledColor = other.m_scaledColor;
+    m_scaledWidth = other.m_scaledWidth;
+    m_scaledHeight = other.m_scaledHeight;
+    m_scaledHdr = other.m_scaledHdr;
     m_uniforms = other.m_uniforms;
     m_sunDirection = other.m_sunDirection;
     m_moonDirection = other.m_moonDirection;
@@ -634,6 +691,9 @@ SkyDome& SkyDome::operator=(SkyDome&& other) noexcept {
     other.m_program = 0;
     other.m_vertexArray = 0;
     other.m_noiseTexture = 0;
+    other.m_copyProgram = 0;
+    other.m_scaledFramebuffer = 0;
+    other.m_scaledColor = 0;
 
     return *this;
 }
@@ -651,6 +711,7 @@ bool SkyDome::create(const Config& config) {
     m_config = config;
     m_config.noiseSize = std::clamp(config.noiseSize, 16, 128);
     m_config.cloudSteps = std::clamp(config.cloudSteps, 4, 128);
+    m_config.renderScale = std::clamp(config.renderScale, 0.25f, 1.0f);
 
     const GLuint vertex = CompileStage(GL_VERTEX_SHADER, SkyVertexShader);
     const GLuint fragment = CompileStage(GL_FRAGMENT_SHADER, SkyFragmentShader);
@@ -662,6 +723,22 @@ bool SkyDome::create(const Config& config) {
 
     if (m_program == 0)
         return false;
+
+    // Programm zum Hochskalieren des internen Himmelsziels. Schlaegt es fehl,
+    // wird weiter in voller Aufloesung gerendert.
+    const GLuint copyVertex = CompileStage(GL_VERTEX_SHADER, SkyCopyVertexShader);
+    const GLuint copyFragment = CompileStage(GL_FRAGMENT_SHADER, SkyCopyFragmentShader);
+    if ((copyVertex != 0) && (copyFragment != 0)) {
+        m_copyProgram = LinkProgram(copyVertex, copyFragment);
+        if (m_copyProgram != 0) {
+            m_copySource = glGetUniformLocation(m_copyProgram, "u_source");
+        }
+    } else {
+        if (copyVertex != 0)
+            glDeleteShader(copyVertex);
+        if (copyFragment != 0)
+            glDeleteShader(copyFragment);
+    }
 
     m_uniforms.inverseViewProjection = glGetUniformLocation(m_program, "u_invViewProj");
     m_uniforms.cameraPosition = glGetUniformLocation(m_program, "u_cameraPosition");
@@ -709,15 +786,28 @@ void SkyDome::unload() {
     if (GetCurrentWindow() != nullptr) {
         if (m_program != 0)
             glDeleteProgram(m_program);
+        if (m_copyProgram != 0)
+            glDeleteProgram(m_copyProgram);
         if (m_vertexArray != 0)
             glDeleteVertexArrays(1, &m_vertexArray);
         if (m_noiseTexture != 0)
             glDeleteTextures(1, &m_noiseTexture);
+        if (m_scaledFramebuffer != 0)
+            glDeleteFramebuffers(1, &m_scaledFramebuffer);
+        if (m_scaledColor != 0)
+            glDeleteTextures(1, &m_scaledColor);
     }
 
     m_program = 0;
+    m_copyProgram = 0;
+    m_copySource = -1;
     m_vertexArray = 0;
     m_noiseTexture = 0;
+    m_scaledFramebuffer = 0;
+    m_scaledColor = 0;
+    m_scaledWidth = 0;
+    m_scaledHeight = 0;
+    m_scaledHdr = false;
 }
 
 bool SkyDome::isValid() const {
@@ -782,6 +872,14 @@ i32 SkyDome::cloudSteps() const {
     return m_config.cloudSteps;
 }
 
+void SkyDome::setRenderScale(const f32 scale) {
+    m_config.renderScale = std::clamp(scale, 0.25f, 1.0f);
+}
+
+f32 SkyDome::renderScale() const {
+    return m_config.renderScale;
+}
+
 void SkyDome::setStarsStrength(const f32 strength) {
     m_config.starsStrength = std::clamp(strength, 0.0f, 1.0f);
 }
@@ -834,6 +932,57 @@ void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition
     if (!isValid())
         return;
 
+    GLint drawFramebuffer = 0;
+    GLint viewport[4] = {};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+
+    const i32 targetWidth = viewport[2];
+    const i32 targetHeight = viewport[3];
+    bool scaleDown = (m_config.renderScale < 0.999f) && (m_copyProgram != 0) &&
+                     (glCreateFramebuffers != nullptr) &&
+                     (glNamedFramebufferTexture != nullptr) && (targetWidth > 0) &&
+                     (targetHeight > 0);
+
+    if (scaleDown) {
+        const i32 scaledWidth =
+            std::max(1, static_cast<i32>(std::lround(targetWidth * m_config.renderScale)));
+        const i32 scaledHeight =
+            std::max(1, static_cast<i32>(std::lround(targetHeight * m_config.renderScale)));
+
+        if (m_scaledFramebuffer == 0)
+            glCreateFramebuffers(1, &m_scaledFramebuffer);
+
+        if ((m_scaledColor == 0) || (m_scaledWidth != scaledWidth) ||
+            (m_scaledHeight != scaledHeight) || (m_scaledHdr != m_config.hdrOutput)) {
+            if (m_scaledColor == 0)
+                glCreateTextures(GL_TEXTURE_2D, 1, &m_scaledColor);
+
+            glTextureStorage2D(m_scaledColor, 1,
+                               m_config.hdrOutput ? GL_RGBA16F : GL_RGBA8, scaledWidth,
+                               scaledHeight);
+            glTextureParameteri(m_scaledColor, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(m_scaledColor, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(m_scaledColor, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(m_scaledColor, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glNamedFramebufferTexture(m_scaledFramebuffer, GL_COLOR_ATTACHMENT0, m_scaledColor, 0);
+            glNamedFramebufferDrawBuffer(m_scaledFramebuffer, GL_COLOR_ATTACHMENT0);
+
+            m_scaledWidth = scaledWidth;
+            m_scaledHeight = scaledHeight;
+            m_scaledHdr = m_config.hdrOutput;
+        }
+
+        if (glCheckNamedFramebufferStatus != nullptr &&
+            glCheckNamedFramebufferStatus(m_scaledFramebuffer, GL_FRAMEBUFFER) !=
+                GL_FRAMEBUFFER_COMPLETE) {
+            scaleDown = false;
+        } else {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_scaledFramebuffer);
+            glViewport(0, 0, scaledWidth, scaledHeight);
+        }
+    }
+
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
@@ -872,6 +1021,19 @@ void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition
 
     glBindVertexArray(m_vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    if (scaleDown) {
+        // Zurueck in das eigentliche Ziel und das kleinere Himmelsbild
+        // bilinear hochskalieren.
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFramebuffer));
+        glViewport(viewport[0], viewport[1], targetWidth, targetHeight);
+
+        glUseProgram(m_copyProgram);
+        glBindTextureUnit(0, m_scaledColor);
+        glUniform1i(m_copySource, 0);
+        glBindVertexArray(m_vertexArray);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
 
     // Programm vor der VAO loesen, damit das Umschalten der Attributbelegung
     // keine Shader-Neukompilierung ausloest.

@@ -43,6 +43,10 @@ public:
         f32 cloudScale{1500.0f};       // Wolkengroesse in Welteinheiten
         vec2 cloudWind{0.35f, -0.22f}; // Zugrichtung und Geschwindigkeit
         i32 cloudSteps{22};            // Raymarching-Schritte durch die Schicht
+        // Aufloesung des Himmels relativ zum Ziel (0.25..1.0). Werte < 1
+        // rendern in ein kleineres Zwischenziel und skalieren hoch; das spart
+        // bei den volumetrischen Wolken viel Fragmentarbeit.
+        f32 renderScale{1.0f};
 
         bool clouds{true};
         bool stars{true};
@@ -88,6 +92,9 @@ public:
     void setCloudSteps(i32 steps);
     [[nodiscard]] i32 cloudSteps() const;
 
+    void setRenderScale(f32 scale);
+    [[nodiscard]] f32 renderScale() const;
+
     void setStarsStrength(f32 strength);
     [[nodiscard]] f32 starsStrength() const;
 
@@ -118,6 +125,15 @@ private:
     u32 m_program{0};
     u32 m_vertexArray{0};
     u32 m_noiseTexture{0};
+    u32 m_copyProgram{0};
+    i32 m_copySource{-1};
+
+    // Zwischenziel fuer renderScale < 1. draw() ist const, deshalb mutable.
+    mutable u32 m_scaledFramebuffer{0};
+    mutable u32 m_scaledColor{0};
+    mutable i32 m_scaledWidth{0};
+    mutable i32 m_scaledHeight{0};
+    mutable bool m_scaledHdr{false};
 
     struct Uniforms {
         i32 inverseViewProjection{-1};

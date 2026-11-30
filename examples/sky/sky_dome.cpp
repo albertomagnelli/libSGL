@@ -7,6 +7,7 @@
 //
 //   ./sgl_example_sky_dome
 //   ./sgl_example_sky_dome --frame /tmp/sky_dome.png
+//   ./sgl_example_sky_dome --cloud-steps 16 --render-scale 0.5
 //
 //   + / - : Tageszeit
 //   C     : Wolken an/aus
@@ -124,6 +125,8 @@ auto main(int argc, char** argv) -> i32 {
     SampleCount msaa = SampleCount::Four;
     bool deferred = false;
     f32 startTime = 16.8f;
+    i32 cloudSteps = 24;
+    f32 renderScale = 0.5f;
     for (i32 i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
@@ -133,6 +136,10 @@ auto main(int argc, char** argv) -> i32 {
             deferred = true;
         } else if (std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
             startTime = static_cast<f32>(std::atof(argv[++i]));
+        } else if (std::strcmp(argv[i], "--cloud-steps") == 0 && i + 1 < argc) {
+            cloudSteps = std::clamp(std::atoi(argv[++i]), 4, 128);
+        } else if (std::strcmp(argv[i], "--render-scale") == 0 && i + 1 < argc) {
+            renderScale = std::clamp(static_cast<f32>(std::atof(argv[++i])), 0.25f, 1.0f);
         }
     }
 
@@ -162,10 +169,13 @@ auto main(int argc, char** argv) -> i32 {
     SkyDome::Config config;
     config.timeOfDay = std::clamp(startTime, 0.0f, 24.0f);
     config.noiseSize = 64;
-    config.cloudSteps = 48;
+    config.cloudSteps = cloudSteps;
     config.cloudScale = 2200.0f;
     config.cloudCoverage = 0.5f;
     config.hdrOutput = true;
+    // Volumetrische Wolken sind teuer; halbe Aufloesung mit bilinearem
+    // Hochskalieren ist deutlich schneller und bei Wolken kaum sichtbar.
+    config.renderScale = renderScale;
     if (!sky.create(config)) {
         std::fprintf(stderr, "SkyDome konnte nicht erzeugt werden.\n");
         return 1;
