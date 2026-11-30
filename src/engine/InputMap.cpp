@@ -166,6 +166,35 @@ bool InputMap::down(const std::string_view action) const {
     return false;
 }
 
+bool InputMap::pressedOnce(const std::string_view action) {
+    if (!pressed(action)) return false;
+    const std::string key(action);
+    if (m_consumed.contains(key)) return false;
+    m_consumed.insert(key);
+    return true;
+}
+
+f32 InputMap::heldTime(const std::string_view action) const {
+    const auto found = m_heldSince.find(std::string(action));
+    if (found == m_heldSince.end()) return 0.0f;
+    const auto elapsed = std::chrono::steady_clock::now() - found->second;
+    return std::chrono::duration<f32>(elapsed).count();
+}
+
+void InputMap::refreshActionStates() {
+    for (const auto& [name, bindings] : m_bindings) {
+        (void)bindings;
+        if (down(name)) {
+            if (!m_heldSince.contains(name)) {
+                m_heldSince.emplace(name, std::chrono::steady_clock::now());
+            }
+        } else {
+            m_heldSince.erase(name);
+            m_consumed.erase(name);
+        }
+    }
+}
+
 bool InputMap::released(const std::string_view action) const {
     const ActionBindings* bindings = find(action);
     if (bindings == nullptr) return false;
@@ -214,6 +243,17 @@ void InputMap::update() {
     } else {
         m_state = g_inputStats;
     }
+    refreshActionStates();
+}
+
+void InputMap::update(const Window& window) {
+    m_state = window.getInputState();
+    refreshActionStates();
+}
+
+void InputMap::update(const InputState& state) {
+    m_state = state;
+    refreshActionStates();
 }
 
 }  // namespace sgl::engine

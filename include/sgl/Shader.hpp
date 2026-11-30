@@ -71,6 +71,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -220,6 +221,21 @@ public:
     // Fertig vorbereitete Stufen (Mehrfachstufen-Dateien, eigene Loader).
     [[nodiscard]] static Shader FromSources(std::vector<StageSource> stages,
                               ShaderSourceOptions options = {});
+
+    // expected-Varianten (Konvention 0.2). Die From*-Methoden bleiben als
+    // Exception-Wrapper erhalten.
+    [[nodiscard]] static std::expected<Shader, ShaderError>
+    TryFromFile(const std::filesystem::path& file, ShaderSourceOptions options = {});
+    [[nodiscard]] static std::expected<Shader, ShaderError>
+    TryFromFiles(std::initializer_list<std::filesystem::path> files,
+                 ShaderSourceOptions options = {});
+    [[nodiscard]] static std::expected<Shader, ShaderError>
+    TryFromSource(std::string_view source, ShaderSourceOptions options = {});
+    [[nodiscard]] static std::expected<Shader, ShaderError>
+    TryFromSource(ShaderStage stage, std::string_view source,
+                  ShaderSourceOptions options = {});
+    [[nodiscard]] static std::expected<Shader, ShaderError>
+    TryFromSources(std::vector<StageSource> stages, ShaderSourceOptions options = {});
 
     // Liest alle Stufen erneut ein (Hot-Reload). Schlägt der Neuaufbau fehl,
     // bleibt das bisherige Programm unverändert und getLastError() beschreibt den

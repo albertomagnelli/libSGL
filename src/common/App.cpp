@@ -6,6 +6,7 @@
 #include <sgl/Init.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/engine/FrameGraph.hpp>
+#include <sgl/engine/InputMap.hpp>
 #include <sgl/engine/System.hpp>
 #include <sgl/scene/Scene.hpp>
 
@@ -28,6 +29,19 @@ std::expected<std::unique_ptr<App>, Error> App::Create(const Config& config) {
     return std::make_unique<App>(std::move(*window), config);
 }
 
+std::expected<std::unique_ptr<App>, Error> App::Create(const Config& config,
+                                                       Callbacks callbacks) {
+    auto app = Create(config);
+    if (!app) return app;
+
+    (*app)->onEnter = std::move(callbacks.onEnter);
+    (*app)->onExit = std::move(callbacks.onExit);
+    (*app)->onFixedUpdate = std::move(callbacks.onFixedUpdate);
+    (*app)->onUpdate = std::move(callbacks.onUpdate);
+    (*app)->onRender = std::move(callbacks.onRender);
+    return app;
+}
+
 App::App(std::unique_ptr<Window> window) noexcept : App(std::move(window), Config{}) {}
 
 App::App(std::unique_ptr<Window> window, const Config& config) noexcept
@@ -42,6 +56,7 @@ App::App(std::unique_ptr<Window> window, const Config& config) noexcept
             m_scene = std::make_unique<scene::Scene>("Scene");
             m_scheduler = std::make_unique<engine::SystemScheduler>();
             m_frameGraph = std::make_unique<engine::FrameGraph>();
+            m_inputMap = std::make_unique<engine::InputMap>();
         } catch (...) {
             SLOGE << "App: Scene/Scheduler konnte nicht angelegt werden";
             m_exitRequested = true;
@@ -76,6 +91,7 @@ void App::run(AppState& state) {
         PollEvents();
         if (m_exitRequested || m_window->isCloseRequested())
             break;
+        if (m_inputMap != nullptr) m_inputMap->update(*m_window);
 
         const f64 now = GetTime();
         f64 delta = now - lastTime;
@@ -121,21 +137,59 @@ void App::run(AppState& state) {
         if (m_exitRequested || m_window->isCloseRequested())
             break;
 
-        state.onRender(*this);
-        if (m_exitRequested || m_window->isCloseRequested())
-            break;
-
-        if (m_scheduler && m_scene && m_frameGraph) {
+        const bool sceneFrame = m_config.useScene && m_config.autoRender && m_scene &&
+                                m_scheduler && m_frameGraph;
+        if (sceneFrame) {
+            const ivec2 framebuffer = m_window->getFramebufferSize();
+            m_frameGraph->setViewport(vec2(static_cast<f32>(framebuffer.x),
+                                           static_cast<f32>(framebuffer.y)));
             m_frameGraph->beginFrame(Render3dSettings{});
+        }
+
+        state.onRender(*this);
+
+        if (sceneFrame) {
             m_scheduler->render(*m_scene, *m_frameGraph);
             m_frameGraph->endFrame();
         }
+        if (m_exitRequested || m_window->isCloseRequested())
+            break;
 
         m_window->swapBuffers();
         ++m_timing.frameCount;
     }
 
     state.onExit(*this);
+}
+
+void App::run() {
+    class LambdaState final : public AppState {
+    public:
+        void onEnter(App& app) override {
+            if (app.onEnter) app.onEnter(app);
+        }
+        void onExit(App& app) override {
+            if (app.onExit) app.onExit(app);
+        }
+        void onFixedUpdate(App& app, const f32 dt) override {
+            if (app.onFixedUpdate && app.getScene() != nullptr) {
+                app.onFixedUpdate(*app.getScene(), dt);
+            }
+        }
+        void onUpdate(App& app, const f32 dt) override {
+            if (app.onUpdate && app.getScene() != nullptr) {
+                app.onUpdate(*app.getScene(), dt);
+            }
+        }
+        void onRender(App& app) override {
+            if (app.onRender && app.getScene() != nullptr && app.getFrameGraph() != nullptr) {
+                app.onRender(*app.getScene(), *app.getFrameGraph());
+            }
+        }
+    };
+
+    LambdaState state;
+    run(state);
 }
 
 } // namespace sgl

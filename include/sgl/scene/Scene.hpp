@@ -18,6 +18,7 @@
 #include "sgl/ecs/Components.hpp"
 #include "sgl/ecs/Registry.hpp"
 #include "sgl/ecs/TransformSystem.hpp"
+#include "sgl/EventBus.hpp"
 
 namespace sgl::scene {
 
@@ -40,6 +41,7 @@ public:
 
     Registry    registry;
     std::string name;
+    EventBus    events;
 
     // Legt eine Entity an; Name/Tag werden nur gesetzt, wenn nicht leer.
     Entity createEntity(std::string entityName = {}, std::string tag = {});
@@ -56,6 +58,28 @@ public:
 
     [[nodiscard]] Entity findByName(std::string_view entityName) const;
     [[nodiscard]] std::vector<Entity> findByTag(std::string_view tag) const;
+
+    class EntityBuilder {
+    public:
+        EntityBuilder(Scene& scene, const Entity entity) : m_scene(&scene), m_entity(entity) {}
+
+        template <class C, class... Args>
+        EntityBuilder& add(Args&&... args) {
+            m_scene->registry.emplace<C>(m_entity, std::forward<Args>(args)...);
+            return *this;
+        }
+
+        [[nodiscard]] Entity get() const noexcept { return m_entity; }
+        operator Entity() const noexcept { return m_entity; }
+
+    private:
+        Scene* m_scene{nullptr};
+        Entity m_entity{kNullEntity};
+    };
+
+    [[nodiscard]] EntityBuilder entity(std::string entityName = {}, std::string tag = {}) {
+        return EntityBuilder(*this, createEntity(std::move(entityName), std::move(tag)));
+    }
 
     // JSON-Format:
     // { "name": "...", "entities": [

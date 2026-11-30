@@ -8,6 +8,8 @@
 // Kamera und Lichter werden aus Camera-/Light-Components aufgebaut.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <unordered_map>
+
 #include "sgl/engine/FrameGraph.hpp"
 #include "sgl/engine/RenderComponents.hpp"
 #include "sgl/engine/System.hpp"
@@ -22,9 +24,14 @@ public:
     [[nodiscard]] const Render3dSettings& getSettings() const noexcept { return m_settings; }
     [[nodiscard]] const Batch3d& getBatch3d() const noexcept { return m_batch3d; }
     [[nodiscard]] const Batch2d& getBatch2d() const noexcept { return m_batch2d; }
+    [[nodiscard]] const mat3& getView2d() const noexcept { return m_view2d; }
+
+    // Teilt Texturen pro Image-Objekt. Das Image muss den Cache ueberleben.
+    [[nodiscard]] std::shared_ptr<Texture2d> getOrCreateTexture(const Image& image);
+    void clearTextureCache() noexcept { m_textureCache.clear(); }
 
 private:
-    void collectCameras(const scene::Scene& scene);
+    void collectCameras(const scene::Scene& scene, vec2 viewport);
     void collectLights(const scene::Scene& scene);
     void collectMeshes(scene::Scene& scene);
     void collectSprites(scene::Scene& scene);
@@ -34,6 +41,7 @@ private:
     Batch3d          m_batch3d;
     Batch2d          m_batch2d;
     mat3             m_view2d{1.0f};
+    std::unordered_map<const Image*, std::shared_ptr<Texture2d>> m_textureCache;
 };
 
 }  // namespace sgl::engine

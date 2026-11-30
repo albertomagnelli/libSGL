@@ -246,7 +246,7 @@ void main() {
 
 // ─── Zeichnen ───────────────────────────────────────────────────────────────
 
-struct Scene {
+struct TextScene {
     GLuint vao{0};
     GLuint vbo{0};
     GLuint ebo{0};
@@ -256,7 +256,7 @@ struct Scene {
     GLuint emptyVao{0};
 };
 
-void UploadGeometry(Scene& scene, const TextGeometry& geometry) {
+void UploadGeometry(TextScene& scene, const TextGeometry& geometry) {
     glCreateVertexArrays(1, &scene.vao);
     glCreateBuffers(1, &scene.vbo);
     glCreateBuffers(1, &scene.ebo);
@@ -300,7 +300,7 @@ void UploadGeometry(Scene& scene, const TextGeometry& geometry) {
 
 // designWidth/Height: Koordinatenraum der Geometrie; viewportWidth/Height: Ziel
 // im Framebuffer (so wird auf HiDPI proportional skaliert)
-void DrawScene(Scene& scene, i32 designWidth, i32 designHeight, i32 viewportWidth,
+void DrawScene(TextScene& scene, i32 designWidth, i32 designHeight, i32 viewportWidth,
                i32 viewportHeight, f32 time) {
     glViewport(0, 0, viewportWidth, viewportHeight);
     glDisable(GL_DEPTH_TEST);
@@ -374,7 +374,7 @@ bool RenderFrameToFile(const std::string& file, i32 width, i32 height, f32 time)
     glNamedFramebufferDrawBuffer(framebuffer, GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
 
-    Scene scene;
+    TextScene scene;
     scene.textShader = Shader::FromSource(kTextShader);
     scene.backdropShader = Shader::FromSource(kBackdropShader);
 
@@ -464,7 +464,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    Scene scene;
+    TextScene scene;
     scene.textShader = Shader::FromSource(kTextShader);
     scene.backdropShader = Shader::FromSource(kBackdropShader);
 

@@ -710,6 +710,63 @@ std::string ShortLabel(const std::vector<StageSource>& stages) {
 
 // ─── Erzeugen ───────────────────────────────────────────────────────────────
 
+std::expected<Shader, ShaderError>
+Shader::TryFromFile(const std::filesystem::path& file, ShaderSourceOptions options) {
+    try {
+        return FromFile(file, std::move(options));
+    } catch (const ShaderError& error) {
+        return std::unexpected(error);
+    } catch (const std::exception& error) {
+        return std::unexpected(ShaderError(error.what()));
+    }
+}
+
+std::expected<Shader, ShaderError>
+Shader::TryFromFiles(std::initializer_list<std::filesystem::path> files,
+                     ShaderSourceOptions options) {
+    try {
+        return FromFiles(files, std::move(options));
+    } catch (const ShaderError& error) {
+        return std::unexpected(error);
+    } catch (const std::exception& error) {
+        return std::unexpected(ShaderError(error.what()));
+    }
+}
+
+std::expected<Shader, ShaderError>
+Shader::TryFromSource(const std::string_view source, ShaderSourceOptions options) {
+    try {
+        return FromSource(source, std::move(options));
+    } catch (const ShaderError& error) {
+        return std::unexpected(error);
+    } catch (const std::exception& error) {
+        return std::unexpected(ShaderError(error.what()));
+    }
+}
+
+std::expected<Shader, ShaderError>
+Shader::TryFromSource(const ShaderStage stage, const std::string_view source,
+                      ShaderSourceOptions options) {
+    try {
+        return FromSource(stage, source, std::move(options));
+    } catch (const ShaderError& error) {
+        return std::unexpected(error);
+    } catch (const std::exception& error) {
+        return std::unexpected(ShaderError(error.what()));
+    }
+}
+
+std::expected<Shader, ShaderError>
+Shader::TryFromSources(std::vector<StageSource> stages, ShaderSourceOptions options) {
+    try {
+        return FromSources(std::move(stages), std::move(options));
+    } catch (const ShaderError& error) {
+        return std::unexpected(error);
+    } catch (const std::exception& error) {
+        return std::unexpected(ShaderError(error.what()));
+    }
+}
+
 Shader Shader::FromFile(const std::filesystem::path& file, ShaderSourceOptions options) {
     return FromFiles({file}, std::move(options));
 }

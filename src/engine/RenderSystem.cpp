@@ -32,7 +32,7 @@ vec2 ViewportSize() {
 
 }  // namespace
 
-void RenderSystem::collectCameras(const scene::Scene& scene) {
+void RenderSystem::collectCameras(const scene::Scene& scene, const vec2 viewport) {
     m_settings.camera = Camera3d{};
 
     if (const Camera* camera = FindPrimaryCamera(scene, true)) {
@@ -41,7 +41,10 @@ void RenderSystem::collectCameras(const scene::Scene& scene) {
 
     m_view2d = mat3(1.0f);
     if (const Camera* camera = FindPrimaryCamera(scene, false)) {
-        m_view2d = camera->camera2d.viewMatrix(ViewportSize());
+        if (!camera->pixelSpace) {
+            m_view2d = camera->camera2d.viewMatrix(
+                viewport.x > 0.0f && viewport.y > 0.0f ? viewport : ViewportSize());
+        }
     }
 }
 
@@ -161,10 +164,19 @@ void RenderSystem::collectText(scene::Scene& scene) {
     }
 }
 
+std::shared_ptr<Texture2d> RenderSystem::getOrCreateTexture(const Image& image) {
+    const auto found = m_textureCache.find(&image);
+    if (found != m_textureCache.end()) return found->second;
+
+    auto texture = std::make_shared<Texture2d>(Texture2d::FromImage(image));
+    m_textureCache.emplace(&image, texture);
+    return texture;
+}
+
 void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
     ecs::TransformSystem::update(scene.registry);
 
-    collectCameras(scene);
+    collectCameras(scene, graph.getViewport());
     collectLights(scene);
     collectMeshes(scene);
     collectSprites(scene);

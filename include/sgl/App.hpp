@@ -23,6 +23,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <expected>
+#include <functional>
 #include <memory>
 
 #include "Error.hpp"
@@ -39,6 +40,7 @@ class Scene;
 
 namespace engine {
 class FrameGraph;
+class InputMap;
 class SystemScheduler;
 }
 
@@ -84,11 +86,24 @@ public:
         // im Fixed-/Variable-/Render-Schritt auf. Bestehende AppState-Nutzer
         // bleiben unberuehrt.
         bool useScene{false};
+        // false: der Nutzer rendert selbst (z. B. eigenes Begin/EndFrame im
+        // onRender-Callback); true: App treibt FrameGraph + Scheduler.
+        bool autoRender{true};
+    };
+
+    struct Callbacks {
+        std::function<void(App&)> onEnter;
+        std::function<void(App&)> onExit;
+        std::function<void(scene::Scene&, f32)> onFixedUpdate;
+        std::function<void(scene::Scene&, f32)> onUpdate;
+        std::function<void(scene::Scene&, engine::FrameGraph&)> onRender;
     };
 
     // Erstellt App + Fenster (InitWindow ist in App::Create enthalten).
     [[nodiscard]] static std::expected<std::unique_ptr<App>, Error> Create();
     [[nodiscard]] static std::expected<std::unique_ptr<App>, Error> Create(const Config& config);
+    [[nodiscard]] static std::expected<std::unique_ptr<App>, Error>
+    Create(const Config& config, Callbacks callbacks);
 
     explicit App(std::unique_ptr<Window> window) noexcept;
     App(std::unique_ptr<Window> window, const Config& config) noexcept;
@@ -112,6 +127,14 @@ public:
     [[nodiscard]] const engine::SystemScheduler* getScheduler() const noexcept {
         return m_scheduler.get();
     }
+    [[nodiscard]] engine::FrameGraph* getFrameGraph() noexcept { return m_frameGraph.get(); }
+    [[nodiscard]] const engine::FrameGraph* getFrameGraph() const noexcept {
+        return m_frameGraph.get();
+    }
+    [[nodiscard]] engine::InputMap* getInputMap() noexcept { return m_inputMap.get(); }
+    [[nodiscard]] const engine::InputMap* getInputMap() const noexcept {
+        return m_inputMap.get();
+    }
 
     // Beendet die Schleife nach dem aktuellen Schritt. Setzt zusätzlich das
     // Close-Flag des Fensters.
@@ -122,12 +145,23 @@ public:
     // onExit immer auf, auch bei sofortigem Abbruch durch das Fenster.
     void run(AppState& state);
 
+    // Lambda-Variante ohne AppState-Unterklasse. Benoetigt useScene=true.
+    void run();
+
+    // Callback-Mitglieder fuer run(). Werden nur gesetzt, wenn benoetigt.
+    std::function<void(App&)> onEnter;
+    std::function<void(App&)> onExit;
+    std::function<void(scene::Scene&, f32)> onFixedUpdate;
+    std::function<void(scene::Scene&, f32)> onUpdate;
+    std::function<void(scene::Scene&, engine::FrameGraph&)> onRender;
+
 private:
     Config m_config;
     std::unique_ptr<Window> m_window;
     std::unique_ptr<scene::Scene> m_scene;
     std::unique_ptr<engine::SystemScheduler> m_scheduler;
     std::unique_ptr<engine::FrameGraph> m_frameGraph;
+    std::unique_ptr<engine::InputMap> m_inputMap;
     FrameTiming m_timing{};
     bool m_exitRequested{false};
 };

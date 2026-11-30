@@ -8,6 +8,8 @@
 
 #include <sgl/GL.hpp>
 #include <sgl/Shader.hpp>
+#include <sgl/engine/RenderComponents.hpp>
+#include <sgl/engine/RenderSystem.hpp>
 #include <sgl/Texture.hpp>
 #include <sgl/sgl.hpp>
 
@@ -1372,4 +1374,58 @@ TEST_CASE("Render2d wendet eine 2D-Transformation an", "[gl][transform]") {
 
         REQUIRE(readScreenPixel(12, 28)[0] > 200);
     }
+}
+
+TEST_CASE("Shader::TryFromSource liefert expected statt Exception", "[gl][shader][expected]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    const std::string valid = R"(
+#pragma stage vertex
+layout(location = 0) in vec3 aPosition;
+void main() { gl_Position = vec4(aPosition, 1.0); }
+#pragma stage fragment
+layout(location = 0) out vec4 fragColor;
+void main() { fragColor = vec4(1.0); }
+)";
+
+    const auto shader = Shader::TryFromSource(valid);
+    REQUIRE(shader.has_value());
+    REQUIRE(shader->isValid());
+
+    const auto invalid = Shader::TryFromSource(
+        "#pragma stage fragment\nvoid main() { das ist kein glsl; }\n");
+    REQUIRE_FALSE(invalid.has_value());
+    REQUIRE_FALSE(std::string_view(invalid.error().what()).empty());
+}
+
+TEST_CASE("SpriteRenderer::fromImage und RenderSystem-Texturcache", "[gl][render2d][cache]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    GlTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    Image image(2, 2, ImageFormat::Rgba);
+    image.fill(std::array<u8, 4>{10, 20, 30, 255});
+
+    const engine::SpriteRenderer sprite = engine::SpriteRenderer::fromImage(image);
+    REQUIRE(sprite.texture != nullptr);
+    REQUIRE(sprite.texture->isValid());
+
+    engine::RenderSystem system;
+    const auto first = system.getOrCreateTexture(image);
+    const auto second = system.getOrCreateTexture(image);
+    REQUIRE(first != nullptr);
+    REQUIRE(first == second);
+    REQUIRE(first->isValid());
 }

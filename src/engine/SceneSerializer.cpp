@@ -738,6 +738,7 @@ std::expected<void, std::string> SceneSerializer::fromJson(scene::Scene& scene,
     }
 
     ecs::TransformSystem::update(scene.registry);
+    scene.events.emit(SceneLoaded{&scene});
     return {};
 }
 

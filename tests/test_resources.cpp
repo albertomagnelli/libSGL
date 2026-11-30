@@ -169,3 +169,19 @@ TEST_CASE("ResourceManager loest relative Pfade gegen den Root auf", "[resources
 
     std::filesystem::remove_all(directory);
 }
+
+TEST_CASE("ResourceManager::load<T> dispatcht auf die typisierten Caches", "[resources][generic]") {
+    const std::filesystem::path directory = PrepareDirectory();
+    const std::filesystem::path imagePath = WriteImage(directory / "generic.png", 80);
+
+    ResourceManager manager;
+    const auto image = manager.load<Image>(imagePath);
+    REQUIRE(image.has_value());
+    REQUIRE((*image).isValid());
+    REQUIRE(manager.images().size() == 1);
+
+    const auto missing = manager.load<Image>(directory / "missing.png");
+    REQUIRE_FALSE(missing.has_value());
+
+    std::filesystem::remove_all(directory);
+}

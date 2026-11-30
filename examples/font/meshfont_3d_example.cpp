@@ -272,7 +272,7 @@ GpuMesh Upload(const Mesh& mesh) {
     return gpu;
 }
 
-struct Scene {
+struct TextScene {
     GpuMesh text;
     GpuMesh floor;
     Shader textShader;
@@ -281,7 +281,7 @@ struct Scene {
     vec2 textExtent{1000.0f, 200.0f};
 };
 
-void DrawScene(Scene& scene, i32 width, i32 height, f32 time, bool wireframe) {
+void DrawScene(TextScene& scene, i32 width, i32 height, f32 time, bool wireframe) {
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
     glClearColor(0.04f, 0.05f, 0.08f, 1.0f);
@@ -375,7 +375,7 @@ bool RenderFrameToFile(const std::string& file, i32 width, i32 height, f32 time)
     }
     const Font3d font = Font3d::FromFile(fontFile);
 
-    Scene scene;
+    TextScene scene;
     scene.textShader = Shader::FromSource(kTextShader);
     scene.floorShader = Shader::FromSource(kFloorShader);
 
@@ -434,7 +434,7 @@ int main(int argc, char** argv) {
     }
     const Font3d font = Font3d::FromFile(fontFile);
 
-    Scene scene;
+    TextScene scene;
     scene.textShader = Shader::FromSource(kTextShader);
     scene.floorShader = Shader::FromSource(kFloorShader);
 

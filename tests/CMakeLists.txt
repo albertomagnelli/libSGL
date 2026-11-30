@@ -54,6 +54,7 @@ add_executable(sgl_tests
     test_scene_serialize.cpp
     test_shader_cache.cpp
     test_model_arena.cpp
+    test_events.cpp
 )
 
 target_link_libraries(sgl_tests PRIVATE sgl::sgl sgl_catch2)

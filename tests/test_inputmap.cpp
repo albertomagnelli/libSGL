@@ -1,5 +1,8 @@
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
+#include <thread>
+
 #include <sgl/engine/InputMap.hpp>
 
 using namespace sgl;
@@ -123,9 +126,40 @@ TEST_CASE("InputMap update() liest ohne Fenster den globalen Fallback", "[engine
 
     InputMap map;
     map.bind("interact", Key::E);
-    map.update();
+    map.update(g_inputStats);
     REQUIRE(map.pressed("interact"));
 
     g_inputStats = savedState;
     g_actualWindow = savedWindow;
+}
+
+TEST_CASE("InputMap bietet released, pressedOnce und heldTime", "[engine][inputmap]") {
+    InputMap map;
+    map.bind("jump", Key::Space);
+
+    InputState state;
+    state.keyDown[KeyIndex(Key::Space)] = true;
+    state.keyPrevious[KeyIndex(Key::Space)] = false;
+    map.update(state);
+
+    REQUIRE(map.pressedOnce("jump"));
+    REQUIRE_FALSE(map.pressedOnce("jump"));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    REQUIRE(map.heldTime("jump") > 0.0f);
+
+    state.keyPrevious[KeyIndex(Key::Space)] = true;
+    map.update(state);
+    REQUIRE_FALSE(map.pressed("jump"));
+    REQUIRE(map.down("jump"));
+
+    state.keyDown[KeyIndex(Key::Space)] = false;
+    map.update(state);
+    REQUIRE(map.released("jump"));
+    REQUIRE(map.heldTime("jump") == 0.0f);
+
+    state.keyDown[KeyIndex(Key::Space)] = true;
+    state.keyPrevious[KeyIndex(Key::Space)] = false;
+    map.update(state);
+    REQUIRE(map.pressedOnce("jump"));
 }

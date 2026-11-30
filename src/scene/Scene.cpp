@@ -319,6 +319,7 @@ std::expected<void, std::string> Scene::loadFromJson(const std::filesystem::path
     }
 
     ecs::TransformSystem::update(registry);
+    events.emit(SceneLoaded{this});
     return {};
 }
 

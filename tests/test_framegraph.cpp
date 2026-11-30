@@ -49,3 +49,9 @@ TEST_CASE("FrameGraph haelt Post-Processing-Einstellungen", "[engine][framegraph
     REQUIRE_FALSE(graph.isPostProcessEnabled());
     REQUIRE_FALSE(graph.getSettings().usePostProcess);
 }
+
+TEST_CASE("FrameGraph speichert die Viewportgroesse", "[engine][framegraph][viewport]") {
+    engine::FrameGraph graph;
+    graph.setViewport(vec2(1280.0f, 720.0f));
+    REQUIRE(graph.getViewport() == vec2(1280.0f, 720.0f));
+}

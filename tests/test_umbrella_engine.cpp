@@ -16,3 +16,10 @@ TEST_CASE("engine.hpp stellt ECS, Scene und Systeme bereit", "[umbrella][engine]
     engine::SystemScheduler scheduler;
     REQUIRE(scheduler.isEmpty());
 }
+
+TEST_CASE("engine.hpp bietet Kurzaliase fuer ECS und Scene", "[umbrella][engine][aliases]") {
+    Scene scene("Alias");
+    const Entity entity = scene.entity("Hero").add<Transform>().get();
+    REQUIRE(scene.registry.alive(entity));
+    REQUIRE(scene.registry.has<Transform>(entity));
+}

@@ -26,6 +26,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -442,6 +443,33 @@ public:
     loadShader(const std::filesystem::path& path);
     [[nodiscard]] std::expected<ResourceHandle<Shader>, ResourceError>
     loadShader(const ResourceId id, const std::filesystem::path& path);
+
+    // Generische Frontdoor; die typisierten Methoden bleiben als Wrapper.
+    template <class T>
+    [[nodiscard]] std::expected<ResourceHandle<T>, ResourceError>
+    load(const std::filesystem::path& path) {
+        if constexpr (std::is_same_v<T, Image>) return loadImage(path);
+        else if constexpr (std::is_same_v<T, Model>) return loadModel(path);
+        else if constexpr (std::is_same_v<T, Font>) return loadFont(path);
+        else if constexpr (std::is_same_v<T, Font2d>) return loadFont2d(path);
+        else if constexpr (std::is_same_v<T, Font3d>) return loadFont3d(path);
+        else if constexpr (std::is_same_v<T, Sound>) return loadSound(path);
+        else if constexpr (std::is_same_v<T, Shader>) return loadShader(path);
+        else static_assert(!sizeof(T), "ResourceManager::load<T>: nicht unterstuetzter Typ");
+    }
+
+    template <class T>
+    [[nodiscard]] std::expected<ResourceHandle<T>, ResourceError>
+    load(const ResourceId id, const std::filesystem::path& path) {
+        if constexpr (std::is_same_v<T, Image>) return loadImage(id, path);
+        else if constexpr (std::is_same_v<T, Model>) return loadModel(id, path);
+        else if constexpr (std::is_same_v<T, Font>) return loadFont(id, path);
+        else if constexpr (std::is_same_v<T, Font2d>) return loadFont2d(id, path);
+        else if constexpr (std::is_same_v<T, Font3d>) return loadFont3d(id, path);
+        else if constexpr (std::is_same_v<T, Sound>) return loadSound(id, path);
+        else if constexpr (std::is_same_v<T, Shader>) return loadShader(id, path);
+        else static_assert(!sizeof(T), "ResourceManager::load<T>: nicht unterstuetzter Typ");
+    }
 
     // Prüft alle Caches auf geänderte Datei-Timestamps und lädt sie neu.
     [[nodiscard]] u32 reloadChanged();

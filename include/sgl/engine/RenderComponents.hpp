@@ -31,6 +31,15 @@ struct SpriteRenderer {
     bool visible{true};
     i32  sortingOrder{0};
     std::string texturePath;   // optional, fuer Serialisierung
+
+    // Bequemer Weg: erzeugt eine GPU-Textur aus einem CPU-Bild.
+    // Benoetigt einen aktiven OpenGL-Kontext.
+    static SpriteRenderer fromImage(const Image& image, Color tint = WHITE) {
+        SpriteRenderer sprite;
+        sprite.texture = std::make_shared<Texture2d>(Texture2d::FromImage(image));
+        sprite.tint = tint;
+        return sprite;
+    }
 };
 
 struct MeshRenderer {
@@ -47,6 +56,9 @@ struct Camera {
     Camera2d camera2d{};
     bool is3d{true};
     bool primary{true};
+    // 2D: true = Weltkoordinaten sind Fensterpixel (Identity-View).
+    // false = Camera2d::viewMatrix wird verwendet.
+    bool pixelSpace{true};
 };
 
 struct Light {

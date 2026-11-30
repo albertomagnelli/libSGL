@@ -20,6 +20,7 @@
 #include "sgl/scene/Scene.hpp"
 
 #include "sgl/engine/Animator.hpp"
+#include "sgl/engine/EventBus.hpp"
 #include "sgl/engine/Atlas.hpp"
 #include "sgl/engine/AudioSystem.hpp"
 #include "sgl/engine/FrameGraph.hpp"
@@ -35,3 +36,13 @@
 #include "sgl/engine/System.hpp"
 #include "sgl/engine/TilemapCollider.hpp"
 #include "sgl/engine/UiSystem.hpp"
+
+// Kurzaliase fuer den taeglichen Spielcode. Engine-Komponenten bleiben in
+// sgl::engine, weil dort Camera/Light mit bestehenden Typen kollidieren koennten.
+namespace sgl {
+using ecs::Entity;
+using ecs::Name;
+using ecs::Tag;
+using ecs::Transform;
+using scene::Scene;
+}  // namespace sgl

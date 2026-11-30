@@ -83,3 +83,20 @@ TEST_CASE("RenderSystem nutzt die erste Kamera als Fallback", "[engine][rendersy
     REQUIRE(graph.batchCount3d() == 0);
     REQUIRE(graph.batchCount2d() == 0);
 }
+
+TEST_CASE("2D-Kamera nutzt standardmaessig PixelSpace", "[engine][rendersystem][2d]") {
+    Scene scene;
+    const Entity cameraEntity = scene.createEntity("Camera2d");
+    Camera& camera = scene.registry.emplace<Camera>(cameraEntity);
+    camera.is3d = false;
+    camera.primary = true;
+
+    RenderSystem system;
+    FrameGraph graph;
+    graph.setViewport(vec2(320.0f, 200.0f));
+    graph.beginFrame(Render3dSettings{});
+    system.onRender(scene, graph);
+
+    REQUIRE(camera.pixelSpace);
+    REQUIRE(system.getView2d() == mat3(1.0f));
+}

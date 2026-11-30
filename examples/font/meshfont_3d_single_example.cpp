@@ -221,14 +221,14 @@ GpuMesh Upload(const GlyphMeshData& mesh) {
     return gpu;
 }
 
-struct Scene {
+struct TextScene {
     GpuMesh glyph;
     GpuMesh floor;
     Shader textShader;
     Shader floorShader;
 };
 
-void DrawScene(Scene& scene, const i32 width, const i32 height, const f32 time,
+void DrawScene(TextScene& scene, const i32 width, const i32 height, const f32 time,
                const bool wireframe) {
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
@@ -358,7 +358,7 @@ bool RenderFrameToFile(const std::string& file, const i32 width, const i32 heigh
     if (useBatch3d) {
         DrawSceneBatch3d(font, glyphCenterEm, width, height, time, false);
     } else {
-        Scene scene;
+        TextScene scene;
         scene.textShader = Shader::FromSource(kTextShader);
         scene.floorShader = Shader::FromSource(kFloorShader);
         scene.glyph = Upload(glyphMesh);
@@ -430,7 +430,7 @@ int main(int argc, char** argv) {
     vec3 glyphCenterEm{0.0f};
     const GlyphMeshData glyphMesh = BuildGlyph(font, U'b', glyphCenterEm);
 
-    Scene scene;
+    TextScene scene;
     scene.textShader = Shader::FromSource(kTextShader);
     scene.floorShader = Shader::FromSource(kFloorShader);
     scene.glyph = Upload(glyphMesh);

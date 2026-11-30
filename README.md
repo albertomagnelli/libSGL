@@ -8,6 +8,28 @@ mit RAII, `std::expected`, `std::function`, `std::span` und `std::string_view`.
 Es gibt **keine** GLFW-kompatible C-Schnittstelle und keine Laufzeitabhängigkeit
 von GLFW.
 
+## Game Engine in 10 Zeilen
+
+```cpp
+#include <sgl/engine.hpp>
+
+int main() {
+    auto app = sgl::App::Create({.window = {.width = 800, .height = 600, .title = "Game"},
+                                 .useScene = true});
+    if (!app) return 1;
+    app.value()->onRender = [](sgl::Scene&, sgl::engine::FrameGraph& graph) {
+        sgl::BeginBatch2d();
+        sgl::DrawRectangle({300, 250, 200, 120}, sgl::WHITE);
+        sgl::EndBatch2d();
+        graph.submit2d(sgl::GetDefaultBatch2d());
+    };
+    app.value()->run();
+}
+```
+
+Mehr zu Fenstern, ECS, Events, Physik und Assets:
+[`docs/engine/quickstart.md`](docs/engine/quickstart.md).
+
 Der OpenGL-Loader in `include/sgl/GL.hpp` / `src/gl/GL.cpp` verwendet `sgl::GetProcAddress()` und
 lädt einen OpenGL-4.6-Core-Kontext. In Debug-Builds wird automatisch ein Debug-Kontext angefordert
 und der OpenGL-Debug-Callback installiert; Meldungen erscheinen über den sgl-Logger. In Release-

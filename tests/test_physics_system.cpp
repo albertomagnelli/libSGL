@@ -106,3 +106,21 @@ TEST_CASE("PhysicsSystem ignoriert Trigger-Collider als Hindernis", "[engine][ph
     REQUIRE_FALSE(body.grounded);
     REQUIRE(transform.position.y > 100.0f);
 }
+
+TEST_CASE("PhysicsSystem bietet Velocity-Shorthands und Gravity-Konstanten", "[engine][physics]") {
+    Rigidbody2d body2d;
+    body2d.setVelocity(vec2(10.0f, -5.0f));
+    REQUIRE(body2d.getVelocity() == vec2(10.0f, -5.0f));
+    body2d.applyImpulse(vec2(2.0f, 3.0f));
+    REQUIRE(body2d.getVelocity() == vec2(12.0f, -2.0f));
+
+    Rigidbody3d body3d;
+    body3d.setVelocity(vec3(1.0f, 2.0f, 3.0f));
+    REQUIRE(body3d.getVelocity() == vec3(1.0f, 2.0f, 3.0f));
+    body3d.applyImpulse(vec3(-1.0f, 1.0f, -1.0f));
+    REQUIRE(body3d.getVelocity() == vec3(0.0f, 3.0f, 2.0f));
+
+    const PhysicsSystem system;
+    REQUIRE(system.gravity2d == kGravityScreen);
+    REQUIRE(system.gravity3d == kGravityWorld);
+}

@@ -153,3 +153,96 @@ TEST_CASE("App treibt optionale Scene-Systeme", "[app][scene][system]") {
     REQUIRE(probeFixed > 0);
     REQUIRE(probeRenders > 0);
 }
+
+TEST_CASE("App fuehrt Lambda-Callbacks ohne AppState aus", "[app][lambda]") {
+    App::Config config;
+    config.window.width = 160;
+    config.window.height = 120;
+    config.window.title = "sgl app lambda test";
+    config.window.visible = false;
+    config.window.contextVersionMajor = 4;
+    config.window.contextVersionMinor = 6;
+    config.window.contextProfile = ContextProfile::Core;
+    config.swapInterval = 0;
+    config.useScene = true;
+
+    auto app = App::Create(config);
+    if (!app) SKIP("Kein Fenster vorhanden.");
+
+    App* appPtr = app.value().get();
+    u32 entered = 0;
+    u32 exited = 0;
+    u32 updates = 0;
+    u32 renders = 0;
+
+    appPtr->onEnter = [&](App&) { ++entered; };
+    appPtr->onExit = [&](App&) { ++exited; };
+    appPtr->onUpdate = [&](scene::Scene&, f32) { ++updates; };
+    appPtr->onRender = [&](scene::Scene&, engine::FrameGraph&) {
+        ++renders;
+        if (renders >= 3) appPtr->requestExit();
+    };
+
+    appPtr->run();
+    app->reset();
+    Terminate();
+
+    REQUIRE(entered == 1);
+    REQUIRE(exited == 1);
+    REQUIRE(updates >= 3);
+    REQUIRE(renders >= 3);
+}
+
+TEST_CASE("App stellt bei useScene einen InputMap bereit", "[app][inputmap]") {
+    App::Config config;
+    config.window.width = 160;
+    config.window.height = 120;
+    config.window.visible = false;
+    config.useScene = true;
+
+    auto app = App::Create(config);
+    if (!app) SKIP("Kein Fenster vorhanden.");
+
+    REQUIRE(app.value()->getInputMap() != nullptr);
+    REQUIRE(app.value()->getFrameGraph() != nullptr);
+
+    App::Config plain;
+    plain.useScene = false;
+    auto plainApp = App::Create(plain);
+    if (plainApp) {
+        REQUIRE(plainApp.value()->getInputMap() == nullptr);
+        plainApp->reset();
+    }
+    app->reset();
+    Terminate();
+}
+
+TEST_CASE("App::Create akzeptiert Callback-Buendel", "[app][lambda][callbacks]") {
+    App::Config config;
+    config.window.width = 160;
+    config.window.height = 120;
+    config.window.visible = false;
+    config.useScene = true;
+
+    u32 renders = 0;
+    u32 updates = 0;
+    App* appPtr = nullptr;
+
+    App::Callbacks callbacks;
+    callbacks.onUpdate = [&](scene::Scene&, f32) { ++updates; };
+    callbacks.onRender = [&](scene::Scene&, engine::FrameGraph&) {
+        ++renders;
+        if (renders >= 2) appPtr->requestExit();
+    };
+
+    auto app = App::Create(config, std::move(callbacks));
+    if (!app) SKIP("Kein Fenster vorhanden.");
+    appPtr = app.value().get();
+
+    appPtr->run();
+    app->reset();
+    Terminate();
+
+    REQUIRE(renders >= 2);
+    REQUIRE(updates >= 2);
+}

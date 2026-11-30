@@ -43,6 +43,11 @@ public:
     }
     [[nodiscard]] bool isPostProcessEnabled() const noexcept { return m_postProcessEnabled; }
 
+    // Framebuffer-/Viewportgroesse des aktuellen Frames; RenderSystem nutzt sie
+    // fuer 2D-Kameras, statt global GetScreenWidth/Height zu lesen.
+    void setViewport(vec2 viewport) noexcept { m_viewport = viewport; }
+    [[nodiscard]] vec2 getViewport() const noexcept { return m_viewport; }
+
     [[nodiscard]] bool isActive() const noexcept { return m_active; }
     [[nodiscard]] std::size_t batchCount3d() const noexcept { return m_batches3d.size(); }
     [[nodiscard]] std::size_t batchCount2d() const noexcept { return m_batches2d.size(); }
@@ -51,6 +56,7 @@ private:
     Render3dSettings m_settings{};
     PostProcessSettings m_postProcess{};
     bool m_postProcessEnabled{false};
+    vec2 m_viewport{0.0f};
     std::vector<const Batch3d*> m_batches3d;
     std::vector<std::pair<const Batch2d*, mat3>> m_batches2d;
     bool m_active{false};

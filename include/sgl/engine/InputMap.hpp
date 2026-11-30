@@ -8,9 +8,11 @@
 // werden aus Tastenpaaren oder Gamepad-Achsen gebildet.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "sgl/Input.hpp"
@@ -40,14 +42,21 @@ public:
     [[nodiscard]] bool pressed(std::string_view action) const;
     [[nodiscard]] bool down(std::string_view action) const;
     [[nodiscard]] bool released(std::string_view action) const;
+    // Einmalig pro Tastendruck; wird beim Loslassen zurueckgesetzt.
+    [[nodiscard]] bool pressedOnce(std::string_view action);
+    // Sekunden seit dem aktuellen Gedrueckthalten; 0 wenn nicht gedrueckt.
+    [[nodiscard]] f32 heldTime(std::string_view action) const;
 
     [[nodiscard]] f32  axis(std::string_view action) const;
     [[nodiscard]] vec2 vector(std::string_view action) const;
 
     // Liest den Zustand des aktiven Fensters (bzw. den globalen Fallback).
+    [[deprecated("use update(window) oder update(InputState) - Roadmap 1.1")]]
     void update();
+    // Explizit pro Fenster; bevorzugt in neuem Code.
+    void update(const Window& window);
     // Fuer Tests/Headless: Zustand direkt setzen.
-    void update(const InputState& state) noexcept { m_state = state; }
+    void update(const InputState& state);
 
     [[nodiscard]] const InputState& getState() const noexcept { return m_state; }
     void clear() noexcept { m_bindings.clear(); }
@@ -79,7 +88,11 @@ private:
     [[nodiscard]] bool  buttonPreviouslyDown(const ButtonBinding& binding) const;
     [[nodiscard]] f32   axisValue(const AxisBinding& binding) const;
 
+    void refreshActionStates();
+
     std::unordered_map<std::string, ActionBindings> m_bindings;
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_heldSince;
+    std::unordered_set<std::string> m_consumed;
     InputState m_state{};
 };
 

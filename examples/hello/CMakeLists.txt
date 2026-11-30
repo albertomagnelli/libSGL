@@ -1,0 +1,4 @@
+sgl_add_example(sgl_example_hello_window hello_window.cpp)
+sgl_add_example(sgl_example_hello_2d hello_2d.cpp)
+sgl_add_example(sgl_example_hello_3d hello_3d.cpp)
+sgl_add_example(sgl_example_hello_events hello_events.cpp)

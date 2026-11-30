@@ -172,3 +172,41 @@ TEST_CASE("Scene meldet fehlende und ungueltige Dateien", "[scene]") {
 
     std::filesystem::remove_all(directory);
 }
+
+TEST_CASE("Scene EntityBuilder verkettet Komponenten", "[scene][builder]") {
+    Scene scene("Level");
+    const Entity entity = scene.entity("Player", "player")
+                              .add<Transform>(Transform{.position = vec3(1.0f, 2.0f, 3.0f)})
+                              .add<Name>(Name{"Player"})
+                              .get();
+
+    REQUIRE(scene.registry.alive(entity));
+    REQUIRE(scene.registry.get<Transform>(entity).position == vec3(1.0f, 2.0f, 3.0f));
+    REQUIRE(scene.registry.get<Name>(entity).value == "Player");
+    REQUIRE(scene.registry.get<Tag>(entity).value == "player");
+
+    // Implizite Konvertierung nach Entity.
+    const Entity converted = scene.entity("Other");
+    REQUIRE(scene.registry.alive(converted));
+}
+
+TEST_CASE("Scene emittiert SceneLoaded nach dem JSON-Laden", "[scene][events]") {
+    const std::filesystem::path directory = PrepareDirectory();
+    const std::filesystem::path path = directory / "events.json";
+
+    Scene source("Level");
+    source.createEntity("Player");
+    REQUIRE(source.saveToJson(path).has_value());
+
+    Scene loaded;
+    i32 loadedEvents = 0;
+    loaded.events.on<SceneLoaded>([&](const SceneLoaded& event) {
+        REQUIRE(event.scene == &loaded);
+        ++loadedEvents;
+    });
+
+    REQUIRE(loaded.loadFromJson(path).has_value());
+    REQUIRE(loadedEvents == 1);
+
+    std::filesystem::remove_all(directory);
+}

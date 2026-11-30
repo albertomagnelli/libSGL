@@ -5,7 +5,7 @@ Stand: 2026-11-30
 - Öffentliche Header: `include/sgl/*.hpp` (inkl. `engine`/`ecs`/`scene` nach
   Ausbau)
 - Renderer: `src/gl/Render2d.cpp`, `src/gl/Render3d.cpp`
-- Tests: 238 Testfälle / 9199 Assertions (Release, Stand nach Phase 7.4)
+- Tests: 254 Testfälle / 9258 Assertions (Release, Stand nach API-Plan)
 - Builds: `build-cpp-final`, `build-asan`, `build-werror`, `build-shared`,
   `build-final`
 - CI: Linux (X11/Wayland, `-Werror`), Wayland-only, ASan+UBSan,
@@ -50,6 +50,23 @@ Neue Tasks aktualisieren diese Datei, wenn sie die Zahlen messbar verändern.
   7.4 Registry auf Sparse-Vector und PMR-Arena für `Mesh`-Vertex-/Indexpuffer
   (`ModelArena`; `Model`-Meshliste bleibt `std::vector` für API-Stabilität),
   7.5 Umbrella-Split (`core.hpp`/`graphics.hpp`/`engine.hpp`).
-- ASan/UBSan: `build-asan` grün (238 Testfälle / 9215 Assertions).
-- Shared-Build: `build-shared` grün (238 Testfälle).
+- ASan/UBSan: `build-asan` grün (254 Testfälle / 9276 Assertions).
+- Shared-Build: `build-shared` grün (254 Testfälle).
 
+
+## API-Verbesserungen (2026-11-30, Arbeitsbaum)
+
+- **A:** `App::run()`-Lambdas, `scene.entity(...).add<T>(...)`, Kurzaliase in
+  `engine.hpp` (`sgl::Scene`, `sgl::Entity`, `sgl::Transform`, …).
+- **B:** `resources.load<T>(path)`, `SpriteRenderer::fromImage`,
+  `RenderSystem::getOrCreateTexture`, `Shader::TryFrom*`.
+- **C:** `EventBus` inkl. `SceneLoaded`; `PhysicsSystem` emittiert
+  `CollisionEnter/Exit` und `TriggerEnter/Exit`.
+- **D:** `InputMap::update(Window)`, `pressedOnce`, `heldTime`; `App` hält bei
+  `useScene` einen `InputMap`.
+- **E:** `FrameGraph::setViewport/getViewport`, `Camera::pixelSpace`,
+  `Config::autoRender`; 2D-Defaults dokumentiert.
+- **F:** `Rigidbody2d/3d::setVelocity/getVelocity/applyImpulse`,
+  `kGravityScreen`/`kGravityWorld`, `docs/engine/physics.md`.
+- **G:** `examples/hello/{hello_window,hello_2d,hello_3d,hello_events}.cpp`,
+  README-Abschnitt, `docs/engine/quickstart.md` (inkl. EventBus-Abschnitt).

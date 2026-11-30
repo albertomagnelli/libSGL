@@ -50,3 +50,17 @@ Layer 3  examples/game             Spielcode
   Komponenten bleiben Aggregate (`Transform{.position = …}`).
 - Keine Breaking Changes ohne `SGL_ENABLE_LEGACY_*`; freie Raylib-Funktionen
   bleiben als Wrapper.
+
+## Kurzaliase und Komfort-APIs
+
+- `sgl/engine.hpp` exportiert `sgl::Entity`, `sgl::Name`, `sgl::Tag`,
+  `sgl::Transform` und `sgl::Scene`, damit Spielcode nicht dreifach
+  qualifizieren muss. Engine-Komponenten bleiben in `sgl::engine`.
+- `scene.entity("Name").add<T>(...)` ist der kurze Weg; die Rueckgabe ist ein
+  `EntityBuilder` mit `get()` und impliziter `Entity`-Konvertierung.
+- `App::run()` ohne `AppState` nutzt `onEnter/onExit/onFixedUpdate/onUpdate/
+  onRender`-Lambdas. `Config::autoRender` steuert, ob App den FrameGraph treibt.
+- Assets: `resources.load<T>(path)` dispatcht auf die typisierten Caches.
+  `Shader::TryFrom*` liefert `std::expected`; `From*` bleibt Exception-Wrapper.
+- Physik: `Rigidbody2d/3d` bieten `setVelocity`, `getVelocity`, `applyImpulse`.
+  `kGravityScreen`/`kGravityWorld` benennen die unterschiedlichen Achsen.
