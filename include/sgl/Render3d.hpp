@@ -139,6 +139,8 @@ struct Render3dSettings {
     bool         frustumCulling{true};
     bool         gpuCulling{true};
     bool         bindlessTextures{true};
+    // GPU-Zeitmessung über GL_TIME_ELAPSED. Ohne Query-Unterstützung ein No-Op.
+    bool         gpuTiming{true};
     // Multisample-Antialiasing für Forward und Deferred. One = aus.
     SampleCount  msaaSamples{SampleCount::One};
     f32          exposure{1.0f};
@@ -151,6 +153,12 @@ struct Render3dStats {
     u64          visible{0};
     u64          culled{0};
     u64          drawCalls{0};
+    u64          vertices{0};
+    u64          triangles{0};
+    u64          batches{0};
+    u32          textureSwitches{0};
+    u32          stateChanges{0};
+    f32          gpuTimeMs{0.0f};
     u32          lights{0};
     u32          shadowCascades{0};
     u32          pointShadows{0};

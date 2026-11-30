@@ -1,6 +1,7 @@
 #include <sgl/Framebuffer.hpp>
 
 #include <sgl/GL.hpp>
+#include <sgl/GLState.hpp>
 #include <sgl/Log.hpp>
 
 #include <algorithm>
@@ -273,7 +274,7 @@ void Framebuffer::BindDefault() {
 }
 
 void Framebuffer::setViewport() const {
-    glViewport(0, 0, m_width, m_height);
+    GetGLState().setViewport(0, 0, m_width, m_height);
 }
 
 void Framebuffer::setDrawBuffers() const {
@@ -291,9 +292,10 @@ void Framebuffer::clear(const Color& color, const f32 depth, const i32 stencil) 
     }
     // DSA: benanntes Löschen, ohne das Ziel zu binden. Der Scissor-Test gilt
     // auch hier, deshalb kurz abschalten.
-    const GLboolean isScissor = glIsEnabled(GL_SCISSOR_TEST);
-    if (isScissor == GL_TRUE) {
-        glDisable(GL_SCISSOR_TEST);
+    GLState& state = GetGLState();
+    const bool isScissor = state.queryCapability(GL_SCISSOR_TEST);
+    if (isScissor) {
+        state.disable(GL_SCISSOR_TEST);
     }
     const GLfloat rgb[4] = {static_cast<GLfloat>(color.r) / 255.0f,
                             static_cast<GLfloat>(color.g) / 255.0f,
@@ -305,8 +307,8 @@ void Framebuffer::clear(const Color& color, const f32 depth, const i32 stencil) 
     if (hasDepth()) {
         glClearNamedFramebufferfi(m_id, GL_DEPTH_STENCIL, 0, static_cast<GLfloat>(depth), stencil);
     }
-    if (isScissor == GL_TRUE) {
-        glEnable(GL_SCISSOR_TEST);
+    if (isScissor) {
+        state.enable(GL_SCISSOR_TEST);
     }
 }
 

@@ -69,6 +69,8 @@ set(SGL_SOURCES
     src/common/App.cpp
     src/common/Resources.cpp
     src/gl/GL.cpp
+    src/gl/GLState.cpp
+    src/gl/GpuTimer.cpp
     src/gl/Image.cpp
     src/gl/Font.cpp
     src/gl/MeshFont.cpp

@@ -18,6 +18,8 @@
 #include <sgl/Context.hpp>
 #include <sgl/Font.hpp>
 #include <sgl/GL.hpp>
+#include <sgl/GLState.hpp>
+#include <sgl/GpuTimer.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Shader.hpp>
 #include <sgl/Sprite.hpp>
@@ -1015,22 +1017,41 @@ void AssignDepths(Batch2d& batch) {
     }
 }
 
-void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
+GpuTimer& Render2dTimer() {
+    thread_local GpuTimer timer;
+    return timer;
+}
+
+void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
+                 Render2dStats& stats) {
     const std::size_t commandCount = detail::Batch2dAccess::CommandCount(batch);
     if (commandCount == 0) return;
 
     Render2dDevice* device = DeviceForCurrentContext();
     if (device == nullptr) return;
 
+    stats = {};
+    stats.commands = static_cast<u32>(commandCount);
+    stats.vertices = static_cast<u64>(detail::Batch2dAccess::VertexCount(batch));
+    stats.indices = static_cast<u64>(detail::Batch2dAccess::IndexCount(batch));
+    for (std::size_t i = 0; i < commandCount; ++i) {
+        if (!detail::Batch2dAccess::CommandLines(batch, i)) {
+            stats.triangles +=
+                static_cast<u64>(detail::Batch2dAccess::CommandIndexCount(batch, i)) / 3u;
+        }
+    }
+
     // Kein fremdes Programm aktiv lassen: sowohl das Clear als auch das
     // spaetere Umschalten der VAO wuerde sonst eine Shader-Neukompilierung
     // ausloesen ("... being recompiled based on GL state").
     Shader::Unbind();
 
+    GLState& state = GetGLState();
+
     if (clearDepth) {
         // Farbe bleibt erhalten: der naechste 2D-Batch liegt ueber dem
         // vorherigen. Innerhalb des Batches bleibt die Per-Command-Tiefe aktiv.
-        glDepthMask(GL_TRUE);
+        state.setDepthMask(true);
         glClear(GL_DEPTH_BUFFER_BIT);
     }
 
@@ -1077,14 +1098,18 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     // Zustand und VAO vor dem ersten glUseProgram setzen. Wird die VAO erst
     // nach dem Binden des Programms umgeschaltet, kompiliert der Treiber den
     // Vertex-Shader erneut, weil sich die Attributbelegung unterscheidet.
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    const GLStateStats stateBefore = state.getStats();
+    GpuTimer& timer = Render2dTimer();
 
-    glBindVertexArray(device->vertexArray);
+    state.setCapability(GL_DEPTH_TEST, true);
+    state.setDepthFunc(GL_LEQUAL);
+    state.setDepthMask(true);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_BLEND, true);
+    state.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    state.bindVertexArray(device->vertexArray);
+
+    const bool timed = timer.begin();
 
     const Shader& shader = device->shader;
     shader.use();
@@ -1114,6 +1139,7 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     std::vector<const void*> groupOffsets;
     groupCounts.reserve(commandCount);
     groupOffsets.reserve(commandCount);
+    const void* lastDrawnTexture = nullptr;
 
     const auto flush = [&] {
         if (groupCounts.empty()) return;
@@ -1135,8 +1161,19 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
         }
 
         if (canDraw) {
+            const void* textureKey =
+                groupFont != nullptr ? static_cast<const void*>(groupFont)
+                                     : static_cast<const void*>(groupTexture);
+            if (textureKey != lastDrawnTexture) {
+                ++stats.textureSwitches;
+                lastDrawnTexture = textureKey;
+            }
             if (groupPrimitive == GL_LINES && glLineWidth != nullptr) glLineWidth(1.0f);
             draw(groupPrimitive, groupCounts, groupOffsets);
+            ++stats.batches;
+            stats.drawCalls += glMultiDrawElements != nullptr
+                                   ? 1u
+                                   : static_cast<u32>(groupCounts.size());
         }
 
         groupCounts.clear();
@@ -1167,10 +1204,23 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
 
     flush();
 
+    if (timed) {
+        timer.end();
+    }
+    f32 gpuMilliseconds = 0.0f;
+    if (timer.resolve(gpuMilliseconds)) {
+        stats.gpuTimeMs = gpuMilliseconds;
+    } else {
+        stats.gpuTimeMs = timer.getLastMilliseconds();
+    }
+
+    const GLStateStats stateAfter = state.getStats();
+    stats.stateChanges = stateAfter.stateChanges - stateBefore.stateChanges;
+
     // Programm vor der VAO loesen, sonst sieht der Treiber beim Unbind der VAO
     // eine andere Attributbelegung und kompiliert den Vertex-Shader neu.
     Shader::Unbind();
-    glBindVertexArray(0);
+    state.bindVertexArray(0);
 }
 
 }  // namespace
@@ -1190,6 +1240,8 @@ Render2d& GetDefaultRender2d() {
     static Render2d renderer;
     return renderer;
 }
+
+const Render2dStats& GetLastRender2dStats() { return GetDefaultRender2d().getStats(); }
 
 Render2d::Render2d(Batch2d* batch) : m_batch(batch) {}
 
@@ -1222,8 +1274,11 @@ void Render2d::end() {
         return;
     }
 
-    if (m_activeBatch != nullptr && !m_activeBatch->isEmpty()) {
-        RenderBatch(*m_activeBatch, m_transform, m_clearDepth);
+    if (m_activeBatch != nullptr) {
+        m_stats = {};
+        if (!m_activeBatch->isEmpty()) {
+            RenderBatch(*m_activeBatch, m_transform, m_clearDepth, m_stats);
+        }
     }
 
     m_activeBatch = nullptr;

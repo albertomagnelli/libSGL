@@ -338,7 +338,7 @@ void DrawScene(Scene& scene, i32 width, i32 height, f32 time, bool wireframe) {
     scene.textShader.setUniform("uRimColor", vec3(0.30f, 0.45f, 0.85f));
     glDrawElements(GL_TRIANGLES, scene.text.indexCount, GL_UNSIGNED_INT, nullptr);
     // Programm vor der VAO loesen (siehe Render3d/Render2d).
-    glUseProgram(0);
+    Shader::Unbind();
     glBindVertexArray(0);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 }

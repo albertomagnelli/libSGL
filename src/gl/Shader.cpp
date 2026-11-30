@@ -1,6 +1,8 @@
 #include <sgl/Shader.hpp>
 
 #include <glm/gtc/type_ptr.hpp>
+#include <sgl/GLState.hpp>
+#include <sgl/GpuDebug.hpp>
 #include <sgl/Log.hpp>
 
 #include <algorithm>
@@ -881,6 +883,9 @@ void Shader::build(std::vector<StageSource> stages) {
     m_program = program;
     m_isLinked = true;
     m_label = label;
+    if (!m_label.empty()) {
+        SetGpuObjectLabel(GL_PROGRAM, m_program, m_label);
+    }
     m_stageInputs = std::move(stages);
     queryActiveUniforms();
 
@@ -919,7 +924,7 @@ bool Shader::reload() {
 
 void Shader::use() const {
     if (m_program != 0) {
-        glUseProgram(m_program);
+        GetGLState().useProgram(m_program);
     }
 }
 
@@ -927,26 +932,25 @@ void Shader::ensureCurrentProgram() const {
     if (m_program == 0) {
         return;
     }
-    GLint currentProgram = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &currentProgram);
-    if (static_cast<GLuint>(currentProgram) != m_program) {
-        glUseProgram(m_program);
-    }
+    GetGLState().useProgram(m_program);
 }
 
 void Shader::Unbind() {
-    glUseProgram(0);
+    GetGLState().useProgram(0);
 }
 
 Shader::ScopedBind::ScopedBind(const Shader& shader) {
     GLint previous = 0;
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
     m_previousProgram = previous;
+    // Cache auf den tatsächlichen Treiberzustand ziehen (falls externer Code
+    // direkt glUseProgram verwendet hat), dann binden.
+    GetGLState().useProgram(static_cast<GLuint>(previous));
     shader.use();
 }
 
 Shader::ScopedBind::~ScopedBind() {
-    glUseProgram(static_cast<GLuint>(m_previousProgram));
+    GetGLState().useProgram(static_cast<GLuint>(m_previousProgram));
 }
 
 // ─── Uniform-Cache ──────────────────────────────────────────────────────────
@@ -1232,8 +1236,7 @@ void Shader::setTexture(const std::string_view name, const GLuint texture, const
              << " liegt außerhalb des gültigen Bereichs";
         return;
     }
-    glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
-    glBindTexture(target, texture);
+    GetGLState().bindTexture(target, texture, static_cast<u32>(unit));
     glUniform1i(location, unit);
 }
 

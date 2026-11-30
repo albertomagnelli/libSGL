@@ -349,7 +349,7 @@ void DrawScene(Scene& scene, i32 designWidth, i32 designHeight, i32 viewportWidt
     glDrawElements(GL_TRIANGLES, scene.indexCount, GL_UNSIGNED_INT, nullptr);
 
     // Programm vor der VAO loesen (siehe Render3d/Render2d).
-    glUseProgram(0);
+    Shader::Unbind();
     glBindVertexArray(0);
 }
 

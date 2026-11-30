@@ -96,6 +96,18 @@ private:
     bool                 m_collecting{false};
 };
 
+struct Render2dStats {
+    u32 drawCalls{0};
+    u32 batches{0};
+    u32 commands{0};
+    u32 textureSwitches{0};
+    u32 stateChanges{0};
+    u64 vertices{0};
+    u64 indices{0};
+    u64 triangles{0};
+    f32 gpuTimeMs{0.0f};
+};
+
 class Render2d {
 public:
     explicit Render2d(Batch2d* batch = nullptr);
@@ -114,17 +126,20 @@ public:
         return m_activeBatch != nullptr ? m_activeBatch : m_batch;
     }
     [[nodiscard]] bool isActive() const noexcept { return m_active; }
+    [[nodiscard]] const Render2dStats& getStats() const noexcept { return m_stats; }
 
 private:
-    Batch2d* m_batch{nullptr};
-    Batch2d* m_activeBatch{nullptr};
-    mat3     m_transform{1.0f};
-    bool     m_clearDepth{true};
-    bool     m_active{false};
+    Batch2d*      m_batch{nullptr};
+    Batch2d*      m_activeBatch{nullptr};
+    mat3          m_transform{1.0f};
+    bool          m_clearDepth{true};
+    bool          m_active{false};
+    Render2dStats m_stats{};
 };
 
 [[nodiscard]] Batch2d&  GetDefaultBatch2d();
 [[nodiscard]] Render2d& GetDefaultRender2d();
+[[nodiscard]] const Render2dStats& GetLastRender2dStats();
 
 // ── Sammlung ────────────────────────────────────────────────────────────────
 void BeginBatch2d(Batch2d* batch = nullptr); // nullptr = Default-Batch

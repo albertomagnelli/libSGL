@@ -278,7 +278,7 @@ void DrawScene(Scene& scene, const i32 width, const i32 height, const f32 time,
     scene.textShader.setUniform("uRimColor", vec3(0.30f, 0.45f, 0.85f));
     glDrawElements(GL_TRIANGLES, scene.glyph.indexCount, GL_UNSIGNED_INT, nullptr);
 
-    glUseProgram(0);
+    Shader::Unbind();
     glBindVertexArray(0);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 }

@@ -7,6 +7,7 @@
 #include <sgl/GL.hpp>
 
 #include <sgl/Context.hpp>
+#include <sgl/GLState.hpp>
 #include <sgl/Log.hpp>
 
 #include <cstring>
@@ -1414,6 +1415,9 @@ LoadReport Load() {
     GL_LOAD(glWaitSync);
 
 #undef GL_LOAD
+
+    // Neuer Kontext: gecachte Zustände gelten nicht mehr.
+    sgl::GetGLState().invalidate();
 
 #ifndef NDEBUG
     EnableDebugOutput();

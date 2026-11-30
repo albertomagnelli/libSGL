@@ -21,6 +21,9 @@
 #include <sgl/Context.hpp>
 #include <sgl/Font.hpp>
 #include <sgl/GL.hpp>
+#include <sgl/GLState.hpp>
+#include <sgl/GpuDebug.hpp>
+#include <sgl/GpuTimer.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Material.hpp>
 #include <sgl/Model.hpp>
@@ -279,6 +282,8 @@ struct Render3dDevice {
     std::unique_ptr<FrameData> frame;
     u32 emptyVao{0};
     bool warnedMsaaFallback{false};
+    GpuTimer frameTimer;
+    u32 textureBinds{0};
 };
 
 struct MaterialBinding {
@@ -1798,7 +1803,7 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
 
     glNamedBufferData(buffers.frustumUbo, sizeof(FrustumBlock), &block, GL_DYNAMIC_DRAW);
 
-    glUseProgram(device.cull.getId());
+    GetGLState().useProgram(device.cull.getId());
 
     glBindBufferBase(GL_UNIFORM_BUFFER, 10, buffers.frustumUbo);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers.instanceMatrices);
@@ -1814,7 +1819,7 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT |
                     GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
 
-    glUseProgram(device.finalize.getId());
+    GetGLState().useProgram(device.finalize.getId());
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, buffers.commands);
     device.finalize.setUniform("uCommandCount", static_cast<u32>(frame.commands.size()));
     glDispatchCompute(static_cast<GLuint>((frame.commands.size() + 63) / 64), 1, 1);
@@ -2060,6 +2065,7 @@ void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
         // Nie Textur 0 binden: sampler2DShadow erwartet eine Tiefentextur mit
         // aktivem Vergleich, sonst ist das Sampling undefiniert.
         glBindTextureUnit(6 + i, depth != 0 ? depth : device.shadowFallback);
+        ++device.textureBinds;
     }
 }
 
@@ -2079,6 +2085,7 @@ void BindPointShadowMaps(Render3dDevice& device) {
     for (u32 i = 0; i < kMaxPointShadowLights; ++i) {
         const u32 cube = i < device.pointShadowActive ? device.pointShadows[i].cube : 0;
         glBindTextureUnit(14 + i, cube != 0 ? cube : device.pointShadowFallback);
+        ++device.textureBinds;
     }
 }
 
@@ -2191,21 +2198,24 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     ShadowTarget3d& target = device.shadows[cascade];
     if (target.fbo == 0) return;
 
+    GpuDebugScope debugScope("Shadow-Pass");
+    GLState& state = GetGLState();
+
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    glViewport(0, 0, target.width, target.height);
+    state.setViewport(0, 0, target.width, target.height);
     glClear(GL_DEPTH_BUFFER_BIT);
 
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_POLYGON_OFFSET_FILL);
+    state.setCapability(GL_DEPTH_TEST, true);
+    state.setDepthFunc(GL_LEQUAL);
+    state.setDepthMask(true);
+    state.setCapability(GL_BLEND, false);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_POLYGON_OFFSET_FILL, true);
     glPolygonOffset(2.0f, 4.0f);
 
     // VAO vor dem ersten Programmgebrauch binden, damit die Attributbelegung
     // beim ersten Draw bereits dem spaeteren Zustand entspricht.
-    glBindVertexArray(device.pool.vao);
+    state.bindVertexArray(device.pool.vao);
 
     Shader& shader = device.shadow;
     shader.use();
@@ -2225,14 +2235,15 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
 
         shader.setUniform("uCommandIndex", group.firstCommand);
         DrawIndirect(device.buffers, group.firstCommand, 1);
+        ++stats.drawCalls;
     }
 
     // Erst das Programm loesen, dann die VAO: Bindet man die VAO bei noch
     // aktivem Programm auf 0, kompiliert NVIDIA den Vertex-Shader erneut
     // ("Vertex shader in program ... is being recompiled based on GL state").
     Shader::Unbind();
-    glBindVertexArray(0);
-    glDisable(GL_POLYGON_OFFSET_FILL);
+    state.bindVertexArray(0);
+    state.setCapability(GL_POLYGON_OFFSET_FILL, false);
     stats.shadowCascades = shadow.count;
 }
 
@@ -2249,16 +2260,19 @@ void RenderPointShadowPass(
         static_cast<i32>(std::clamp<u32>(settings.pointShadows.resolution, 64u, 2048u));
     constexpr f32 nearPlane = 0.05f;
 
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_POLYGON_OFFSET_FILL);
+    GpuDebugScope debugScope("Point-Shadow-Pass");
+    GLState& state = GetGLState();
+
+    state.setCapability(GL_DEPTH_TEST, true);
+    state.setDepthFunc(GL_LEQUAL);
+    state.setDepthMask(true);
+    state.setCapability(GL_BLEND, false);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_POLYGON_OFFSET_FILL, false);
 
     // VAO einmal fuer alle Wuerfelflaechen binden. Ein Unbind zwischen den
     // Faces wuerde den Vertex-Shader-Zustand erneut invalidieren.
-    glBindVertexArray(device.pool.vao);
+    state.bindVertexArray(device.pool.vao);
     shader.use();
     BindFrameBuffers(device.buffers);
 
@@ -2280,7 +2294,7 @@ void RenderPointShadowPass(
             glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
 
         glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-        glViewport(0, 0, size, size);
+        state.setViewport(0, 0, size, size);
 
         shader.use();
         shader.setUniform("uLightPosition", light.position);
@@ -2310,13 +2324,14 @@ void RenderPointShadowPass(
                 if (command.instanceCount == 0 || command.indexCount == 0) continue;
                 shader.setUniform("uCommandIndex", group.firstCommand);
                 DrawIndirect(device.buffers, group.firstCommand, 1);
+                ++stats.drawCalls;
             }
         }
     }
 
     // Siehe RenderShadowPass: Programm vor der VAO loesen.
     Shader::Unbind();
-    glBindVertexArray(0);
+    state.bindVertexArray(0);
 }
 
 void BindClassicMaterial(Shader& shader, Render3dDevice& device,
@@ -2325,6 +2340,7 @@ void BindClassicMaterial(Shader& shader, Render3dDevice& device,
                                const i32 unit) {
         if (texture.isValid()) texture.use(unit);
         else fallback.use(unit);
+        ++device.textureBinds;
     };
 
     if (binding.gpu != nullptr) {
@@ -2361,7 +2377,9 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
                    const ShadowUniforms& shadow, const bool useGpu, Render3dStats& stats) {
     RenderTarget3d& target = device.hdr;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    glViewport(0, 0, target.width, target.height);
+    GpuDebugScope debugScope("Forward-Pass");
+    GLState& state = GetGLState();
+    state.setViewport(0, 0, target.width, target.height);
 
     Shader& shader = device.bindlessActive ? device.forwardBindless : device.forwardClassic;
     if (!shader.isValid()) return;
@@ -2369,14 +2387,14 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     // Zustand und VAO vor dem ersten glUseProgram setzen: die Vertex-Fetch-
     // Konfiguration ist Teil des Zustands, den der Treiber in den Shader
     // einbackt. Ein spaeteres Umschalten wuerde eine Neukompilierung ausloesen.
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    state.setCapability(GL_DEPTH_TEST, true);
+    state.setDepthFunc(GL_LEQUAL);
+    state.setDepthMask(true);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_BLEND, true);
+    state.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    glBindVertexArray(device.pool.vao);
+    state.bindVertexArray(device.pool.vao);
 
     shader.use();
     shader.setUniform("uViewProjection", viewProjection);
@@ -2396,7 +2414,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
 
     if (device.bindlessActive) {
         DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
-        stats.drawCalls = 1;
+        stats.drawCalls += 1;
     } else {
         for (const CommandGroup& group : frame.groups) {
             const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2406,13 +2424,13 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
             shader.setUniform("uCommandIndex", group.firstCommand);
             DrawIndirect(device.buffers, group.firstCommand, 1);
         }
-        stats.drawCalls = frame.groups.size();
+        stats.drawCalls += frame.groups.size();
     }
     stats.bindless = device.bindlessActive;
 
     Shader::Unbind();
-    glBindVertexArray(0);
-    glDisable(GL_BLEND);
+    state.bindVertexArray(0);
+    state.setCapability(GL_BLEND, false);
 }
 
 void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
@@ -2420,7 +2438,9 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
                       Render3dStats& stats) {
     GBuffer3d& target = device.gbuffer;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    glViewport(0, 0, target.width, target.height);
+    GpuDebugScope debugScope("Geometry-Pass");
+    GLState& state = GetGLState();
+    state.setViewport(0, 0, target.width, target.height);
     Shader::Unbind();
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -2428,13 +2448,13 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     Shader& shader = device.bindlessActive ? device.gbufferBindless : device.gbufferClassic;
     if (!shader.isValid()) return;
 
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
+    state.setCapability(GL_DEPTH_TEST, true);
+    state.setDepthFunc(GL_LEQUAL);
+    state.setDepthMask(true);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_BLEND, false);
 
-    glBindVertexArray(device.pool.vao);
+    state.bindVertexArray(device.pool.vao);
 
     shader.use();
     shader.setUniform("uViewProjection", viewProjection);
@@ -2447,7 +2467,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
 
     if (device.bindlessActive) {
         DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
-        stats.drawCalls = 1;
+        stats.drawCalls += 1;
     } else {
         for (const CommandGroup& group : frame.groups) {
             const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2457,12 +2477,12 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
             shader.setUniform("uCommandIndex", group.firstCommand);
             DrawIndirect(device.buffers, group.firstCommand, 1);
         }
-        stats.drawCalls = frame.groups.size();
+        stats.drawCalls += frame.groups.size();
     }
 
     stats.bindless = device.bindlessActive;
     Shader::Unbind();
-    glBindVertexArray(0);
+    state.bindVertexArray(0);
 }
 
 void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSettings& settings,
@@ -2472,18 +2492,20 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
 
     RenderTarget3d& target = device.hdr;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    glViewport(0, 0, target.width, target.height);
+    GpuDebugScope debugScope("Deferred-Lighting");
+    GLState& state = GetGLState();
+    state.setViewport(0, 0, target.width, target.height);
 
     Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
     if (!shader.isValid()) return;
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glBindVertexArray(device.emptyVao);
+    state.setCapability(GL_DEPTH_TEST, false);
+    state.setCapability(GL_BLEND, false);
+    state.bindVertexArray(device.emptyVao);
     if (device.hdr.samples > 1) {
         // Ein Fragment-Durchlauf pro Sample, damit jede Abtastung ihre eigenen
         // G-Buffer-Werte (Tiefe, Normale, Albedo) bekommt.
-        glEnable(GL_SAMPLE_SHADING);
+        state.setCapability(GL_SAMPLE_SHADING, true);
         glMinSampleShading(1.0f);
     }
 
@@ -2514,10 +2536,10 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     BindPointShadowMaps(device);
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (device.hdr.samples > 1) glDisable(GL_SAMPLE_SHADING);
+    if (device.hdr.samples > 1) state.setCapability(GL_SAMPLE_SHADING, false);
 
     Shader::Unbind();
-    glBindVertexArray(0);
+    state.bindVertexArray(0);
 
     stats.drawCalls += 1;
 }
@@ -2525,14 +2547,16 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
 void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, const GLint drawFbo,
                    const std::array<GLint, 4>& viewport, const u32 hdrColor) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
-    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    GpuDebugScope debugScope("Tonemap");
+    GLState& state = GetGLState();
+    state.setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 
     Shader& shader = device.tonemap;
     if (!shader.isValid()) return;
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glBindVertexArray(device.emptyVao);
+    state.setCapability(GL_DEPTH_TEST, false);
+    state.setCapability(GL_BLEND, false);
+    state.bindVertexArray(device.emptyVao);
 
     shader.use();
     glBindTextureUnit(13, hdrColor);
@@ -2542,10 +2566,10 @@ void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, con
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     Shader::Unbind();
-    glBindVertexArray(0);
+    state.bindVertexArray(0);
 
     if (settings.clearDepthAfter) {
-        glDepthMask(GL_TRUE);
+        state.setDepthMask(true);
         glClear(GL_DEPTH_BUFFER_BIT);
     }
 }
@@ -2558,6 +2582,13 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
 
     Render3dDevice* device = DeviceForCurrentContext();
     if (device == nullptr) return stats;
+
+    // Letztes GPU-Ergebnis übernehmen (1–3 Frames Verzögerung, kein Stall).
+    f32 resolvedGpuMs = 0.0f;
+    device->frameTimer.resolve(resolvedGpuMs);
+    stats.gpuTimeMs = device->frameTimer.getLastMilliseconds();
+    device->textureBinds = 0;
+    const GLStateStats stateBefore = GetGLState().getStats();
 
     EnsureFrameBuffers(*device);
     device->bindlessActive = device->bindless.available && settings.bindlessTextures;
@@ -2578,6 +2609,8 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     FrameData& frame = *device->frame;
     BuildFrameData(*device, batches, frame);
     if (frame.commands.empty() && !HasSky(settings)) return stats;
+
+    const bool timed = settings.gpuTiming && device->frameTimer.begin();
 
     UploadFrameBuffers(*device, frame);
 
@@ -2658,7 +2691,7 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     {
         RenderTarget3d& target = device->hdr;
         glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-        glViewport(0, 0, target.width, target.height);
+        GetGLState().setViewport(0, 0, target.width, target.height);
         // Clear mit gebundenem Programm vermeiden (Treiber-Neukompilierung).
         Shader::Unbind();
         glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
@@ -2666,6 +2699,7 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         if (HasSky(settings)) {
+            GpuDebugScope skyScope("Sky");
             DrawSky(settings, glm::inverse(viewProjection), cameraPosition);
         }
     }
@@ -2695,6 +2729,28 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
         device->hdr.samples > 1 ? device->hdr.resolve : device->hdr.color;
     RenderTonemap(*device, settings, savedDraw,
                   {viewport[0], viewport[1], viewport[2], viewport[3]}, hdrColor);
+
+    if (timed) {
+        device->frameTimer.end();
+    }
+    f32 frameGpuMs = 0.0f;
+    if (device->frameTimer.resolve(frameGpuMs)) {
+        stats.gpuTimeMs = frameGpuMs;
+    } else {
+        stats.gpuTimeMs = device->frameTimer.getLastMilliseconds();
+    }
+
+    const GLStateStats stateAfter = GetGLState().getStats();
+    stats.stateChanges = stateAfter.stateChanges - stateBefore.stateChanges;
+    stats.textureSwitches = device->textureBinds;
+    stats.batches = static_cast<u64>(frame.groups.size());
+    for (const DrawElementsIndirectCommand& command : frame.commands) {
+        if (command.indexCount == 0) continue;
+        stats.vertices +=
+            static_cast<u64>(command.indexCount) * static_cast<u64>(command.instanceCount);
+        stats.triangles += static_cast<u64>(command.indexCount / 3u) *
+                           static_cast<u64>(command.instanceCount);
+    }
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, savedRead);
     return stats;

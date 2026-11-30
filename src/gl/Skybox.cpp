@@ -14,6 +14,7 @@
 #include <sgl/Skybox.hpp>
 
 #include <sgl/GL.hpp>
+#include <sgl/GLState.hpp>
 #include <sgl/Image.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Window.hpp>
@@ -405,13 +406,14 @@ void Skybox::draw(const mat4& inverseViewProjection, const vec3& cameraPosition)
     if (!isValid())
         return;
 
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    GLState& state = GetGLState();
+    state.setCapability(GL_DEPTH_TEST, false);
+    state.setDepthMask(false);
+    state.setCapability(GL_BLEND, false);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_TEXTURE_CUBE_MAP_SEAMLESS, true);
 
-    glUseProgram(m_shader);
+    state.useProgram(m_shader);
 
     glUniformMatrix4fv(glGetUniformLocation(m_shader, "uInverseViewProjection"), 1, GL_FALSE,
                        &inverseViewProjection[0][0]);
@@ -423,28 +425,24 @@ void Skybox::draw(const mat4& inverseViewProjection, const vec3& cameraPosition)
 
     glBindTextureUnit(0, m_texture);
 
-    glBindVertexArray(m_vertexArray);
+    state.bindVertexArray(m_vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     // Programm vor der VAO loesen: die VAO-Attributbelegung darf sich nicht
     // mehr aendern, solange der Shader gebunden ist (sonst Neukompilierung).
-    glUseProgram(0);
-    glBindVertexArray(0);
+    state.useProgram(0);
+    state.bindVertexArray(0);
     glBindTextureUnit(0, 0);
 
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
+    state.setDepthMask(true);
+    state.setCapability(GL_DEPTH_TEST, true);
 }
 
 void Skybox::SetSeamless(const bool seamless) {
     if (GetCurrentWindow() == nullptr)
         return;
 
-    if (seamless) {
-        glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
-    } else {
-        glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
-    }
+    GetGLState().setCapability(GL_TEXTURE_CUBE_MAP_SEAMLESS, seamless);
 }
 
 bool Skybox::IsSeamless() {

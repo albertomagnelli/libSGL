@@ -12,6 +12,7 @@
 
 #include <sgl/sgl.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,7 @@ namespace {
 class UiTilemapDemo final : public AppState {
 public:
     void setAutoFrames(const u64 frames) noexcept { m_autoFrames = frames; }
+    void setShowStats(const bool show) noexcept { m_showStats = show; }
 
     void onEnter(App& app) override {
         (void)app;
@@ -53,9 +55,14 @@ public:
         if (IsKeyPressed(Key::Escape)) {
             app.requestExit();
         }
+        if (IsKeyPressed(Key::F3)) {
+            m_showStats = !m_showStats;
+        }
     }
 
     void onUpdate(App&, const f32 delta) override {
+        m_frameMs = m_frameMs <= 0.0f ? delta * 1000.0f
+                                     : m_frameMs + (delta * 1000.0f - m_frameMs) * 0.1f;
         if (!m_loaded) {
             return;
         }
@@ -97,6 +104,7 @@ public:
         EndBatch2d();
         BeginRender2d(&m_batch, m_camera.viewMatrix(viewportSize));
         EndRender2d();
+        m_worldStats = GetLastRender2dStats();
 
         // ── HUD ──────────────────────────────────────────────────────────────
         BeginBatch2d(&m_batch);
@@ -123,11 +131,16 @@ public:
         const f32 animationPhase = m_animationEnabled ? std::fmod(time, 0.7f) / 0.7f : 0.0f;
         m_ui.progressBar(Rectangle{36.0f, 204.0f, 308.0f, 12.0f}, animationPhase);
         m_ui.label(Rectangle{36.0f, 218.0f, 308.0f, 24.0f},
-                   "A/D/W/S: Kamera  |  Maus: UI  |  Esc: Ende", TextAlign::Left);
+                   "A/D/W/S: Kamera  |  Maus: UI  |  F3: Stats  |  Esc: Ende",
+                   TextAlign::Left);
 
         if (!m_error.empty()) {
             m_ui.label(Rectangle{36.0f, 280.0f, 500.0f, 60.0f}, m_error, TextAlign::Left,
                        Color{255, 120, 120, 255});
+        }
+
+        if (m_showStats) {
+            DrawStatsOverlay(viewportSize);
         }
 
         EndBatch2d();
@@ -140,6 +153,39 @@ public:
     }
 
 private:
+    void DrawStatsOverlay(const vec2 viewportSize) {
+        const f32 panelWidth = 336.0f;
+        const f32 x = std::max(viewportSize.x - panelWidth - 20.0f, 380.0f);
+        const f32 y = 20.0f;
+        m_ui.panel(Rectangle{x, y, panelWidth, 196.0f});
+
+        const GLStateStats& gl = GetGLState().getStats();
+        const Render3dStats& stats3d = GetLastRender3dStats();
+        const f32 fps = m_frameMs > 0.0f ? 1000.0f / m_frameMs : 0.0f;
+        std::array<char, 192> line{};
+
+        const auto row = [&](const f32 offset, const char* format, auto... values) {
+            std::snprintf(line.data(), line.size(), format, values...);
+            m_ui.label(Rectangle{x + 14.0f, y + offset, panelWidth - 28.0f, 22.0f}, line.data(),
+                       TextAlign::Left);
+        };
+
+        row(12.0f, "Frame %.2f ms  (%.0f FPS)", m_frameMs, fps);
+        row(38.0f, "2D  %u Draws  %u Batches  %u Cmds", m_worldStats.drawCalls,
+            m_worldStats.batches, m_worldStats.commands);
+        row(62.0f, "Verts %llu   Tris %llu",
+            static_cast<unsigned long long>(m_worldStats.vertices),
+            static_cast<unsigned long long>(m_worldStats.triangles));
+        row(86.0f, "Tex %u   State %u   GPU %.2f ms", m_worldStats.textureSwitches,
+            m_worldStats.stateChanges, m_worldStats.gpuTimeMs);
+        row(110.0f, "GLState  %u redundant", gl.redundantCalls);
+        row(134.0f, "Prog %u   VAO %u   Tex %u", gl.programSwitches, gl.vertexArraySwitches,
+            gl.textureBinds);
+        row(158.0f, "3D  %llu Draws  %llu Tris  %.2f ms",
+            static_cast<unsigned long long>(stats3d.drawCalls),
+            static_cast<unsigned long long>(stats3d.triangles), stats3d.gpuTimeMs);
+    }
+
     void CenterCamera() {
         m_camera.position =
             vec2(static_cast<f32>(m_map.getWidth() * m_map.getTileWidth()) * 0.5f,
@@ -153,7 +199,10 @@ private:
     Ui2d m_ui{};
     bool m_loaded{false};
     bool m_animationEnabled{true};
+    bool m_showStats{false};
     f32 m_zoom{2.5f};
+    f32 m_frameMs{0.0f};
+    Render2dStats m_worldStats{};
     std::string m_error;
     u64 m_autoFrames{0};
 };
@@ -162,9 +211,12 @@ private:
 
 int main(int argc, char** argv) {
     u64 autoFrames = 0;
-    for (i32 i = 1; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0) {
+    bool showStats = false;
+    for (i32 i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             autoFrames = std::strtoull(argv[++i], nullptr, 10);
+        } else if (std::strcmp(argv[i], "--stats") == 0) {
+            showStats = true;
         }
     }
 
@@ -184,6 +236,7 @@ int main(int argc, char** argv) {
 
     UiTilemapDemo state;
     state.setAutoFrames(autoFrames);
+    state.setShowStats(showStats);
     (*app)->run(state);
     app->reset();
     Terminate();

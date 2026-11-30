@@ -140,6 +140,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Button, Checkbox, Slider und ProgressBar, siehe [docs/ui.md](docs/ui.md)
 - Tilemaps: TMJ/TMX-Runtime mit Tilesets, Tile-Animationen und Objekt-Layern,
   siehe [docs/tilemap.md](docs/tilemap.md)
+- Rendering-Diagnose: zentraler `GLState`-Cache, `Render2dStats`/`Render3dStats`,
+  GPU-Timer (`GpuTimer`) und Debug-Labels (`GpuDebugScope`), siehe
+  [docs/glstate.md](docs/glstate.md) und
+  [docs/render-stats.md](docs/render-stats.md)
 
 ## Abhängigkeiten
 

@@ -12,6 +12,7 @@
 #include <sgl/SkyDome.hpp>
 
 #include <sgl/GL.hpp>
+#include <sgl/GLState.hpp>
 #include <sgl/Log.hpp>
 #include <sgl/Window.hpp>
 
@@ -622,7 +623,7 @@ GLuint CreateNoiseVolume(const i32 size) {
     glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTextureParameteri(texture, GL_TEXTURE_WRAP_R, GL_REPEAT);
 
-    glUseProgram(program);
+    GetGLState().useProgram(program);
     glBindImageTexture(0, texture, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
 
     glUniform1i(glGetUniformLocation(program, "u_size"), size);
@@ -634,7 +635,7 @@ GLuint CreateNoiseVolume(const i32 size) {
     glDispatchCompute(static_cast<GLuint>(groups), static_cast<GLuint>(groups),
                       static_cast<GLuint>(groups));
     glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
-    glUseProgram(0);
+    GetGLState().useProgram(0);
 
     glDeleteProgram(program);
 
@@ -979,16 +980,17 @@ void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition
             scaleDown = false;
         } else {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_scaledFramebuffer);
-            glViewport(0, 0, scaledWidth, scaledHeight);
+            GetGLState().setViewport(0, 0, scaledWidth, scaledHeight);
         }
     }
 
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
+    GLState& state = GetGLState();
+    state.setCapability(GL_DEPTH_TEST, false);
+    state.setDepthMask(false);
+    state.setCapability(GL_CULL_FACE, false);
+    state.setCapability(GL_BLEND, false);
 
-    glUseProgram(m_program);
+    state.useProgram(m_program);
 
     glUniformMatrix4fv(m_uniforms.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
     glUniform3f(m_uniforms.cameraPosition, cameraPosition.x, cameraPosition.y, cameraPosition.z);
@@ -1019,31 +1021,31 @@ void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition
         glBindTextureUnit(0, m_noiseTexture);
     glUniform1i(m_uniforms.cloudNoise, 0);
 
-    glBindVertexArray(m_vertexArray);
+    state.bindVertexArray(m_vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     if (scaleDown) {
         // Zurueck in das eigentliche Ziel und das kleinere Himmelsbild
         // bilinear hochskalieren.
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFramebuffer));
-        glViewport(viewport[0], viewport[1], targetWidth, targetHeight);
+        state.setViewport(viewport[0], viewport[1], targetWidth, targetHeight);
 
-        glUseProgram(m_copyProgram);
+        state.useProgram(m_copyProgram);
         glBindTextureUnit(0, m_scaledColor);
         glUniform1i(m_copySource, 0);
-        glBindVertexArray(m_vertexArray);
+        state.bindVertexArray(m_vertexArray);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
     // Programm vor der VAO loesen, damit das Umschalten der Attributbelegung
     // keine Shader-Neukompilierung ausloest.
-    glUseProgram(0);
-    glBindVertexArray(0);
+    state.useProgram(0);
+    state.bindVertexArray(0);
 
     glBindTextureUnit(0, 0);
 
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
+    state.setDepthMask(true);
+    state.setCapability(GL_DEPTH_TEST, true);
 }
 
 } // namespace sgl
