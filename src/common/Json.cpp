@@ -354,8 +354,18 @@ private:
 // -----------------------------------------------------------------------------
 
 Json Json::Parse(const std::string_view text) {
+  // UTF-8-BOM tolerieren (Windows-Editoren und PowerShell Set-Content schreiben
+  // ihn standardmaessig). Ohne Strip scheitert der Parser bereits bei Position 0.
+  std::string_view input = text;
+  if (input.size() >= 3 &&
+      static_cast<unsigned char>(input[0]) == 0xEF &&
+      static_cast<unsigned char>(input[1]) == 0xBB &&
+      static_cast<unsigned char>(input[2]) == 0xBF) {
+    input.remove_prefix(3);
+  }
+
   Json       document;
-  JsonParser parser(text);
+  JsonParser parser(input);
 
   if (!parser.parse(document)) {
     Json failed;

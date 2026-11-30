@@ -136,6 +136,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - Ressourcen: `ResourceManager`/`ResourceCache<T>` mit stabilen Handles,
   Manifest (JSON), asynchronem CPU-Laden und Hot Reload über Datei-Timestamps
   (`sgl::Resources`, siehe [docs/resources.md](docs/resources.md))
+- UI/HUD: `TextLayout` mit Umbruch/Alignment und `Ui2d` mit Panel, Label,
+  Button, Checkbox, Slider und ProgressBar, siehe [docs/ui.md](docs/ui.md)
+- Tilemaps: TMJ/TMX-Runtime mit Tilesets, Tile-Animationen und Objekt-Layern,
+  siehe [docs/tilemap.md](docs/tilemap.md)
 
 ## Abhängigkeiten
 

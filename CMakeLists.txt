@@ -78,6 +78,7 @@ set(SGL_SOURCES
     src/gl/Material.cpp
     src/gl/MeshVertex.cpp
     src/gl/Model.cpp
+    src/gl/Tilemap.cpp
     src/gl/Render2d.cpp
     src/gl/Render3d.cpp
     src/gl/SkyDome.cpp
