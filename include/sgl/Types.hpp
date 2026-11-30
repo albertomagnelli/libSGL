@@ -39,3 +39,8 @@
     using mat4 = glm::mat4;
     using quat = glm::quat;
 #endif
+
+#ifndef SGL_MATH_CONSTANTS
+#define SGL_MATH_CONSTANTS
+constexpr f32 kPi = 3.14159265358979323846f;
+#endif

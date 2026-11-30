@@ -1,0 +1,75 @@
+#include <catch_amalgamated.hpp>
+
+#include <sgl/App.hpp>
+
+using namespace sgl;
+
+namespace {
+
+class CountingState final : public AppState {
+public:
+    void onEnter(App&) override { ++entered; }
+    void onInput(App&) override { ++inputs; }
+    void onFixedUpdate(App&, f32) override { ++fixed; }
+    void onUpdate(App&, f32 delta) override {
+        ++updates;
+        lastDelta = delta;
+    }
+    void onRender(App&) override {
+        ++renders;
+        if (renders >= kTargetRenders)
+            appExited->requestExit();
+    }
+    void onExit(App&) override { ++exited; }
+
+    u32 entered{0};
+    u32 inputs{0};
+    u32 fixed{0};
+    u32 updates{0};
+    u32 renders{0};
+    u32 exited{0};
+    f32 lastDelta{0.0f};
+    App* appExited{nullptr};
+    static constexpr u32 kTargetRenders = 4;
+};
+
+} // namespace
+
+TEST_CASE("App führt AppState in einem Fixed-Timestep aus", "[app]") {
+    App::Config config;
+    config.window.width = 160;
+    config.window.height = 120;
+    config.window.title = "sgl app test";
+    config.window.visible = false;
+    config.window.contextVersionMajor = 4;
+    config.window.contextVersionMinor = 6;
+    config.window.contextProfile = ContextProfile::Core;
+    config.swapInterval = 0;
+    config.fixedDeltaSeconds = 1.0f / 60.0f;
+
+    auto app = App::Create(config);
+    if (!app) {
+        SKIP("Kein Fenster vorhanden.");
+    }
+
+    CountingState state;
+    state.appExited = app.value().get();
+    app.value()->run(state);
+    // App/Timing vor dem Freigeben erfassen.
+    const FrameTiming timing = app.value()->getTiming();
+    app->reset();
+    Terminate();
+
+    REQUIRE(state.entered == 1);
+    REQUIRE(state.exited == 1);
+    REQUIRE(state.renders >= CountingState::kTargetRenders);
+    REQUIRE(state.inputs > 0);
+    REQUIRE(state.updates > 0);
+    // Fixed updates können bei sehr schnellen Frames aussetzen; das ist
+    // korrektes Verhalten des Catch-up-Timesteps.
+    REQUIRE(state.lastDelta >= 0.0f);
+    // requestExit passiert in onRender; der Frame endet dort ohne swap, der
+    // Zähler zählt nur vollständig beendete Frames.
+    REQUIRE(timing.frameCount >= CountingState::kTargetRenders - 1);
+    REQUIRE(timing.totalSeconds >= 0.0);
+}

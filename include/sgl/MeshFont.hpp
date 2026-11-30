@@ -53,11 +53,15 @@
 
 #include "Types.hpp"
 
+#include <cstddef>
 #include <filesystem>
+#include <map>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 // Vorwärtsdeklaration aus third_party/ttf2mesh/ttf2mesh.h (dort global)
@@ -98,20 +102,19 @@ struct GlyphMesh3d {
     [[nodiscard]] u32 getTriangleCount() const noexcept { return static_cast<u32>(indices.size() / 3); }
 };
 
-// ─── Font2d ─────────────────────────────────────────────────────────────────
+// ─── Basis für Mesh-Schriften ────────────────────────────────────────────────
+//
+// Enthält den TrueType-Datenzeiger, Metriken und den Glyphen-Netz-Cache.
+// Der Cache verhindert, dass Renderpfade (Font2d-Text, Font3d-Text) dieselbe
+// Glyphe in jedem Frame neu tessellieren.
 
-class Font2d {
+class MeshFontBase {
 public:
-    Font2d() = default;
-    ~Font2d();
-
-    Font2d(Font2d&& other) noexcept;
-    Font2d& operator=(Font2d&& other) noexcept;
-    Font2d(const Font2d&) = delete;
-    Font2d& operator=(const Font2d&) = delete;
-
-    [[nodiscard]] static Font2d FromFile(const std::filesystem::path& file);
-    [[nodiscard]] static Font2d FromMemory(std::span<const u8> data);
+    MeshFontBase() = default;
+    MeshFontBase(MeshFontBase&& other) noexcept;
+    MeshFontBase& operator=(MeshFontBase&& other) noexcept;
+    MeshFontBase(const MeshFontBase&) = delete;
+    MeshFontBase& operator=(const MeshFontBase&) = delete;
 
     // ── Zustand ──────────────────────────────────────────────────────────────
     [[nodiscard]] bool isValid() const noexcept { return m_font != nullptr; }
@@ -134,51 +137,97 @@ public:
     // Anzahl der Zeilen (Trennung an '\n')
     [[nodiscard]] static u32 LineCount(std::string_view text);
 
-    // ── Netze ────────────────────────────────────────────────────────────────
+    // ── Glyphen-Netz-Cache ───────────────────────────────────────────────────
+    //
+    // cachedGlyphMesh liefert eine stabil gültige Referenz auf das gecachte
+    // Netz (auch für fehlende Glyphen). Ideal für Renderpfade: kein
+    // ttf2mesh-Aufruf pro Frame und keine Kopie der Vertices.
+    [[nodiscard]] const GlyphMesh& cachedGlyphMesh(u32 codepoint,
+                                                   MeshQuality quality = MeshQuality::Normal) const;
+
+    // Cache leeren (z. B. nach Schriftwechsel) bzw. Begrenzung setzen.
+    void clearGlyphCache() const noexcept;
+    [[nodiscard]] std::size_t getGlyphCacheSize() const noexcept;
+    void setGlyphCacheLimit(std::size_t limit) noexcept;
+    [[nodiscard]] std::size_t getGlyphCacheLimit() const noexcept;
+
+protected:
+    ~MeshFontBase() = default;
+
+    // Wird von den statischen Fabriken der abgeleiteten Klassen genutzt.
+    void LoadFromFile(const std::filesystem::path& file);
+    void LoadFromMemory(std::span<const u8> data);
+
+    // Tessellierung ohne Cache (Font2d::glyphMesh/cachedGlyphMesh nutzen das).
+    [[nodiscard]] GlyphMesh BuildGlyphMesh(u32 codepoint, MeshQuality quality) const;
+
+    ::ttf_file* m_font{nullptr};
+    std::string m_family;
+
+private:
+    struct CachedMesh2d {
+        MeshQuality quality;
+        GlyphMesh mesh;
+    };
+    struct CachedMesh2dHash {
+        [[nodiscard]] std::size_t operator()(u32 key) const noexcept { return key; }
+    };
+
+    mutable std::unordered_map<u32, CachedMesh2d, CachedMesh2dHash> m_mesh2dCache;
+    std::size_t m_meshCacheLimit{4096};
+};
+
+// ─── Font2d ─────────────────────────────────────────────────────────────────
+
+class Font2d : public MeshFontBase {
+public:
+    Font2d() = default;
+    ~Font2d() = default;
+
+    Font2d(Font2d&& other) noexcept = default;
+    Font2d& operator=(Font2d&& other) noexcept = default;
+    Font2d(const Font2d&) = delete;
+    Font2d& operator=(const Font2d&) = delete;
+
+    [[nodiscard]] static Font2d FromFile(const std::filesystem::path& file);
+    [[nodiscard]] static Font2d FromMemory(std::span<const u8> data);
+
+    // ─── Netze ────────────────────────────────────────────────────────────────
+
     [[nodiscard]] GlyphMesh glyphMesh(u32 codepoint, MeshQuality quality = MeshQuality::Normal) const;
     // Umschließendes Rechteck eines Zeichens in EM (leer, wenn es fehlt)
     [[nodiscard]] bool glyphBounds(u32 codepoint, vec2& minimum, vec2& maximum) const;
-
-protected:
-    ::ttf_file* m_font{nullptr};
-    std::string m_family;
 };
 
 // ─── Font3d ─────────────────────────────────────────────────────────────────
 
-class Font3d {
+class Font3d : public MeshFontBase {
 public:
     Font3d() = default;
-    ~Font3d();
+    ~Font3d() = default;
 
-    Font3d(Font3d&& other) noexcept;
-    Font3d& operator=(Font3d&& other) noexcept;
+    Font3d(Font3d&& other) noexcept = default;
+    Font3d& operator=(Font3d&& other) noexcept = default;
     Font3d(const Font3d&) = delete;
     Font3d& operator=(const Font3d&) = delete;
 
     [[nodiscard]] static Font3d FromFile(const std::filesystem::path& file);
     [[nodiscard]] static Font3d FromMemory(std::span<const u8> data);
 
-    [[nodiscard]] bool isValid() const noexcept { return m_font != nullptr; }
-    [[nodiscard]] u32 getGlyphCount() const noexcept;
-    [[nodiscard]] f32 getAscent() const noexcept;
-    [[nodiscard]] f32 getDescent() const noexcept;
-    [[nodiscard]] f32 getLineHeight() const noexcept;
-    [[nodiscard]] const std::string& getFamilyName() const noexcept { return m_family; }
-
-    [[nodiscard]] bool hasGlyph(u32 codepoint) const;
-    [[nodiscard]] f32 advance(u32 codepoint) const;
-    [[nodiscard]] f32 kerning(u32 left, u32 right) const;
-    // Breite der breitesten Zeile in Pixeln
-    [[nodiscard]] f32 measure(std::string_view text, f32 pixelSize) const;
-
     // depth ist die Gesamttiefe in EM-Einheiten, z läuft von -depth/2 bis +depth/2
     [[nodiscard]] GlyphMesh3d glyphMesh3d(u32 codepoint, f32 depth,
                             MeshQuality quality = MeshQuality::Normal) const;
 
-protected:
-    ::ttf_file* m_font{nullptr};
-    std::string m_family;
+    // Gecachtes 3D-Glyphennetz (siehe MeshFontBase::cachedGlyphMesh).
+    [[nodiscard]] const GlyphMesh3d& cachedGlyphMesh3d(u32 codepoint, f32 depth,
+                                                       MeshQuality quality = MeshQuality::Normal) const;
+
+private:
+    struct CachedMesh3d {
+        GlyphMesh3d mesh;
+    };
+
+    mutable std::map<std::tuple<u32, u8, f32>, CachedMesh3d> m_mesh3dCache;
 };
 
 // ─── Freie Helfer ───────────────────────────────────────────────────────────

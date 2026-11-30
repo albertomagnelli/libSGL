@@ -66,6 +66,7 @@ set(SGL_SOURCES
     src/common/Time.cpp
     src/common/Window.cpp
     src/common/Log.cpp
+    src/common/App.cpp
     src/gl/GL.cpp
     src/gl/Image.cpp
     src/gl/Font.cpp
@@ -364,6 +365,7 @@ if(SGL_BUILD_EXAMPLES)
     add_subdirectory(examples/window)
     add_subdirectory(examples/font)
     add_subdirectory(examples/audio)
+    add_subdirectory(examples/game)
     add_subdirectory(examples/model)
     add_subdirectory(examples/sky)
 endif()

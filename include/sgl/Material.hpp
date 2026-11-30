@@ -135,6 +135,8 @@ public:
     // Unkodierte Normale in [-1, 1]; erzeugt ein 1x1-RGB-Bild.
     void setNormal(const vec3& normal);
     [[nodiscard]] const Image& getNormalMap() const noexcept { return m_normalMap; }
+    // true, wenn per setNormal() eine eigene Normal Map gesetzt wurde.
+    [[nodiscard]] bool hasNormalMap() const noexcept { return m_hasNormalMap; }
     [[nodiscard]] bool isNormalConstant() const noexcept;
 
     // ── Height ───────────────────────────────────────────────────────────────
@@ -168,6 +170,7 @@ private:
     f32 m_alphaCutoff{0.5f};
     bool m_doubleSided{false};
     bool m_castsShadow{true};
+    bool m_hasNormalMap{false};
     f32 m_normalScale{1.0f};
     f32 m_occlusionStrength{1.0f};
     f32 m_emissiveStrength{1.0f};

@@ -126,6 +126,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   (TMJ/TMX, Templates, Wang-Metadaten) und Playtest-Vorschau
   (`tools/leveleditor`, siehe [Editor-README](tools/leveleditor/README.md))
 - Native Zugriffe für X11, Wayland, Win32, Cocoa, EGL und OSMesa
+- Spiel-Basis: `App`/`AppState` mit Fixed-Timestep-Hauptschleife,
+  `Camera2d`/`Camera2dController` (Follow, Shake) und
+  `Camera3dController` (Orbit/FirstPerson), siehe `docs/app.md` und
+  `docs/camera.md`
 
 ## Abhängigkeiten
 

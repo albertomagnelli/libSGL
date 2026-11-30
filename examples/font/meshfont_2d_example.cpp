@@ -106,7 +106,7 @@ TextGeometry BuildText(const Font2d& font, const std::vector<std::string>& lines
                 penX += font.kerning(previous, codepoint) * pixelSize;
             }
 
-            const GlyphMesh mesh = font.glyphMesh(codepoint, MeshQuality::High);
+            const GlyphMesh& mesh = font.cachedGlyphMesh(codepoint, MeshQuality::High);
             if (!mesh.isEmpty()) {
                 // Grenzen des Glyphen in Bildpixeln
                 f32 minX = mesh.positions[0].x;

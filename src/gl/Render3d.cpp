@@ -153,8 +153,9 @@ struct MaterialRecord {
     vec4 emissiveFactor{0.0f};
     vec4 params0{1.0f, 1.0f, 1.0f, 1.0f};  // metallic, roughness, ao, normalScale
     vec4 params1{1.0f, 1.0f, 0.5f, 0.0f};  // occlusion, emissive, alphaCutoff, alphaMode
+    vec4 params2{0.0f};                    // x = hasNormalMap
 };
-static_assert(sizeof(MaterialRecord) == 112, "MaterialRecord-Layout");
+static_assert(sizeof(MaterialRecord) == 128, "MaterialRecord-Layout");
 
 struct DrawElementsIndirectCommand {
     u32 indexCount{0};
@@ -557,6 +558,36 @@ float PointShadowFactor(const int lightIndex, const vec3 worldPosition, const ve
 }
 )";
 
+// Robuster TBN-Aufbau. Der Standard-Tangent eines MeshVertex ist (1,0,0);
+// bei Flaechen mit Normalen entlang +/-X wird die projizierte Tangente dann
+// null. normalize(0) = NaN wuerde den gesamten Normalenvektor zerstoeren.
+const char* const kSurfaceNormal = R"(
+vec3 SafeSurfaceNormal(const vec3 sourceNormal, const vec3 sourceTangent,
+                       const float handedness, const vec4 normalSample,
+                       const float normalScale) {
+    const vec3 n = normalize(sourceNormal);
+
+    vec3 t = sourceTangent - n * dot(n, sourceTangent);
+    float lengthSquared = dot(t, t);
+    if (lengthSquared < 1e-8) {
+        const vec3 helper = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        t = cross(helper, n);
+        lengthSquared = dot(t, t);
+    }
+    if (lengthSquared < 1e-8) {
+        t = vec3(1.0, 0.0, 0.0);
+    }
+
+    const vec3 T = normalize(t);
+    const float h = handedness < 0.0 ? -1.0 : 1.0;
+    const vec3 B = cross(n, T) * h;
+
+    const vec3 sampledNormal = normalSample.rgb * 2.0 - 1.0;
+    return normalize(mat3(T, B, n) *
+                     vec3(sampledNormal.xy * normalScale, sampledNormal.z));
+}
+)";
+
 const char* const kBindlessMaterial = R"(
 #extension GL_ARB_bindless_texture : require
 
@@ -571,6 +602,7 @@ struct GpuMaterial {
     vec4 emissiveFactor;
     vec4 params0;
     vec4 params1;
+    vec4 params2;
 };
 
 layout(std430, binding = 9) readonly buffer MaterialBuffer { GpuMaterial uMaterials[]; };
@@ -587,6 +619,7 @@ layout(std430, binding = 8) readonly buffer CommandInfo { uvec4 uCommandInfo[]; 
 #define MATERIAL_EMISSIVE_FACTOR MATERIAL_DATA.emissiveFactor
 #define MATERIAL_PARAMS0 MATERIAL_DATA.params0
 #define MATERIAL_PARAMS1 MATERIAL_DATA.params1
+#define MATERIAL_PARAMS2 MATERIAL_DATA.params2
 )";
 
 const char* const kClassicMaterial = R"(
@@ -601,6 +634,7 @@ uniform vec4 uAlbedoFactor;
 uniform vec4 uEmissiveFactor;
 uniform vec4 uParams0;
 uniform vec4 uParams1;
+uniform vec4 uParams2;
 
 #define MATERIAL_ALBEDO texture(uAlbedo, vUv)
 #define MATERIAL_METALLIC texture(uMetallic, vUv).r
@@ -612,6 +646,7 @@ uniform vec4 uParams1;
 #define MATERIAL_EMISSIVE_FACTOR uEmissiveFactor
 #define MATERIAL_PARAMS0 uParams0
 #define MATERIAL_PARAMS1 uParams1
+#define MATERIAL_PARAMS2 uParams2
 )";
 
 const char* const kForwardBody = R"(
@@ -637,10 +672,10 @@ void main() {
                           MATERIAL_PARAMS1.y;
 
     vec3 N = normalize(vNormal);
-    const vec3 T = normalize(vTangent - N * dot(N, vTangent));
-    const vec3 B = cross(N, T) * vHandedness;
-    const vec3 sampledNormal = MATERIAL_NORMAL.rgb * 2.0 - 1.0;
-    N = normalize(mat3(T, B, N) * vec3(sampledNormal.xy * MATERIAL_PARAMS0.w, sampledNormal.z));
+    if (MATERIAL_PARAMS2.x > 0.5) {
+        N = SafeSurfaceNormal(vNormal, vTangent, vHandedness, MATERIAL_NORMAL,
+                              MATERIAL_PARAMS0.w);
+    }
 
     const vec3 V = normalize(uCameraPosition - vWorldPos);
 
@@ -695,10 +730,10 @@ void main() {
                           MATERIAL_PARAMS1.y;
 
     vec3 N = normalize(vNormal);
-    const vec3 T = normalize(vTangent - N * dot(N, vTangent));
-    const vec3 B = cross(N, T) * vHandedness;
-    const vec3 sampledNormal = MATERIAL_NORMAL.rgb * 2.0 - 1.0;
-    N = normalize(mat3(T, B, N) * vec3(sampledNormal.xy * MATERIAL_PARAMS0.w, sampledNormal.z));
+    if (MATERIAL_PARAMS2.x > 0.5) {
+        N = SafeSurfaceNormal(vNormal, vTangent, vHandedness, MATERIAL_NORMAL,
+                              MATERIAL_PARAMS0.w);
+    }
 
     gAlbedo = vec4(albedoSample.rgb, metallic);
     gNormal = vec4(N, roughness);
@@ -932,6 +967,7 @@ std::string BuildSurfaceShader(const bool bindless, const bool gbuffer) {
     source += bindless ? kBindlessMaterial : kClassicMaterial;
     source += kLightCommon;
     source += kShadowSampling;
+    source += kSurfaceNormal;
     source += gbuffer ? kGBufferBody : kForwardBody;
     return source;
 }
@@ -1542,6 +1578,9 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
                                       gpu.normalScale);
         binding.record.params1 = vec4(gpu.occlusionStrength, gpu.emissiveStrength,
                                       gpu.alphaCutoff, static_cast<f32>(gpu.alphaMode));
+        const bool hasNormalMap = instance.material->hasNormalMap() &&
+                                  (instance.material->getNormalScale() != 0.0f);
+        binding.record.params2 = vec4(hasNormalMap ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         return binding;
     }
 
@@ -1561,6 +1600,7 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
     binding.record.params0 = vec4(overrideMaterial.metallic, overrideMaterial.roughness,
                                   1.0f, 1.0f);
     binding.record.params1 = vec4(1.0f, 1.0f, 0.5f, 0.0f);
+    binding.record.params2 = vec4(0.0f);
     return binding;
 }
 
@@ -2313,6 +2353,7 @@ void BindClassicMaterial(Shader& shader, Render3dDevice& device,
     shader.setUniform("uEmissiveFactor", binding.record.emissiveFactor);
     shader.setUniform("uParams0", binding.record.params0);
     shader.setUniform("uParams1", binding.record.params1);
+    shader.setUniform("uParams2", binding.record.params2);
 }
 
 void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSettings& settings,
@@ -2839,6 +2880,17 @@ void DrawMesh(const Mesh& mesh, const mat4& transform) {
 
 namespace {
 
+// Liefert eine deterministische, zur Normalen senkrechte Tangente. Damit ist
+// das Font3d-Mesh auch dann korrekt fuer Normal Maps aufgestellt, wenn die
+// Normale parallel zur Default-Tangente (1,0,0) liegt.
+vec3 OrthogonalTangent(const vec3& normal) noexcept {
+    const vec3 up = std::abs(normal.y) < 0.99f ? vec3(0.0f, 1.0f, 0.0f)
+                                               : vec3(1.0f, 0.0f, 0.0f);
+    const vec3 tangent = glm::cross(normal, up);
+    const f32 length = glm::length(tangent);
+    return length > 1e-6f ? tangent / length : vec3(1.0f, 0.0f, 0.0f);
+}
+
 Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 size,
                    const f32 depth, const MeshQuality quality) {
     Mesh mesh;
@@ -2866,7 +2918,7 @@ Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 si
 
         if (previous.has_value()) penX += font.kerning(*previous, codepoint) * size;
 
-        const GlyphMesh3d glyph = font.glyphMesh3d(codepoint, depth, quality);
+        const GlyphMesh3d& glyph = font.cachedGlyphMesh3d(codepoint, depth, quality);
         if (!glyph.isEmpty()) {
             const u32 base = static_cast<u32>(mesh.getVertices().size());
 
@@ -2878,6 +2930,7 @@ Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 si
                 vertex.setPosition(vec3(penX + position.x * size, baseline + position.y * size,
                                         position.z * size));
                 vertex.setNormal(normal);
+                vertex.setTangent(vec4(OrthogonalTangent(normal), 1.0f));
                 vertex.setUv(vec2(0.0f));
                 mesh.getVertices().push_back(vertex);
             }

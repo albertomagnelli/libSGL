@@ -12,6 +12,8 @@ add_executable(sgl_tests
     test_model.cpp
     test_obj.cpp
     test_input.cpp
+    test_camera.cpp
+    test_app.cpp
     test_window_functions.cpp
     test_noise.cpp
     test_collision_animatedsprite.cpp

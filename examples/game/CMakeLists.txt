@@ -1,0 +1,1 @@
+sgl_add_example(sgl_example_game_template game_template.cpp)

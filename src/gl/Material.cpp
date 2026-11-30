@@ -201,6 +201,7 @@ bool Material::isAmbientOcclusionConstant() const noexcept { return IsConstant(m
 
 void Material::setNormal(const Image& image) {
   m_normalMap = ToRgb(image, "Normal");
+  m_hasNormalMap = true;
 }
 
 void Material::setNormal(const vec3& normal) {
@@ -208,6 +209,7 @@ void Material::setNormal(const vec3& normal) {
   const vec3 unit = length > 0.0f ? normal / length : vec3(0.0f, 0.0f, 1.0f);
 
   m_normalMap = MakeNormalImage(unit);
+  m_hasNormalMap = true;
 }
 
 bool Material::isNormalConstant() const noexcept { return IsConstant(m_normalMap); }

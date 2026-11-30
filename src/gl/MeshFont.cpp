@@ -106,104 +106,107 @@ f32 MeasureEm(const ttf_t* font, const std::string_view text) {
 
 }  // namespace
 
-// ─── Font2d ─────────────────────────────────────────────────────────────────
+// ─── MeshFontBase ────────────────────────────────────────────────────────────
 
-Font2d::~Font2d() {
-    if (m_font != nullptr) {
-        ttf_free(m_font);
-    }
-}
-
-Font2d::Font2d(Font2d&& other) noexcept : m_font(other.m_font), m_family(std::move(other.m_family)) {
+MeshFontBase::MeshFontBase(MeshFontBase&& other) noexcept
+    : m_font(other.m_font), m_family(std::move(other.m_family)),
+      m_mesh2dCache(std::move(other.m_mesh2dCache)),
+      m_meshCacheLimit(other.m_meshCacheLimit) {
     other.m_font = nullptr;
+    other.m_mesh2dCache.clear();
 }
 
-Font2d& Font2d::operator=(Font2d&& other) noexcept {
+MeshFontBase& MeshFontBase::operator=(MeshFontBase&& other) noexcept {
     if (this != &other) {
         if (m_font != nullptr) {
             ttf_free(m_font);
         }
         m_font = other.m_font;
         m_family = std::move(other.m_family);
+        m_mesh2dCache = std::move(other.m_mesh2dCache);
+        m_meshCacheLimit = other.m_meshCacheLimit;
         other.m_font = nullptr;
+        other.m_mesh2dCache.clear();
     }
     return *this;
 }
 
-Font2d Font2d::FromFile(const std::filesystem::path& file) {
-    Font2d font;
+void MeshFontBase::LoadFromFile(const std::filesystem::path& file) {
     ttf_t* raw = nullptr;
     if (const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
         result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, file.string()));
     }
-    font.m_font = raw;
-    font.m_family = FamilyOf(raw);
-    SLOGD << "Font2d geladen: " << font.m_family << " (" << raw->nglyphs << " Glyphen)";
-    return font;
+    if (m_font != nullptr) {
+        ttf_free(m_font);
+    }
+    m_font = raw;
+    m_family = FamilyOf(raw);
+    clearGlyphCache();
+    SLOGD << "MeshFont geladen: " << m_family << " (" << raw->nglyphs << " Glyphen)";
 }
 
-Font2d Font2d::FromMemory(std::span<const u8> data) {
+void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
     if (data.empty()) {
-        throw MeshFontError("Font2d: leerer Puffer");
+        throw MeshFontError("MeshFont: leerer Puffer");
     }
-    Font2d font;
     ttf_t* raw = nullptr;
-
     // ttf2mesh konvertiert die Tabellen in-place. Der Aufrufer darf einen
     // konstanten Puffer (z. B. die eingebettete Standardschrift) uebergeben,
     // daher arbeitet der Parser auf einer eigenen Kopie.
-    std::vector<u8> mutableData(data.begin(), data.end());
-
+    const std::vector<u8> mutableData(data.begin(), data.end());
     if (const i32 result = ttf_load_from_mem(
-            mutableData.data(), static_cast<int>(mutableData.size()), &raw, false);
+            const_cast<u8*>(mutableData.data()), static_cast<int>(mutableData.size()), &raw, false);
         result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, "<Speicher>"));
     }
-    font.m_font = raw;
-    font.m_family = FamilyOf(raw);
-    return font;
+    if (m_font != nullptr) {
+        ttf_free(m_font);
+    }
+    m_font = raw;
+    m_family = FamilyOf(raw);
+    clearGlyphCache();
 }
 
-u32 Font2d::getGlyphCount() const noexcept {
+u32 MeshFontBase::getGlyphCount() const noexcept {
     return m_font == nullptr ? 0 : static_cast<u32>(m_font->nglyphs);
 }
 
-f32 Font2d::getAscent() const noexcept {
+f32 MeshFontBase::getAscent() const noexcept {
     return m_font == nullptr ? 0.0f : m_font->hhea.ascender;
 }
 
-f32 Font2d::getDescent() const noexcept {
+f32 MeshFontBase::getDescent() const noexcept {
     return m_font == nullptr ? 0.0f : -m_font->hhea.descender;
 }
 
-f32 Font2d::getLineHeight() const noexcept {
+f32 MeshFontBase::getLineHeight() const noexcept {
     if (m_font == nullptr) {
         return 0.0f;
     }
     return m_font->hhea.ascender - m_font->hhea.descender + m_font->hhea.lineGap;
 }
 
-bool Font2d::hasGlyph(const u32 codepoint) const {
+bool MeshFontBase::hasGlyph(const u32 codepoint) const {
     return m_font != nullptr && ttf_find_glyph(m_font, codepoint) >= 0;
 }
 
-f32 Font2d::advance(const u32 codepoint) const {
+f32 MeshFontBase::advance(const u32 codepoint) const {
     return m_font == nullptr ? 0.0f : AdvanceOf(m_font, codepoint);
 }
 
-f32 Font2d::kerning(const u32 left, const u32 right) const {
+f32 MeshFontBase::kerning(const u32 left, const u32 right) const {
     return KerningOf(m_font, left, right);
 }
 
-f32 Font2d::measure(const std::string_view text, const f32 pixelSize) const {
+f32 MeshFontBase::measure(const std::string_view text, const f32 pixelSize) const {
     if (m_font == nullptr) {
         return 0.0f;
     }
     return MeasureEm(m_font, text) * pixelSize;
 }
 
-u32 Font2d::LineCount(const std::string_view text) {
+u32 MeshFontBase::LineCount(const std::string_view text) {
     u32 lines = 1;
     for (const char character : text) {
         if (character == '\n') {
@@ -213,7 +216,22 @@ u32 Font2d::LineCount(const std::string_view text) {
     return lines;
 }
 
-GlyphMesh Font2d::glyphMesh(const u32 codepoint, const MeshQuality quality) const {
+const GlyphMesh& MeshFontBase::cachedGlyphMesh(const u32 codepoint,
+                                               const MeshQuality quality) const {
+    if (getGlyphCacheSize() >= m_meshCacheLimit) {
+        clearGlyphCache();
+    }
+
+    const u32 key = (codepoint << 8) | static_cast<u32>(quality);
+    auto [entry, inserted] =
+        m_mesh2dCache.try_emplace(key, CachedMesh2d{quality, GlyphMesh{}});
+    if (inserted && (m_font != nullptr)) {
+        entry->second.mesh = BuildGlyphMesh(codepoint, quality);
+    }
+    return entry->second.mesh;
+}
+
+GlyphMesh MeshFontBase::BuildGlyphMesh(const u32 codepoint, const MeshQuality quality) const {
     GlyphMesh result;
     if (m_font == nullptr) {
         return result;
@@ -232,7 +250,7 @@ GlyphMesh Font2d::glyphMesh(const u32 codepoint, const MeshQuality quality) cons
     }
     if (status != TTF_DONE) {
         ttf_free_mesh(mesh);
-        throw MeshFontError("Font2d: Netz für U+" + std::to_string(codepoint) + " fehlgeschlagen (" +
+        throw MeshFontError("MeshFont: Netz für U+" + std::to_string(codepoint) + " fehlgeschlagen (" +
                             std::to_string(status) + ")");
     }
 
@@ -248,6 +266,40 @@ GlyphMesh Font2d::glyphMesh(const u32 codepoint, const MeshQuality quality) cons
     }
     ttf_free_mesh(mesh);
     return result;
+}
+
+void MeshFontBase::clearGlyphCache() const noexcept {
+    m_mesh2dCache.clear();
+}
+
+std::size_t MeshFontBase::getGlyphCacheSize() const noexcept {
+    return m_mesh2dCache.size();
+}
+
+void MeshFontBase::setGlyphCacheLimit(const std::size_t limit) noexcept {
+    m_meshCacheLimit = std::max<std::size_t>(limit, 64);
+}
+
+std::size_t MeshFontBase::getGlyphCacheLimit() const noexcept {
+    return m_meshCacheLimit;
+}
+
+// ─── Font2d ─────────────────────────────────────────────────────────────────
+
+Font2d Font2d::FromFile(const std::filesystem::path& file) {
+    Font2d font;
+    font.LoadFromFile(file);
+    return font;
+}
+
+Font2d Font2d::FromMemory(const std::span<const u8> data) {
+    Font2d font;
+    font.LoadFromMemory(data);
+    return font;
+}
+
+GlyphMesh Font2d::glyphMesh(const u32 codepoint, const MeshQuality quality) const {
+    return BuildGlyphMesh(codepoint, quality);
 }
 
 bool Font2d::glyphBounds(const u32 codepoint, vec2& minimum, vec2& maximum) const {
@@ -266,93 +318,18 @@ bool Font2d::glyphBounds(const u32 codepoint, vec2& minimum, vec2& maximum) cons
 
 // ─── Font3d ─────────────────────────────────────────────────────────────────
 
-Font3d::~Font3d() {
-    if (m_font != nullptr) {
-        ttf_free(m_font);
-    }
-}
-
-Font3d::Font3d(Font3d&& other) noexcept : m_font(other.m_font), m_family(std::move(other.m_family)) {
-    other.m_font = nullptr;
-}
-
-Font3d& Font3d::operator=(Font3d&& other) noexcept {
-    if (this != &other) {
-        if (m_font != nullptr) {
-            ttf_free(m_font);
-        }
-        m_font = other.m_font;
-        m_family = std::move(other.m_family);
-        other.m_font = nullptr;
-    }
-    return *this;
-}
-
 Font3d Font3d::FromFile(const std::filesystem::path& file) {
     Font3d font;
-    ttf_t* raw = nullptr;
-    if (const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
-        result != TTF_DONE || raw == nullptr) {
-        throw MeshFontError(ErrorText(result, file.string()));
-    }
-    font.m_font = raw;
-    font.m_family = FamilyOf(raw);
-    SLOGD << "Font3d geladen: " << font.m_family;
+    font.LoadFromFile(file);
+    font.m_mesh3dCache.clear();
     return font;
 }
 
-Font3d Font3d::FromMemory(std::span<const u8> data) {
-    if (data.empty()) {
-        throw MeshFontError("Font3d: leerer Puffer");
-    }
+Font3d Font3d::FromMemory(const std::span<const u8> data) {
     Font3d font;
-    ttf_t* raw = nullptr;
-    if (const i32 result =
-            ttf_load_from_mem(data.data(), static_cast<int>(data.size()), &raw, false);
-        result != TTF_DONE || raw == nullptr) {
-        throw MeshFontError(ErrorText(result, "<Speicher>"));
-    }
-    font.m_font = raw;
-    font.m_family = FamilyOf(raw);
+    font.LoadFromMemory(data);
+    font.m_mesh3dCache.clear();
     return font;
-}
-
-u32 Font3d::getGlyphCount() const noexcept {
-    return m_font == nullptr ? 0 : static_cast<u32>(m_font->nglyphs);
-}
-
-f32 Font3d::getAscent() const noexcept {
-    return m_font == nullptr ? 0.0f : m_font->hhea.ascender;
-}
-
-f32 Font3d::getDescent() const noexcept {
-    return m_font == nullptr ? 0.0f : -m_font->hhea.descender;
-}
-
-f32 Font3d::getLineHeight() const noexcept {
-    if (m_font == nullptr) {
-        return 0.0f;
-    }
-    return m_font->hhea.ascender - m_font->hhea.descender + m_font->hhea.lineGap;
-}
-
-bool Font3d::hasGlyph(const u32 codepoint) const {
-    return m_font != nullptr && ttf_find_glyph(m_font, codepoint) >= 0;
-}
-
-f32 Font3d::advance(const u32 codepoint) const {
-    return m_font == nullptr ? 0.0f : AdvanceOf(m_font, codepoint);
-}
-
-f32 Font3d::kerning(const u32 left, const u32 right) const {
-    return KerningOf(m_font, left, right);
-}
-
-f32 Font3d::measure(const std::string_view text, const f32 pixelSize) const {
-    if (m_font == nullptr) {
-        return 0.0f;
-    }
-    return MeasureEm(m_font, text) * pixelSize;
 }
 
 GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
@@ -404,12 +381,37 @@ GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
     return result;
 }
 
+const GlyphMesh3d& Font3d::cachedGlyphMesh3d(const u32 codepoint, const f32 depth,
+                                             const MeshQuality quality) const {
+    if (m_mesh3dCache.size() >= getGlyphCacheLimit()) {
+        m_mesh3dCache.clear();
+    }
+
+    const auto key = std::make_tuple(codepoint, static_cast<u8>(quality), depth);
+    auto [entry, inserted] = m_mesh3dCache.try_emplace(key, CachedMesh3d{GlyphMesh3d{}});
+    if (inserted && isValid() && (depth > 0.0f)) {
+        entry->second.mesh = glyphMesh3d(codepoint, depth, quality);
+    }
+    return entry->second.mesh;
+}
+
 // ─── Schriftsuche ───────────────────────────────────────────────────────────
 
 Font2d g_defaultFont2d{};
 
 std::filesystem::path FindSystemFont(const std::string& preferred) {
-    for (const char* variable : {"SGL_FONT", "LIBRAY_FONT"}) {
+    constexpr const char* fontEnvironment = "SGL_FONT";
+    // LIBRAY_FONT ist der alte Name; SGL_FONT ist ab jetzt dokumentiert.
+    static bool warnedLegacyVariable = false;
+    if (!warnedLegacyVariable) {
+        if (const char* legacy = std::getenv("LIBRAY_FONT");
+            legacy != nullptr && *legacy != '\0') {
+            warnedLegacyVariable = true;
+            SLOGW << "LIBRAY_FONT ist veraltet; bitte SGL_FONT verwenden.";
+        }
+    }
+
+    for (const char* variable : {fontEnvironment, "LIBRAY_FONT"}) {
         if (const char* fromEnvironment = std::getenv(variable);
             fromEnvironment != nullptr && *fromEnvironment != '\0') {
             if (const std::filesystem::path path(fromEnvironment);

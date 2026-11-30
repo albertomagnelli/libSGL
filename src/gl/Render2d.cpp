@@ -974,7 +974,7 @@ void AddText(const Font2d& font, const std::string_view text, const vec2 positio
 
         if (previous.has_value()) penX += font.kerning(*previous, codepoint) * pixelSize;
 
-        const GlyphMesh mesh = font.glyphMesh(codepoint, quality);
+        const GlyphMesh& mesh = font.cachedGlyphMesh(codepoint, quality);
         if (!mesh.isEmpty()) {
             const u32 glyphBase = static_cast<u32>(VertexCount());
 

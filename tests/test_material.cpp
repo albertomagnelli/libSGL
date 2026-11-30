@@ -21,6 +21,7 @@ TEST_CASE("Material hat PBR-Standardwerte als 1x1-Bilder", "[material]") {
     REQUIRE(material.isRoughnessConstant());
     REQUIRE(material.isAmbientOcclusionConstant());
     REQUIRE(material.isNormalConstant());
+    REQUIRE_FALSE(material.hasNormalMap());
     REQUIRE(material.isHeightConstant());
     REQUIRE(material.isEmissiveConstant());
 
@@ -80,6 +81,8 @@ TEST_CASE("Material erzeugt fuer Einzelwerte 1x1-Bilder", "[material]") {
     material.setEmissive(BLUE);
     material.setNormal(vec3(0.0f, 0.0f, 1.0f));
 
+    REQUIRE(material.hasNormalMap());
+
     REQUIRE(material.getAlbedoMap().getWidth() == 1);
     REQUIRE(material.getAlbedoMap().getHeight() == 1);
     REQUIRE(material.getAlbedoMap().getFormat() == ImageFormat::Rgb);
@@ -122,6 +125,7 @@ TEST_CASE("Material prueft Map-Groessen", "[material]") {
     Image normal(4, 2, ImageFormat::Rgb);
     normal.fill(std::array<u8, 4>{128, 128, 255, 255});
     material.setNormal(normal);
+    REQUIRE(material.hasNormalMap());
     REQUIRE(material.hasConsistentTextureSize());
 
     Image wrongSize(3, 3, ImageFormat::Gray);

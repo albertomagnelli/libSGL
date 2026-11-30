@@ -23,6 +23,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+
+// GLM-GTX-Erweiterungen sind laut GLM experimental; das Beispiel nutzt sie
+// bewusst für Matrix-Decompose.
+#define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/matrix_decompose.hpp>
 
 #include <algorithm>

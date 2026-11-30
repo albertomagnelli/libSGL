@@ -80,7 +80,7 @@ Mesh BuildTextMesh(const Font3d& font, const std::vector<std::string>& lines, f3
             penX += font.kerning(static_cast<u32>(previous), codepoint) * pixelSize;
         }
 
-        const GlyphMesh3d glyph = font.glyphMesh3d(codepoint, depthEm, MeshQuality::Normal);
+        const GlyphMesh3d& glyph = font.cachedGlyphMesh3d(codepoint, depthEm, MeshQuality::Normal);
         if (!glyph.isEmpty()) {
             // Farbton wandert über den Satz, Helligkeit je Glyphe leicht variiert
             const f32 hue = std::fmod(static_cast<f32>(glyphIndex) * 7.0f, 360.0f);
