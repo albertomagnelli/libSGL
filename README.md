@@ -94,6 +94,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Material-Varianten. 3D-Text kommt über `DrawText(const Font3d&, ...)` dazu.
 - Kollisionsformen: Deckungsmasken aus dem Alphakanal mit Rotation und
   pixelgenauen Überschneidungstests (`sgl::CollisionShape`)
+- Physik-Basis: 2D-/3D-AABB, Kreis/Sphere/Capsule, Raycasts, Swept-AABB,
+  Move-and-Slide und DebugDraw (`sgl::Physics2d`, `sgl::Physics3d`,
+  `sgl::DebugDraw`, siehe [docs/physics.md](docs/physics.md))
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve
   (`sgl::Framebuffer`)
 - Audio: WAV/FLAC/MP3/OGG/QOA dekodieren, WAV/QOA schreiben, Effekte mit
