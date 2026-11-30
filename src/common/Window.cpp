@@ -419,7 +419,7 @@ void Window::onPosition(ivec2 position) {
 void Window::onFocus(const bool focused) {
     if (focused) {
         g_actualWindow = this;
-        g_inputStats.windowFocused = true;
+        m_inputState.windowFocused = true;
     } else if (g_actualWindow == this) {
         detail::ResetInputStats();
         m_modifiers = Modifiers::None;
@@ -442,32 +442,26 @@ void Window::onRefresh() {
 
 void Window::onKey(const Key key, const i32 scancode, const KeyAction action, const Modifiers mods) {
     m_modifiers = mods;
+    m_inputState.modifiers = mods;
 
-    if (g_actualWindow == this) {
-        const i32 index = static_cast<i32>(key);
+    const i32 index = static_cast<i32>(key);
+    if (index >= 0 && static_cast<std::size_t>(index) < m_inputState.keyDown.size()) {
+        if (action == KeyAction::Release) {
+            m_inputState.keyDown[static_cast<std::size_t>(index)] = false;
+        } else {
+            m_inputState.keyDown[static_cast<std::size_t>(index)] = true;
 
-        if (index >= 0 && static_cast<std::size_t>(index) < g_inputStats.keyDown.size()) {
-            if (action == KeyAction::Release) {
-                g_inputStats.keyDown[static_cast<std::size_t>(index)] = false;
-            } else {
-                g_inputStats.keyDown[static_cast<std::size_t>(index)] = true;
-
-                if (action == KeyAction::Press) {
-                    detail::PushKeyPressed(index);
-                }
+            if (action == KeyAction::Press) {
+                detail::PushKeyPressed(m_inputState, index);
             }
         }
-
-        g_inputStats.modifiers = mods;
     }
 
     if (m_keyCallback) m_keyCallback(key, scancode, action, mods);
 }
 
 void Window::onChar(const u32 codepoint) {
-    if (g_actualWindow == this) {
-        detail::PushCharPressed(codepoint);
-    }
+    detail::PushCharPressed(m_inputState, codepoint);
 
     if (m_charCallback) m_charCallback(codepoint);
 }
@@ -478,21 +472,17 @@ void Window::onCharMods(const u32 codepoint, const Modifiers mods) {
 
 void Window::onMouseButton(const MouseButton button, const KeyAction action, const Modifiers mods) {
     m_modifiers = mods;
+    m_inputState.modifiers = mods;
 
-    if (g_actualWindow == this) {
-        if (const auto index = static_cast<std::size_t>(button); index < g_inputStats.mouseButtonDown.size()) {
-            g_inputStats.mouseButtonDown[index] = action != KeyAction::Release;
-        }
-        g_inputStats.modifiers = mods;
+    if (const auto index = static_cast<std::size_t>(button); index < m_inputState.mouseButtonDown.size()) {
+        m_inputState.mouseButtonDown[index] = action != KeyAction::Release;
     }
 
     if (m_mouseButtonCallback) m_mouseButtonCallback(button, action, mods);
 }
 
 void Window::onCursorPos(const vec2 position) {
-    if (g_actualWindow == this) {
-        g_inputStats.mousePosition = position;
-    }
+    m_inputState.mousePosition = position;
 
     if (m_cursorPosCallback) m_cursorPosCallback(position);
 }
@@ -502,9 +492,7 @@ void Window::onCursorEnter(const bool entered) {
 }
 
 void Window::onScroll(const vec2 offset) {
-    if (g_actualWindow == this) {
-        g_inputStats.mouseWheel += offset;
-    }
+    m_inputState.mouseWheel += offset;
 
     if (m_scrollCallback) m_scrollCallback(offset);
 }

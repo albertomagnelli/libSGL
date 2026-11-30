@@ -283,7 +283,9 @@ u32 ResourceManager::reloadChanged() {
     reloaded += m_fonts2d.reloadChanged(MakeFont2dLoader());
     reloaded += m_fonts3d.reloadChanged(MakeFont3dLoader());
     reloaded += m_sounds.reloadChanged(MakeSoundLoader());
-    reloaded += m_shaders.reloadChanged(MakeShaderLoader());
+    // Shader lesen ihre Stufen selbst neu ein (Shader::reload()); auf diese
+    // Weise gibt es nur einen Hot-Reload-Pfad.
+    reloaded += m_shaders.reloadChangedInPlace();
     return reloaded;
 }
 

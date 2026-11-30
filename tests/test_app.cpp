@@ -1,6 +1,11 @@
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
+#include <thread>
+
 #include <sgl/App.hpp>
+#include <sgl/engine/System.hpp>
+#include <sgl/scene/Scene.hpp>
 
 using namespace sgl;
 
@@ -72,4 +77,79 @@ TEST_CASE("App führt AppState in einem Fixed-Timestep aus", "[app]") {
     // Zähler zählt nur vollständig beendete Frames.
     REQUIRE(timing.frameCount >= CountingState::kTargetRenders - 1);
     REQUIRE(timing.totalSeconds >= 0.0);
+}
+
+namespace {
+
+struct SceneProbeSystem final : engine::System {
+    u32 updates{0};
+    u32 fixed{0};
+    u32 renders{0};
+
+    void onUpdate(scene::Scene&, f32) override { ++updates; }
+    void onFixedUpdate(scene::Scene&, f32) override { ++fixed; }
+    void onRender(scene::Scene&, engine::FrameGraph&) override { ++renders; }
+};
+
+// Beendet die Schleife erst, wenn mindestens ein Fixed-Update lief. Bei sehr
+// schnellen Frames kann das einige Durchlaeufe dauern.
+class SceneRunState final : public AppState {
+public:
+    SceneProbeSystem* probe{nullptr};
+    App* app{nullptr};
+    u32 renders{0};
+
+    void onRender(App&) override {
+        ++renders;
+        // Einmal kurz warten, damit der Fixed-Akkumulator sicher einen Schritt
+        // erreicht (die Schleife ist sonst auf sehr schnellen Rechnern < 1 Frame).
+        if (renders == 1) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        if ((probe != nullptr && probe->fixed > 0) || renders >= 600) {
+            app->requestExit();
+        }
+    }
+};
+
+}  // namespace
+
+TEST_CASE("App treibt optionale Scene-Systeme", "[app][scene][system]") {
+    App::Config config;
+    config.window.width = 160;
+    config.window.height = 120;
+    config.window.title = "sgl app scene test";
+    config.window.visible = false;
+    config.window.contextVersionMajor = 4;
+    config.window.contextVersionMinor = 6;
+    config.window.contextProfile = ContextProfile::Core;
+    config.swapInterval = 0;
+    config.fixedDeltaSeconds = 1.0f / 60.0f;
+    config.useScene = true;
+
+    auto app = App::Create(config);
+    if (!app) {
+        SKIP("Kein Fenster vorhanden.");
+    }
+
+    REQUIRE(app.value()->getScene() != nullptr);
+    REQUIRE(app.value()->getScheduler() != nullptr);
+
+    auto& probe = app.value()->getScheduler()->add<SceneProbeSystem>();
+
+    SceneRunState state;
+    state.probe = &probe;
+    state.app = app.value().get();
+    app.value()->run(state);
+    const FrameTiming timing = app.value()->getTiming();
+    // Probe gehoert dem Scheduler und wird mit der App freigegeben.
+    const u32 probeUpdates = probe.updates;
+    const u32 probeFixed = probe.fixed;
+    const u32 probeRenders = probe.renders;
+    app->reset();
+    Terminate();
+
+    REQUIRE(timing.frameCount > 0);
+    REQUIRE(state.renders > 0);
+    REQUIRE(probeUpdates > 0);
+    REQUIRE(probeFixed > 0);
+    REQUIRE(probeRenders > 0);
 }

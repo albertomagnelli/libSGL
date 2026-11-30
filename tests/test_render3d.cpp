@@ -1155,6 +1155,7 @@ TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
     settings.shadows.pcfKernel = 5;
     settings.lightCount = 0;
     settings.gpuCulling = true;
+    settings.gpuCullingThreshold = 0;
     settings.bindlessTextures = true;
     settings.clearColor = Color{18, 22, 30, 255};
     settings.exposure = 1.15f;
@@ -1236,4 +1237,54 @@ TEST_CASE("Wuerfel-Primitiv ist geschlossen", "[render3d][primitives]") {
     REQUIRE(welded.size() == 8);
     REQUIRE(edges.size() == 18);
     for (const auto& [edge, count] : edges) REQUIRE(count == 2);
+}
+
+TEST_CASE("Render3d buendelt gleiche Meshes in einen Instanz-Draw", "[gl][render3d][instancing]") {
+    if (std::getenv("DISPLAY") == nullptr) {
+        SKIP("DISPLAY ist nicht gesetzt.");
+    }
+
+    Render3dTestContext context;
+    if (!context.window) {
+        SKIP("Kein OpenGL-Kontext verfügbar.");
+    }
+
+    FramebufferOptions options;
+    options.isDepth = true;
+    Framebuffer target(128, 128, options);
+    REQUIRE(target.isComplete());
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    for (i32 z = 0; z < 10; ++z) {
+        for (i32 x = 0; x < 10; ++x) {
+            DrawCube(glm::translate(mat4(1.0f),
+                                    vec3(static_cast<f32>(x) * 1.2f - 5.4f, 0.0f,
+                                         static_cast<f32>(z) * 1.2f - 5.4f)),
+                     Color{200, 120, 60, 255});
+        }
+    }
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 8.0f, 16.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.camera.fovYDegrees = 55.0f;
+    settings.path = RenderPath::Forward;
+    settings.shadows.mode = ShadowMode::None;
+    settings.frustumCulling = false;
+    settings.gpuCulling = false;
+    settings.bindlessTextures = false;
+
+    target.bind();
+    target.setViewport();
+    BeginRender3d(&batch, settings);
+    EndRender3d();
+    Framebuffer::BindDefault();
+
+    const Render3dStats stats = GetLastRender3dStats();
+    REQUIRE(stats.instances == 100);
+    REQUIRE(stats.visible == 100);
+    // Ein Gruppe fuer alle gleichen Wuerfel -> ein indirekter Instanz-Draw.
+    REQUIRE(stats.drawCalls == 1);
 }

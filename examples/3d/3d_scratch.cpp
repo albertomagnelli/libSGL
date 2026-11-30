@@ -29,6 +29,7 @@
 #include <exception>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -43,12 +44,93 @@ Color LightColor(const i32 index) {
     return FromHsv(Hsv{static_cast<f32>(index) * (360.0f / 16.0f), 0.75f, 1.0f});
 }
 
+int RunBenchmark(const u32 count, const std::filesystem::path& csvPath) {
+    const u32 side = static_cast<u32>(std::ceil(std::sqrt(static_cast<f32>(count))));
+    const f32 spacing = 2.0f;
+
+    Batch3d batch;
+    BeginBatch3d(&batch);
+    for (u32 i = 0; i < count; ++i) {
+        const f32 x = static_cast<f32>(i % side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
+        const f32 z = static_cast<f32>(i / side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
+        DrawCube(glm::translate(mat4(1.0f), vec3(x, 0.0f, z)), Color{200, 120, 60, 255});
+    }
+    EndBatch3d();
+
+    Render3dSettings settings;
+    settings.camera.position = vec3(0.0f, 35.0f, 70.0f);
+    settings.camera.target = vec3(0.0f, 0.0f, 0.0f);
+    settings.camera.fovYDegrees = 55.0f;
+    settings.path = RenderPath::Forward;
+    settings.shadows.mode = ShadowMode::None;
+    settings.frustumCulling = true;
+    settings.gpuCullingThreshold = 0; // Benchmarks erzwingen den gewaehlten Pfad.
+    settings.bindlessTextures = false;
+
+    std::ofstream csv;
+    if (!csvPath.empty()) {
+        csv.open(csvPath, std::ios::trunc);
+        if (!csv) {
+            std::fprintf(stderr, "CSV: %s\n", csvPath.string().c_str());
+            return 1;
+        }
+    }
+    const auto write = [&](const char* mode, const Render3dStats& stats, const u32 frames) {
+        if (csv) {
+            csv << mode << ',' << frames << ',' << stats.instances << ',' << stats.visible << ','
+                << stats.culled << ',' << stats.drawCalls << ','
+                << (stats.gpuTimeMs) << ',' << stats.stateChanges << '\n';
+        }
+        std::printf("%-8s instances=%llu visible=%llu culled=%llu drawCalls=%llu gpuMs=%.3f\n",
+                    mode, static_cast<unsigned long long>(stats.instances),
+                    static_cast<unsigned long long>(stats.visible),
+                    static_cast<unsigned long long>(stats.culled),
+                    static_cast<unsigned long long>(stats.drawCalls), stats.gpuTimeMs);
+    };
+
+    if (csv) {
+        csv << "mode,frames,instances,visible,culled,drawCalls,gpuTimeMs,stateChanges\n";
+    }
+
+    constexpr u32 kFrames = 30;
+    for (const bool gpu : {false, true}) {
+        settings.gpuCulling = gpu;
+        for (u32 warmup = 0; warmup < 3; ++warmup) {
+            BeginRender3d(&batch, settings);
+            EndRender3d();
+        }
+
+        Render3dStats accumulated;
+        for (u32 frame = 0; frame < kFrames; ++frame) {
+            BeginRender3d(&batch, settings);
+            EndRender3d();
+            const Render3dStats stats = GetLastRender3dStats();
+            accumulated.instances = stats.instances;
+            accumulated.visible += stats.visible;
+            accumulated.culled += stats.culled;
+            accumulated.drawCalls += stats.drawCalls;
+            accumulated.gpuTimeMs += stats.gpuTimeMs;
+            accumulated.stateChanges += stats.stateChanges;
+        }
+        accumulated.visible /= kFrames;
+        accumulated.culled /= kFrames;
+        accumulated.drawCalls /= kFrames;
+        accumulated.gpuTimeMs /= static_cast<f32>(kFrames);
+        accumulated.stateChanges /= kFrames;
+        write(gpu ? "gpu" : "cpu", accumulated, kFrames);
+    }
+
+    return 0;
+}
+
 }  // namespace
 
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
+    std::filesystem::path csvPath;
     SampleCount msaa = SampleCount::One;
     bool deferred = false;
+    u32 benchmarkCount = 0;
     for (i32 i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
             framePath = argv[++i];
@@ -56,11 +138,15 @@ auto main(int argc, char** argv) -> i32 {
             msaa = example::SampleCountFromInt(std::atoi(argv[++i]));
         } else if (std::strcmp(argv[i], "--deferred") == 0) {
             deferred = true;
+        } else if (std::strcmp(argv[i], "--benchmark") == 0 && i + 1 < argc) {
+            benchmarkCount = static_cast<u32>(std::max(std::atoi(argv[++i]), 0));
+        } else if (std::strcmp(argv[i], "--csv") == 0 && i + 1 < argc) {
+            csvPath = argv[++i];
         }
     }
 
     std::unique_ptr<Window> window;
-    if (!framePath.empty()) {
+    if (!framePath.empty() || benchmarkCount > 0) {
         WindowHints hints;
         hints.width = 1280;
         hints.height = 720;
@@ -79,6 +165,10 @@ auto main(int argc, char** argv) -> i32 {
         window = CreateWindow(1280, 720, "3D Scratch").value();
     }
     glClearColor(0.04f, 0.05f, 0.08f, 1.0f);
+
+    if (benchmarkCount > 0) {
+        return RunBenchmark(benchmarkCount, csvPath);
+    }
 
     Font3d textFont;
     if (const std::filesystem::path path = FindSystemFont(); !path.empty()) {

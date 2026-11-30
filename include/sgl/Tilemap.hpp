@@ -58,6 +58,8 @@ struct Tileset {
     std::filesystem::path imagePath;
     Image image;
     std::unordered_map<u32, TileAnimation> animations;
+    // Lokale Tile-ID -> Custom Properties (z. B. collider=true).
+    std::unordered_map<u32, std::unordered_map<std::string, std::string>> tileProperties;
 
     [[nodiscard]] bool containsGid(u32 gid) const noexcept;
     [[nodiscard]] Rectangle sourceRect(u32 localId, f32 timeSeconds) const noexcept;
@@ -82,6 +84,7 @@ struct TileLayer {
 struct TileObject {
     std::string name;
     std::string type;
+    std::string layer;
     vec2 position{0.0f};
     vec2 size{0.0f};
     u32 gid{0};

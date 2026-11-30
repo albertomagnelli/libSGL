@@ -31,6 +31,7 @@
 
 #include "Material.hpp"
 #include "MeshVertex.hpp"
+#include "ModelArena.hpp"
 #include "Types.hpp"
 
 #include <expected>
@@ -66,16 +67,25 @@ enum class MeshPrimitiveMode : u8 {
 
 class Mesh {
 public:
+    using VertexBuffer = std::pmr::vector<MeshVertex>;
+    using IndexBuffer = std::pmr::vector<u32>;
+
+    Mesh() = default;
+    explicit Mesh(std::shared_ptr<ModelArena> arena);
+
     [[nodiscard]] const std::string& getName() const noexcept { return m_name; }
     void setName(std::string name) { m_name = std::move(name); }
 
-    [[nodiscard]] const std::vector<MeshVertex>& getVertices() const noexcept { return m_vertices; }
-    [[nodiscard]] std::vector<MeshVertex>&       getVertices() noexcept { return m_vertices; }
-    void setVertices(std::vector<MeshVertex> vertices) { m_vertices = std::move(vertices); }
+    [[nodiscard]] const VertexBuffer& getVertices() const noexcept { return m_vertices; }
+    [[nodiscard]] VertexBuffer&       getVertices() noexcept { return m_vertices; }
+    void setVertices(std::vector<MeshVertex> vertices);
 
-    [[nodiscard]] const std::vector<u32>& getIndices() const noexcept { return m_indices; }
-    [[nodiscard]] std::vector<u32>&       getIndices() noexcept { return m_indices; }
-    void setIndices(std::vector<u32> indices) { m_indices = std::move(indices); }
+    [[nodiscard]] const IndexBuffer& getIndices() const noexcept { return m_indices; }
+    [[nodiscard]] IndexBuffer&       getIndices() noexcept { return m_indices; }
+    void setIndices(std::vector<u32> indices);
+
+    // Laesst Vertex-/Index-Puffer aus der Arena des Modells allozieren.
+    void setArena(std::shared_ptr<ModelArena> arena);
 
     [[nodiscard]] const std::shared_ptr<Material>& getMaterial() const noexcept { return m_material; }
     [[nodiscard]] std::shared_ptr<Material>&       getMaterial() noexcept { return m_material; }
@@ -92,8 +102,9 @@ public:
 
 private:
     std::string               m_name;
-    std::vector<MeshVertex>   m_vertices;
-    std::vector<u32>          m_indices;
+    std::shared_ptr<ModelArena> m_arena;
+    VertexBuffer              m_vertices;
+    IndexBuffer               m_indices;
     std::shared_ptr<Material> m_material;
     MeshPrimitiveMode         m_primitiveMode{MeshPrimitiveMode::Triangles};
     i32                       m_nodeIndex{-1};
@@ -121,12 +132,20 @@ struct ModelSkin {
 
 class Model {
 public:
+    using MeshBuffer = std::vector<Mesh>;
+
+    Model();
+    explicit Model(std::shared_ptr<ModelArena> arena);
+
     [[nodiscard]] const std::string& getName() const noexcept { return m_name; }
     void setName(std::string name) { m_name = std::move(name); }
 
     [[nodiscard]] const std::vector<Mesh>& getMeshes() const noexcept { return m_meshes; }
     [[nodiscard]] std::vector<Mesh>&       getMeshes() noexcept { return m_meshes; }
-    void setMeshes(std::vector<Mesh> meshes) { m_meshes = std::move(meshes); }
+    void setMeshes(std::vector<Mesh> meshes);
+
+    [[nodiscard]] std::shared_ptr<ModelArena> getArena() const noexcept { return m_arena; }
+    void setArena(std::shared_ptr<ModelArena> arena);
 
     [[nodiscard]] const std::vector<ModelNode>& getNodes() const noexcept { return m_nodes; }
     [[nodiscard]] std::vector<ModelNode>&       getNodes() noexcept { return m_nodes; }
@@ -140,6 +159,7 @@ public:
 
 private:
     std::string            m_name;
+    std::shared_ptr<ModelArena> m_arena;
     std::vector<Mesh>      m_meshes;
     std::vector<ModelNode> m_nodes;
     std::vector<ModelSkin> m_skins;

@@ -16,6 +16,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <chrono>
+#include <concepts>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -217,6 +218,29 @@ public:
             entry.resource = std::make_shared<T>(std::move(*result));
             entry.timestamp = TimestampOf(entry.path);
             ++reloaded;
+        }
+        return reloaded;
+    }
+
+    // Hot-Reload fuer Typen, die ihre Datei selbst neu einlesen koennen
+    // (aktuell Shader). Ein fehlgeschlagener Reload laesst das alte Objekt
+    // unveraendert und behaelt den alten Timestamp, damit es erneut versucht
+    // wird.
+    u32 reloadChangedInPlace()
+        requires requires(T& resource) {
+            { resource.reload() } -> std::convertible_to<bool>;
+        }
+    {
+        u32 reloaded = 0;
+        for (auto& [key, entry] : m_entries) {
+            (void)key;
+            if (TimestampOf(entry.path) == entry.timestamp) {
+                continue;
+            }
+            if (entry.resource && entry.resource->reload()) {
+                entry.timestamp = TimestampOf(entry.path);
+                ++reloaded;
+            }
         }
         return reloaded;
     }

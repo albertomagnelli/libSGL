@@ -130,6 +130,22 @@ void GLState::setDepthMask(const bool enabled) {
     ++m_stats.stateChanges;
 }
 
+void GLState::applyPipeline(const PipelineState& pipeline) {
+    setCapability(GL_DEPTH_TEST, pipeline.depthTest);
+    if (pipeline.depthTest) {
+        setDepthFunc(pipeline.depthFunc);
+        setDepthMask(pipeline.depthWrite);
+    }
+    setCapability(GL_BLEND, pipeline.blend);
+    if (pipeline.blend) {
+        setBlendFunc(pipeline.blendSource, pipeline.blendDestination);
+    }
+    setCapability(GL_CULL_FACE, pipeline.cullFace);
+    if (pipeline.cullFace) {
+        setCullFace(pipeline.cullMode);
+    }
+}
+
 void GLState::setCullFace(const GLenum mode) {
     if (m_cullFaceValid && m_cullFace == mode) {
         ++m_stats.redundantCalls;

@@ -350,6 +350,11 @@ public:
     [[nodiscard]] bool        isMouseButtonPressed(MouseButton button) const;
     [[nodiscard]] vec2        getCursorPos() const;
     [[nodiscard]] Modifiers   getModifiers() const noexcept { return m_modifiers; }
+
+    // Eingabezustand dieses Fensters. Der const-Zugriff ist fuer Spielcode
+    // gedacht; die nicht-const-Variante aktualisiert Backend/Input-Frame.
+    [[nodiscard]] const InputState& getInputState() const noexcept { return m_inputState; }
+    [[nodiscard]] InputState&       getInputState() noexcept { return m_inputState; }
     void                      setCursorPos(vec2 position) const;
     void                      setCursor(Cursor* cursor) const;
     void                      setCursor(Cursor& cursor) const { setCursor(&cursor); }
@@ -406,6 +411,7 @@ private:
     std::string m_title;
     void* m_userPointer = nullptr;
     Modifiers m_modifiers{Modifiers::None};
+    InputState m_inputState{};
     mutable ivec2 m_sizeLimitsMin{0, 0};
     mutable ivec2 m_sizeLimitsMax{0, 0};
 

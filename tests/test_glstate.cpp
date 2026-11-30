@@ -394,3 +394,26 @@ TEST_CASE("Render2d meldet Draw-Calls und Texturwechsel", "[glstate][renderstats
     REQUIRE(stats.stateChanges > 0);
     REQUIRE(stats.gpuTimeMs >= 0.0f);
 }
+
+TEST_CASE("PipelineState setzt Zustaende ohne Redundanz", "[glstate][pipeline]") {
+    GlStateStubs stubs;
+    GLState& state = GetGLState();
+    state.resetStats();
+
+    PipelineState pipeline;
+    pipeline.depthTest = true;
+    pipeline.depthWrite = true;
+    pipeline.depthFunc = GL_LEQUAL;
+    pipeline.blend = true;
+    pipeline.blendSource = GL_SRC_ALPHA;
+    pipeline.blendDestination = GL_ONE_MINUS_SRC_ALPHA;
+    pipeline.cullFace = false;
+
+    state.applyPipeline(pipeline);
+    const u32 firstChanges = state.getStats().stateChanges;
+    REQUIRE(firstChanges > 0);
+
+    state.applyPipeline(pipeline);
+    REQUIRE(state.getStats().stateChanges == firstChanges);
+    REQUIRE(state.getStats().redundantCalls > 0);
+}

@@ -5,6 +5,9 @@
 
 #include <sgl/Init.hpp>
 #include <sgl/Log.hpp>
+#include <sgl/engine/FrameGraph.hpp>
+#include <sgl/engine/System.hpp>
+#include <sgl/scene/Scene.hpp>
 
 namespace sgl {
 
@@ -32,6 +35,17 @@ App::App(std::unique_ptr<Window> window, const Config& config) noexcept
     if (m_window == nullptr) {
         SLOGE << "App: Fenster ist ungueltig";
         m_exitRequested = true;
+    }
+
+    if (m_config.useScene) {
+        try {
+            m_scene = std::make_unique<scene::Scene>("Scene");
+            m_scheduler = std::make_unique<engine::SystemScheduler>();
+            m_frameGraph = std::make_unique<engine::FrameGraph>();
+        } catch (...) {
+            SLOGE << "App: Scene/Scheduler konnte nicht angelegt werden";
+            m_exitRequested = true;
+        }
     }
 }
 
@@ -83,6 +97,9 @@ void App::run(AppState& state) {
             while (fixedAccumulator >= fixedDelta &&
                    m_timing.fixedSteps < m_config.maxFixedStepsPerFrame) {
                 state.onFixedUpdate(*this, m_config.fixedDeltaSeconds);
+                if (m_scheduler && m_scene) {
+                    m_scheduler->fixedUpdate(*m_scene, m_config.fixedDeltaSeconds);
+                }
                 fixedAccumulator -= fixedDelta;
                 ++m_timing.fixedSteps;
 
@@ -98,12 +115,21 @@ void App::run(AppState& state) {
         }
 
         state.onUpdate(*this, delta);
+        if (m_scheduler && m_scene) {
+            m_scheduler->update(*m_scene, static_cast<f32>(delta));
+        }
         if (m_exitRequested || m_window->isCloseRequested())
             break;
 
         state.onRender(*this);
         if (m_exitRequested || m_window->isCloseRequested())
             break;
+
+        if (m_scheduler && m_scene && m_frameGraph) {
+            m_frameGraph->beginFrame(Render3dSettings{});
+            m_scheduler->render(*m_scene, *m_frameGraph);
+            m_frameGraph->endFrame();
+        }
 
         m_window->swapBuffers();
         ++m_timing.frameCount;

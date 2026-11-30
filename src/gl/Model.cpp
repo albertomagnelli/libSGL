@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -485,14 +486,15 @@ void BuildSkins(const cgltf_data& data, Model& model) {
 
 std::expected<Mesh, ModelError> BuildMesh(LoadContext& context, const cgltf_mesh& sourceMesh,
                                           const cgltf_primitive& primitive,
-                                          const cgltf_size meshIndex, const cgltf_size primitiveIndex) {
+                                          const cgltf_size meshIndex, const cgltf_size primitiveIndex,
+                                          std::shared_ptr<ModelArena> arena) {
   const cgltf_accessor* positions =
       cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
   if (positions == nullptr || positions->count == 0) {
     return std::unexpected(ModelError("Model: Mesh ohne POSITION-Accessor"));
   }
 
-  Mesh mesh;
+  Mesh mesh(std::move(arena));
   mesh.setName(NameOr(sourceMesh.name, "mesh" + std::to_string(meshIndex)));
   if (sourceMesh.primitives_count > 1) {
     mesh.setName(mesh.getName() + "/primitive" + std::to_string(primitiveIndex));
@@ -582,7 +584,7 @@ std::expected<Model, ModelError> BuildModel(const cgltf_data& data,
     for (cgltf_size primitiveIndex = 0; primitiveIndex < sourceMesh.primitives_count;
          ++primitiveIndex) {
       auto mesh = BuildMesh(context, sourceMesh, sourceMesh.primitives[primitiveIndex], meshIndex,
-                            primitiveIndex);
+                            primitiveIndex, model.getArena());
       if (!mesh) return std::unexpected(std::move(mesh.error()));
 
       model.getMeshes().push_back(std::move(*mesh));
@@ -1038,8 +1040,8 @@ void BuildFbxNodes(const ufbx_scene& scene, Model& model) {
 
 Mesh BuildFbxMeshPart(const ufbx_mesh& source, std::shared_ptr<Material> material,
                       const i32 nodeIndex, const size_t partIndex, const bool hasParts,
-                      const bool flipV) {
-  Mesh mesh;
+                      const bool flipV, std::shared_ptr<ModelArena> arena) {
+  Mesh mesh(std::move(arena));
   mesh.setName(FbxString(source.name));
   if (mesh.getName().empty()) mesh.setName("mesh");
   if (hasParts) mesh.setName(mesh.getName() + "/part" + std::to_string(partIndex));
@@ -1178,7 +1180,7 @@ std::expected<Model, ModelError> BuildFbxModel(const ufbx_scene& scene,
 
       auto material = GetFbxMaterial(materials, sourceMaterial);
       Mesh mesh = BuildFbxMeshPart(source, std::move(material), nodeIndex, partIndex,
-                                   hasParts, options.flipFbxV);
+                                   hasParts, options.flipFbxV, model.getArena());
 
       if (firstMesh[meshIndex] < 0) {
         firstMesh[meshIndex] = static_cast<i32>(model.getMeshes().size());
@@ -1378,6 +1380,53 @@ std::vector<ModelAnimation> BuildFbxAnimations(const ufbx_scene& scene) {
 }  // namespace
 
 // ─── Mesh / Model ────────────────────────────────────────────────────────────
+
+Mesh::Mesh(std::shared_ptr<ModelArena> arena)
+    : m_arena(arena != nullptr ? std::move(arena) : std::make_shared<ModelArena>()),
+      m_vertices(m_arena->resource()),
+      m_indices(m_arena->resource()) {}
+
+void Mesh::setVertices(std::vector<MeshVertex> vertices) {
+  m_vertices.assign(vertices.begin(), vertices.end());
+}
+
+void Mesh::setIndices(std::vector<u32> indices) {
+  m_indices.assign(indices.begin(), indices.end());
+}
+
+void Mesh::setArena(std::shared_ptr<ModelArena> arena) {
+  if (arena == nullptr) return;
+
+  m_arena = std::move(arena);
+  VertexBuffer vertices(m_vertices.begin(), m_vertices.end(), m_arena->resource());
+  IndexBuffer indices(m_indices.begin(), m_indices.end(), m_arena->resource());
+
+  m_vertices.~VertexBuffer();
+  new (&m_vertices) VertexBuffer(std::move(vertices));
+  m_indices.~IndexBuffer();
+  new (&m_indices) IndexBuffer(std::move(indices));
+}
+
+Model::Model() : Model(std::make_shared<ModelArena>()) {}
+
+Model::Model(std::shared_ptr<ModelArena> arena)
+    : m_arena(arena != nullptr ? std::move(arena) : std::make_shared<ModelArena>()) {}
+
+void Model::setMeshes(std::vector<Mesh> meshes) {
+  m_meshes.clear();
+  m_meshes.reserve(meshes.size());
+  for (Mesh& mesh : meshes) {
+    mesh.setArena(m_arena);
+    m_meshes.push_back(std::move(mesh));
+  }
+}
+
+void Model::setArena(std::shared_ptr<ModelArena> arena) {
+  if (arena == nullptr) return;
+
+  m_arena = std::move(arena);
+  for (Mesh& mesh : m_meshes) mesh.setArena(m_arena);
+}
 
 bool Mesh::isValid() const noexcept {
   if (m_vertices.empty() || m_indices.empty() || m_material == nullptr) return false;

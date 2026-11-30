@@ -108,6 +108,9 @@ public:
     // ── Weitere glTF-/Renderparameter ────────────────────────────────────────
     [[nodiscard]] MaterialAlphaMode getAlphaMode() const noexcept { return m_alphaMode; }
     void setAlphaMode(MaterialAlphaMode mode) noexcept { m_alphaMode = mode; }
+    [[nodiscard]] bool isTransparent() const noexcept {
+        return m_alphaMode == MaterialAlphaMode::Blend;
+    }
 
     [[nodiscard]] f32 getAlphaCutoff() const noexcept { return m_alphaCutoff; }
     void setAlphaCutoff(f32 value) noexcept { m_alphaCutoff = value; }

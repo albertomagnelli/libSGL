@@ -23,6 +23,17 @@
 
 namespace sgl {
 
+struct PipelineState {
+    bool   depthTest{true};
+    bool   depthWrite{true};
+    GLenum depthFunc{GL_LEQUAL};
+    bool   blend{false};
+    GLenum blendSource{GL_SRC_ALPHA};
+    GLenum blendDestination{GL_ONE_MINUS_SRC_ALPHA};
+    bool   cullFace{false};
+    GLenum cullMode{GL_BACK};
+};
+
 struct GLStateStats {
     u32 stateChanges{0};   // tatsächlich ausgeführte GL-Aufrufe
     u32 redundantCalls{0}; // unterdrückte, weil bereits gesetzt
@@ -58,6 +69,10 @@ public:
     void setDepthMask(bool enabled);
     void setCullFace(GLenum mode);
     void setViewport(i32 x, i32 y, i32 width, i32 height);
+
+    // Setzt eine komplette Pipeline; redundante Einzelzustaende werden weiterhin
+    // vom Cache unterdrueckt.
+    void applyPipeline(const PipelineState& pipeline);
 
     // ── Objektbindungen ─────────────────────────────────────────────────────
     void useProgram(GLuint program);

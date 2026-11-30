@@ -428,9 +428,16 @@ i32 Json::size() const {
 }
 
 const Json &Json::at(const i32 index) const {
-  if ((m_type != Type::Array) || (index < 0) || (index >= static_cast<i32>(m_elements.size()))) return g_empty;
+  if (index < 0) return g_empty;
 
-  return m_elements[static_cast<std::size_t>(index)];
+  if (m_type == Type::Array && index < static_cast<i32>(m_elements.size())) {
+    return m_elements[static_cast<std::size_t>(index)];
+  }
+  if (m_type == Type::Object && index < static_cast<i32>(m_values.size())) {
+    return m_values[static_cast<std::size_t>(index)];
+  }
+
+  return g_empty;
 }
 
 const std::string &Json::keyAt(const i32 index) const {

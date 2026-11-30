@@ -26,6 +26,8 @@
 #include <sgl/Texture.hpp>
 #include <sgl/Window.hpp>
 
+#include "gl/GlBuffer.hpp"
+
 namespace sgl {
 
 using namespace gl;
@@ -167,11 +169,9 @@ struct FontTexture {
 struct Render2dDevice {
     u64    contextId{0};
     Shader shader;
-    u32         vertexArray{};
-    u32         vertexBuffer{};
-    u32         indexBuffer{};
-    std::size_t vertexCapacity{0};
-    std::size_t indexCapacity{0};
+    std::array<u32, 3> vertexArrays{};
+    glbuffer::RingBuffer     vertexRing;
+    glbuffer::RingBuffer     indexRing;
     std::unordered_map<const Font*, FontTexture> fontTextures;
 };
 
@@ -302,27 +302,26 @@ Render2dDevice* DeviceForCurrentContext() {
 
     const GLsizei stride = static_cast<GLsizei>(detail::Batch2dAccess::VertexStride());
 
-    glCreateVertexArrays(1, &device->vertexArray);
-    glCreateBuffers(1, &device->vertexBuffer);
-    glCreateBuffers(1, &device->indexBuffer);
+    glCreateVertexArrays(static_cast<GLsizei>(device->vertexArrays.size()),
+                         device->vertexArrays.data());
 
-    glVertexArrayVertexBuffer(device->vertexArray, 0, device->vertexBuffer, 0, stride);
-    glVertexArrayElementBuffer(device->vertexArray, device->indexBuffer);
+    for (const u32 vertexArray : device->vertexArrays) {
+        const auto setAttrib = [vertexArray](const GLuint index, const GLint components,
+                                             const std::size_t offset) {
+            glEnableVertexArrayAttrib(vertexArray, index);
+            glVertexArrayAttribFormat(vertexArray, index, components, GL_FLOAT, GL_FALSE,
+                                      static_cast<GLuint>(offset));
+            glVertexArrayAttribBinding(vertexArray, index, 0);
+        };
 
-    const auto setAttrib = [&device](const GLuint index, const GLint components,
-                                     const std::size_t offset) {
-        glEnableVertexArrayAttrib(device->vertexArray, index);
-        glVertexArrayAttribFormat(device->vertexArray, index, components, GL_FLOAT, GL_FALSE,
-                                  static_cast<GLuint>(offset));
-        glVertexArrayAttribBinding(device->vertexArray, index, 0);
-    };
-
-    setAttrib(0, 2, detail::Batch2dAccess::OffsetPosition());
-    setAttrib(1, 2, detail::Batch2dAccess::OffsetLocal());
-    setAttrib(2, 2, detail::Batch2dAccess::OffsetUv());
-    setAttrib(3, 1, detail::Batch2dAccess::OffsetDepth());
-    setAttrib(4, 4, detail::Batch2dAccess::OffsetColor());
-    setAttrib(5, 1, detail::Batch2dAccess::OffsetMode());
+        setAttrib(0, 2, detail::Batch2dAccess::OffsetPosition());
+        setAttrib(1, 2, detail::Batch2dAccess::OffsetLocal());
+        setAttrib(2, 2, detail::Batch2dAccess::OffsetUv());
+        setAttrib(3, 1, detail::Batch2dAccess::OffsetDepth());
+        setAttrib(4, 4, detail::Batch2dAccess::OffsetColor());
+        setAttrib(5, 1, detail::Batch2dAccess::OffsetMode());
+    }
+    (void)stride;
 
     Devices().push_back(std::move(device));
     return Devices().back().get();
@@ -1077,23 +1076,15 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     const std::size_t vertexBytes = vertexCount * detail::Batch2dAccess::VertexStride();
     const std::size_t indexBytes  = indexCount * sizeof(u32);
 
-    if (device->vertexCapacity >= vertexBytes) {
-        glNamedBufferSubData(device->vertexBuffer, 0, static_cast<GLsizeiptr>(vertexBytes),
-                             detail::Batch2dAccess::VertexData(batch));
-    } else {
-        glNamedBufferData(device->vertexBuffer, static_cast<GLsizeiptr>(vertexBytes),
-                          detail::Batch2dAccess::VertexData(batch), GL_DYNAMIC_DRAW);
-        device->vertexCapacity = vertexBytes;
-    }
+    auto& vertexSlot = device->vertexRing.acquire(vertexBytes);
+    auto& indexSlot = device->indexRing.acquire(indexBytes);
+    glbuffer::RingBuffer::write(vertexSlot, detail::Batch2dAccess::VertexData(batch), vertexBytes);
+    glbuffer::RingBuffer::write(indexSlot, detail::Batch2dAccess::IndexData(batch), indexBytes);
 
-    if (device->indexCapacity >= indexBytes) {
-        glNamedBufferSubData(device->indexBuffer, 0, static_cast<GLsizeiptr>(indexBytes),
-                             detail::Batch2dAccess::IndexData(batch));
-    } else {
-        glNamedBufferData(device->indexBuffer, static_cast<GLsizeiptr>(indexBytes),
-                          detail::Batch2dAccess::IndexData(batch), GL_DYNAMIC_DRAW);
-        device->indexCapacity = indexBytes;
-    }
+    const u32 vertexArray = device->vertexArrays[vertexSlot.index];
+    glVertexArrayVertexBuffer(vertexArray, 0, vertexSlot.buffer, 0,
+                              static_cast<GLsizei>(detail::Batch2dAccess::VertexStride()));
+    glVertexArrayElementBuffer(vertexArray, indexSlot.buffer);
 
     // Zustand und VAO vor dem ersten glUseProgram setzen. Wird die VAO erst
     // nach dem Binden des Programms umgeschaltet, kompiliert der Treiber den
@@ -1101,13 +1092,16 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     const GLStateStats stateBefore = state.getStats();
     GpuTimer& timer = Render2dTimer();
 
-    state.setCapability(GL_DEPTH_TEST, true);
-    state.setDepthFunc(GL_LEQUAL);
-    state.setDepthMask(true);
-    state.setCapability(GL_CULL_FACE, false);
-    state.setCapability(GL_BLEND, true);
-    state.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    state.bindVertexArray(device->vertexArray);
+    PipelineState pipeline;
+    pipeline.depthTest = true;
+    pipeline.depthWrite = true;
+    pipeline.depthFunc = GL_LEQUAL;
+    pipeline.blend = true;
+    pipeline.blendSource = GL_SRC_ALPHA;
+    pipeline.blendDestination = GL_ONE_MINUS_SRC_ALPHA;
+    pipeline.cullFace = false;
+    state.applyPipeline(pipeline);
+    state.bindVertexArray(vertexArray);
 
     const bool timed = timer.begin();
 
@@ -1216,6 +1210,9 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
 
     const GLStateStats stateAfter = state.getStats();
     stats.stateChanges = stateAfter.stateChanges - stateBefore.stateChanges;
+
+    device->vertexRing.release(vertexSlot);
+    device->indexRing.release(indexSlot);
 
     // Programm vor der VAO loesen, sonst sieht der Treiber beim Unbind der VAO
     // eine andere Attributbelegung und kompiliert den Vertex-Shader neu.

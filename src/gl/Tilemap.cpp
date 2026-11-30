@@ -42,6 +42,18 @@ std::string JsonString(const detail::Json* value, const std::string& fallback = 
     return value != nullptr && value->isString() ? value->string() : fallback;
 }
 
+std::string JsonValueAsString(const detail::Json* value) {
+    if (value == nullptr) return {};
+    if (value->isString()) return value->string();
+    if (value->kind() == detail::Json::Type::Bool) return value->boolValue() ? "true" : "false";
+    if (value->isNumber()) {
+        std::ostringstream stream;
+        stream << value->number();
+        return stream.str();
+    }
+    return {};
+}
+
 struct XmlNode {
     std::string name;
     std::unordered_map<std::string, std::string> attributes;
@@ -490,8 +502,21 @@ private:
             for (i32 i = 0; i < tileEntries->size(); ++i) {
                 const detail::Json* tile = &tileEntries->at(i);
                 const i32 id = JsonInt(tile->find("id"), -1);
+                if (id < 0) continue;
+
+                const detail::Json* properties = tile->find("properties");
+                if (properties != nullptr && properties->isArray()) {
+                    auto& stored = tileset.tileProperties[static_cast<u32>(id)];
+                    for (i32 propertyIndex = 0; propertyIndex < properties->size();
+                         ++propertyIndex) {
+                        const detail::Json* property = &properties->at(propertyIndex);
+                        stored[JsonString(property->find("name"))] =
+                            JsonValueAsString(property->find("value"));
+                    }
+                }
+
                 const detail::Json* animation = tile->find("animation");
-                if (id < 0 || animation == nullptr || !animation->isArray()) {
+                if (animation == nullptr || !animation->isArray()) {
                     continue;
                 }
                 TileAnimation parsed;
@@ -548,6 +573,7 @@ private:
             TileObject parsed;
             parsed.name = JsonString(object->find("name"));
             parsed.type = JsonString(object->find("type"));
+            parsed.layer = JsonString(layer->find("name"));
             parsed.position = vec2(JsonFloat(object->find("x")), JsonFloat(object->find("y")));
             parsed.size = vec2(JsonFloat(object->find("width")), JsonFloat(object->find("height")));
             parsed.gid = static_cast<u32>(JsonInt(object->find("gid")));
@@ -603,8 +629,18 @@ private:
                 continue;
             }
             const i32 id = parseInt(tile.attr("id", "-1"), -1);
+            if (id < 0) continue;
+
+            if (const XmlNode* properties = tile.child("properties")) {
+                auto& stored = tileset.tileProperties[static_cast<u32>(id)];
+                for (const XmlNode& property : properties->children) {
+                    if (property.name != "property") continue;
+                    stored[property.attr("name")] = property.attr("value");
+                }
+            }
+
             const XmlNode* animation = tile.child("animation");
-            if (id < 0 || animation == nullptr) {
+            if (animation == nullptr) {
                 continue;
             }
             TileAnimation parsed;
@@ -708,6 +744,7 @@ private:
             TileObject parsed;
             parsed.name = object.attr("name");
             parsed.type = object.attr("type", object.attr("class"));
+            parsed.layer = node.attr("name");
             parsed.position = vec2(parseFloat(object.attr("x", "0"), 0.0f),
                                    parseFloat(object.attr("y", "0"), 0.0f));
             parsed.size = vec2(parseFloat(object.attr("width", "0"), 0.0f),

@@ -35,7 +35,7 @@ public:
 
         m_context = OSMesaCreateContextAttribs(attribs, nullptr);
         if (!m_context) {
-            error = makeError(ErrorCode::ApiUnavailable,
+            error = MakeError(ErrorCode::ApiUnavailable,
                               "OSMesa-Kontext konnte nicht erstellt werden.");
             return;
         }
@@ -46,7 +46,7 @@ public:
                                hints.width, hints.height)) {
             OSMesaDestroyContext(m_context);
             m_context = nullptr;
-            error = makeError(ErrorCode::PlatformError,
+            error = MakeError(ErrorCode::PlatformError,
                               "OSMesa-Kontext konnte nicht aktuell gemacht werden.");
         }
     }

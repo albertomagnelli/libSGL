@@ -33,6 +33,15 @@
 
 namespace sgl {
 
+namespace scene {
+class Scene;
+}
+
+namespace engine {
+class FrameGraph;
+class SystemScheduler;
+}
+
 // Zeitinformationen des aktuellen Frames.
 struct FrameTiming {
     f64 totalSeconds{0.0};       // Summe der Frame-Deltas, startet bei 0
@@ -70,6 +79,11 @@ public:
         u32 maxFixedStepsPerFrame{5};        // Catch-up-Grenze
         f32 maxDeltaSeconds{0.1f};           // Frame-Delta-Limit
         i32 swapInterval{1};                 // 0 = aus, 1 = vsync, -1 = adaptiv
+
+        // Opt-in: App legt eine Scene + SystemScheduler an und ruft die Systeme
+        // im Fixed-/Variable-/Render-Schritt auf. Bestehende AppState-Nutzer
+        // bleiben unberuehrt.
+        bool useScene{false};
     };
 
     // Erstellt App + Fenster (InitWindow ist in App::Create enthalten).
@@ -91,6 +105,14 @@ public:
     [[nodiscard]] const FrameTiming& getTiming() const noexcept { return m_timing; }
     [[nodiscard]] f64 getTimeSeconds() const noexcept { return m_timing.totalSeconds; }
 
+    // Nur gesetzt, wenn Config::useScene aktiv ist.
+    [[nodiscard]] scene::Scene* getScene() noexcept { return m_scene.get(); }
+    [[nodiscard]] const scene::Scene* getScene() const noexcept { return m_scene.get(); }
+    [[nodiscard]] engine::SystemScheduler* getScheduler() noexcept { return m_scheduler.get(); }
+    [[nodiscard]] const engine::SystemScheduler* getScheduler() const noexcept {
+        return m_scheduler.get();
+    }
+
     // Beendet die Schleife nach dem aktuellen Schritt. Setzt zusätzlich das
     // Close-Flag des Fensters.
     void requestExit() noexcept;
@@ -103,6 +125,9 @@ public:
 private:
     Config m_config;
     std::unique_ptr<Window> m_window;
+    std::unique_ptr<scene::Scene> m_scene;
+    std::unique_ptr<engine::SystemScheduler> m_scheduler;
+    std::unique_ptr<engine::FrameGraph> m_frameGraph;
     FrameTiming m_timing{};
     bool m_exitRequested{false};
 };

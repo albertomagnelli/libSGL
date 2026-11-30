@@ -50,6 +50,8 @@ struct Rectangle {
     // nicht constexpr, weil die Definition in Geometry.cpp liegt
     Rectangle(f32 positionX, f32 positionY, f32 rectangleWidth, f32 rectangleHeight);
 
+    bool operator==(const Rectangle&) const = default;
+
     [[nodiscard]] vec2 getPosition() const;
     [[nodiscard]] vec2 getSize() const;
     [[nodiscard]] vec2 getCenter() const;

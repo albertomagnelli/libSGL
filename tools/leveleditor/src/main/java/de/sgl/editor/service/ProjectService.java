@@ -246,7 +246,14 @@ public class ProjectService {
     public void importTileset(Path imageFile) {
         final Project value = project.get();
         final Document document = activeDocument.get();
-        if (value == null || document == null) return;
+        if (value == null) {
+            log.log("Tileset-Import: Bitte zuerst ein Projekt öffnen oder anlegen (Strg+O / Strg+N).");
+            return;
+        }
+        if (document == null) {
+            log.log("Tileset-Import: Bitte zuerst ein Level öffnen oder anlegen.");
+            return;
+        }
         try {
             final BufferedImage image = ImageIO.read(imageFile.toFile());
             if (image == null) {

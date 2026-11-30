@@ -43,6 +43,7 @@
 #include "Color.hpp"
 #include "Framebuffer.hpp"
 #include "MeshFont.hpp"
+#include "Model.hpp"
 #include "PostProcess.hpp"
 #include "Types.hpp"
 
@@ -139,6 +140,8 @@ struct Render3dSettings {
     const Skybox*  skybox{nullptr};
     bool         frustumCulling{true};
     bool         gpuCulling{true};
+    // Ab dieser Instanzzahl GPU-Culling nutzen; 0 = immer (wenn aktiviert).
+    u32          gpuCullingThreshold{1000};
     bool         bindlessTextures{true};
     // GPU-Zeitmessung über GL_TIME_ELAPSED. Ohne Query-Unterstützung ein No-Op.
     bool         gpuTiming{true};
@@ -272,6 +275,7 @@ void EndFrame3d();
 
 // ─── Zeichnen ───────────────────────────────────────────────────────────────
 void DrawMesh(const Mesh& mesh, const mat4& transform);
+void DrawMesh(const Mesh& mesh, const mat4& transform, const Material& material);
 
 // Prozedurale Einheitsprimitive. Zentriert im Ursprung, Ausdehnung 1
 // (Kegel/Zylinder von y = -0.5 bis y = +0.5).

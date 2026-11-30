@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sgl/Init.hpp"
+#include "sgl/InputState.hpp"
 
 namespace sgl::detail {
 
@@ -23,5 +24,9 @@ void EndInputFrame();
 void ResetInputStats();
 void PushKeyPressed(i32 key);
 void PushCharPressed(u32 codepoint);
+
+// Varianten fuer einen konkreten Fensterzustand (Window-Callbacks).
+void PushKeyPressed(InputState& stats, i32 key);
+void PushCharPressed(InputState& stats, u32 codepoint);
 
 } // namespace sgl::detail

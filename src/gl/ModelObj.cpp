@@ -389,13 +389,14 @@ std::expected<Mesh, ModelError> BuildObjMesh(const tinyobj::attrib_t& attrib,
                                              const std::vector<std::size_t>& offsets,
                                              const std::vector<std::size_t>& faces,
                                              const std::shared_ptr<Material>& material,
-                                             const std::string& name, const bool flipV) {
-  Mesh mesh;
+                                             const std::string& name, const bool flipV,
+                                             std::shared_ptr<ModelArena> arena) {
+  Mesh mesh(std::move(arena));
   mesh.setName(name);
   mesh.setMaterial(material);
   mesh.setPrimitiveMode(MeshPrimitiveMode::Triangles);
 
-  std::vector<MeshVertex>& vertices = mesh.getVertices();
+  auto& vertices = mesh.getVertices();
   std::vector<u32>         indices;
   indices.reserve(source.indices.size());
   vertices.reserve(attrib.vertices.size() / 3 + 16);
@@ -607,7 +608,7 @@ std::expected<Model, ModelError> BuildObjModel(std::string objText,
       }
 
       auto built = BuildObjMesh(attrib, source, offsets, faces, material, meshName,
-                                options.flipObjV);
+                                options.flipObjV, model.getArena());
       if (!built) return std::unexpected(std::move(built.error()));
 
       const i32 nodeIndex = static_cast<i32>(model.getNodes().size());
