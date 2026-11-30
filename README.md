@@ -133,6 +133,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   `Camera2d`/`Camera2dController` (Follow, Shake) und
   `Camera3dController` (Orbit/FirstPerson), siehe `docs/app.md` und
   `docs/camera.md`
+- Ressourcen: `ResourceManager`/`ResourceCache<T>` mit stabilen Handles,
+  Manifest (JSON), asynchronem CPU-Laden und Hot Reload über Datei-Timestamps
+  (`sgl::Resources`, siehe [docs/resources.md](docs/resources.md))
 
 ## Abhängigkeiten
 

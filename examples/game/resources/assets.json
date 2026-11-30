@@ -1,0 +1,12 @@
+{
+    "root": "../../model/resources",
+    "images": {
+        "girl_basecolor": "FuturisticGirl.fbm/FuturisticGirl_01_basecolor.jpg"
+    },
+    "models": {
+        "character": "character.glb"
+    },
+    "sounds": {
+        "coin": "../../audio/resources/coin.wav"
+    }
+}

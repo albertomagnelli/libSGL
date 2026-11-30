@@ -34,6 +34,7 @@
 #include "sgl/Physics3d.hpp"
 #include "sgl/Render2d.hpp"
 #include "sgl/Render3d.hpp"
+#include "sgl/Resources.hpp"
 #include "sgl/SkyDome.hpp"
 #include "sgl/Skybox.hpp"
 #include "sgl/Sprite.hpp"

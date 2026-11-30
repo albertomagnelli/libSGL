@@ -67,6 +67,7 @@ set(SGL_SOURCES
     src/common/Window.cpp
     src/common/Log.cpp
     src/common/App.cpp
+    src/common/Resources.cpp
     src/gl/GL.cpp
     src/gl/Image.cpp
     src/gl/Font.cpp
