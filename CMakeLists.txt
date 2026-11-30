@@ -71,6 +71,7 @@ set(SGL_SOURCES
     src/gl/GL.cpp
     src/gl/GLState.cpp
     src/gl/GpuTimer.cpp
+    src/gl/PostProcess.cpp
     src/gl/Image.cpp
     src/gl/Font.cpp
     src/gl/MeshFont.cpp
@@ -93,6 +94,7 @@ set(SGL_SOURCES
     src/gl/Texture.cpp
     src/gl/AnimatedSprite.cpp
     src/gl/Audio.cpp
+    src/gl/AudioMixer.cpp
     src/gl/AudioCodecs.cpp
     src/gl/CollisionShape.cpp
     src/gl/Framebuffer.cpp

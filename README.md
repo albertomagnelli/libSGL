@@ -144,6 +144,12 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   GPU-Timer (`GpuTimer`) und Debug-Labels (`GpuDebugScope`), siehe
   [docs/glstate.md](docs/glstate.md) und
   [docs/render-stats.md](docs/render-stats.md)
+- Post-Processing: `PostPipeline` mit Tonemapping, Bloom, Vignette und CRT,
+  optional direkt in `Render3d` aktivierbar, siehe
+  [docs/post-process.md](docs/post-process.md)
+- Audio: Bus-Lautstärken, Musik-Crossfade, Voice-Pool und räumliche Mischung
+  über `AudioMixer`, `MusicCrossfade`, `SoundPool` und `ComputeSpatialMix`,
+  siehe [docs/audio-mixer.md](docs/audio-mixer.md)
 
 ## Abhängigkeiten
 

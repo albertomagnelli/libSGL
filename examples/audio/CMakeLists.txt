@@ -4,6 +4,7 @@ set(SGL_AUDIO_EXAMPLES
     audio_music_stream
     audio_module_stream
     audio_raw_stream
+    audio_mixer
 )
 
 foreach(example IN LISTS SGL_AUDIO_EXAMPLES)

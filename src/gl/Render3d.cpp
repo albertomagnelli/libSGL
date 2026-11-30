@@ -284,6 +284,7 @@ struct Render3dDevice {
     bool warnedMsaaFallback{false};
     GpuTimer frameTimer;
     u32 textureBinds{0};
+    PostPipeline postPipeline;
 };
 
 struct MaterialBinding {
@@ -2727,8 +2728,15 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     ResolveHdrTarget(*device);
     const u32 hdrColor =
         device->hdr.samples > 1 ? device->hdr.resolve : device->hdr.color;
-    RenderTonemap(*device, settings, savedDraw,
-                  {viewport[0], viewport[1], viewport[2], viewport[3]}, hdrColor);
+    if (settings.usePostProcess) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(savedDraw));
+        GetGLState().setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        device->postPipeline.apply(hdrColor, device->hdr.width, device->hdr.height,
+                                   settings.postProcess);
+    } else {
+        RenderTonemap(*device, settings, savedDraw,
+                      {viewport[0], viewport[1], viewport[2], viewport[3]}, hdrColor);
+    }
 
     if (timed) {
         device->frameTimer.end();

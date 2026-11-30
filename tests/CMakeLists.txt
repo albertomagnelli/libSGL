@@ -16,6 +16,7 @@ add_executable(sgl_tests
     test_app.cpp
     test_physics.cpp
     test_resources.cpp
+    test_postprocess.cpp
     test_glstate.cpp
     test_textlayout.cpp
     test_tilemap.cpp
@@ -23,6 +24,7 @@ add_executable(sgl_tests
     test_noise.cpp
     test_collision_animatedsprite.cpp
     test_audio.cpp
+    test_audio_mixer.cpp
     test_framebuffer.cpp
     test_render3d.cpp
     test_sky.cpp

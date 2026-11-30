@@ -6,9 +6,7 @@ namespace sgl {
 
 using namespace gl;
 
-GpuTimer::~GpuTimer() {
-    releaseQueries();
-}
+GpuTimer::~GpuTimer() { releaseQueries(); }
 
 bool GpuTimer::ensureSupport() {
     if (m_checked) {
@@ -16,12 +14,12 @@ bool GpuTimer::ensureSupport() {
     }
     m_checked = true;
     m_supported = glGenQueries != nullptr && glDeleteQueries != nullptr &&
-                  glBeginQuery != nullptr && glEndQuery != nullptr &&
-                  glGetQueryObjectui64v != nullptr && glGetQueryObjectuiv != nullptr;
+                  glQueryCounter != nullptr && glGetQueryObjectui64v != nullptr &&
+                  glGetQueryObjectuiv != nullptr;
     if (!m_supported) {
         return false;
     }
-    glGenQueries(static_cast<GLsizei>(kQueryCount), m_queries.data());
+    glGenQueries(static_cast<GLsizei>(kSlotCount * 2), m_queries.data());
     return true;
 }
 
@@ -30,14 +28,14 @@ bool GpuTimer::begin() {
         return false;
     }
 
-    for (std::size_t offset = 0; offset < kQueryCount; ++offset) {
-        const std::size_t slot = (m_next + offset) % kQueryCount;
+    for (std::size_t offset = 0; offset < kSlotCount; ++offset) {
+        const std::size_t slot = (m_next + offset) % kSlotCount;
         if (m_pending[slot]) {
             continue;
         }
         m_activeSlot = slot;
         m_active = true;
-        glBeginQuery(GL_TIME_ELAPSED, m_queries[slot]);
+        glQueryCounter(m_queries[slot * 2], GL_TIMESTAMP);
         return true;
     }
     return false;
@@ -47,9 +45,9 @@ void GpuTimer::end() {
     if (!m_active) {
         return;
     }
-    glEndQuery(GL_TIME_ELAPSED);
+    glQueryCounter(m_queries[m_activeSlot * 2 + 1], GL_TIMESTAMP);
     m_pending[m_activeSlot] = true;
-    m_next = (m_activeSlot + 1) % kQueryCount;
+    m_next = (m_activeSlot + 1) % kSlotCount;
     m_active = false;
 }
 
@@ -59,18 +57,24 @@ bool GpuTimer::resolve(f32& milliseconds) noexcept {
     }
 
     bool resolved = false;
-    for (std::size_t slot = 0; slot < kQueryCount; ++slot) {
+    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
         if (!m_pending[slot]) {
             continue;
         }
-        GLuint available = 0;
-        glGetQueryObjectuiv(m_queries[slot], GL_QUERY_RESULT_AVAILABLE, &available);
-        if (available == 0) {
+
+        GLuint startAvailable = 0;
+        GLuint endAvailable = 0;
+        glGetQueryObjectuiv(m_queries[slot * 2], GL_QUERY_RESULT_AVAILABLE, &startAvailable);
+        glGetQueryObjectuiv(m_queries[slot * 2 + 1], GL_QUERY_RESULT_AVAILABLE, &endAvailable);
+        if (startAvailable == 0 || endAvailable == 0) {
             continue;
         }
-        GLuint64 nanoseconds = 0;
-        glGetQueryObjectui64v(m_queries[slot], GL_QUERY_RESULT, &nanoseconds);
-        m_lastMs = static_cast<f32>(nanoseconds) / 1'000'000.0f;
+
+        GLuint64 start = 0;
+        GLuint64 end = 0;
+        glGetQueryObjectui64v(m_queries[slot * 2], GL_QUERY_RESULT, &start);
+        glGetQueryObjectui64v(m_queries[slot * 2 + 1], GL_QUERY_RESULT, &end);
+        m_lastMs = end >= start ? static_cast<f32>(end - start) / 1'000'000.0f : 0.0f;
         m_pending[slot] = false;
         milliseconds = m_lastMs;
         resolved = true;
@@ -88,7 +92,7 @@ void GpuTimer::releaseQueries() noexcept {
         m_queries.fill(0);
         return;
     }
-    glDeleteQueries(static_cast<GLsizei>(kQueryCount), m_queries.data());
+    glDeleteQueries(static_cast<GLsizei>(kSlotCount * 2), m_queries.data());
     m_queries.fill(0);
 }
 

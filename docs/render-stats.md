@@ -57,8 +57,8 @@ if (timer.resolve(milliseconds)) {
 }
 ```
 
-- Query-Ring mit vier `GL_TIME_ELAPSED`-Queries
-- kein `glFinish`, kein Render-Thread-Stall
+- Query-Ring mit vier Slots aus Start-/End-Zeitstempeln (`glQueryCounter`)
+- verschachtelbar, kein `glFinish`, kein Render-Thread-Stall
 - ohne Query-Unterstützung sind `begin()`/`end()` No-Ops
 
 ## Debug-Labels

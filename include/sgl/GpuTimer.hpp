@@ -3,10 +3,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // sgl · GpuTimer
 //
-// Misst die GPU-Zeit eines Passes über GL_TIME_ELAPSED-Queries. Ergebnisse
-// werden mit 1–3 Frames Verzögerung ohne glFinish() abgeholt, damit der
-// Render-Thread nicht blockiert. Ohne Query-Unterstützung (z. B. GLES) sind
-// begin()/end() No-Ops und resolve() liefert false.
+// Misst die GPU-Zeit eines Passes über GL_TIMESTAMP-Queries (glQueryCounter).
+// Zeitstempel erlauben verschachtelte Timer; Ergebnisse werden mit 1–3 Frames
+// Verzögerung ohne glFinish() abgeholt. Ohne Query-Unterstützung (z. B. GLES)
+// sind begin()/end() No-Ops und resolve() liefert false.
 //
 //   static sgl::GpuTimer timer;
 //   timer.begin();
@@ -48,15 +48,16 @@ public:
     void reset() noexcept;
 
 private:
-    static constexpr std::size_t kQueryCount = 4;
+    static constexpr std::size_t kSlotCount = 4;
 
     void releaseQueries() noexcept;
     bool ensureSupport();
 
-    std::array<GLuint, kQueryCount> m_queries{};
-    std::array<bool, kQueryCount> m_pending{};
-    std::size_t m_next{0};
-    std::size_t m_activeSlot{0};
+    // Pro Slot ein Start- und ein End-Zeitstempel.
+    std::array<GLuint, kSlotCount * 2> m_queries{};
+    std::array<bool, kSlotCount>       m_pending{};
+    std::size_t                        m_next{0};
+    std::size_t                        m_activeSlot{0};
     bool m_active{false};
     bool m_checked{false};
     bool m_supported{false};

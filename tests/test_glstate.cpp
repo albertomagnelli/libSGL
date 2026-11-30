@@ -149,13 +149,13 @@ struct GlStateStubs {
 struct GpuTimerStubLog {
     int genQueries{0};
     int deleteQueries{0};
-    int beginQuery{0};
-    int endQuery{0};
+    int queryCounter{0};
     int availability{0};
     int result{0};
 };
 
 GpuTimerStubLog g_timerLog{};
+GLuint64 g_nextQueryResult{1'000'000};
 
 void GL_APIENTRY StubGenQueries(GLsizei count, GLuint* ids) {
     ++g_timerLog.genQueries;
@@ -166,11 +166,8 @@ void GL_APIENTRY StubGenQueries(GLsizei count, GLuint* ids) {
 void GL_APIENTRY StubDeleteQueries(GLsizei, const GLuint*) {
     ++g_timerLog.deleteQueries;
 }
-void GL_APIENTRY StubBeginQuery(GLenum, GLuint) {
-    ++g_timerLog.beginQuery;
-}
-void GL_APIENTRY StubEndQuery(GLenum) {
-    ++g_timerLog.endQuery;
+void GL_APIENTRY StubQueryCounter(GLuint, GLenum) {
+    ++g_timerLog.queryCounter;
 }
 void GL_APIENTRY StubGetQueryObjectuiv(GLuint, GLenum, GLuint* value) {
     ++g_timerLog.availability;
@@ -178,23 +175,23 @@ void GL_APIENTRY StubGetQueryObjectuiv(GLuint, GLenum, GLuint* value) {
 }
 void GL_APIENTRY StubGetQueryObjectui64v(GLuint, GLenum, GLuint64* value) {
     ++g_timerLog.result;
-    *value = 2'500'000;
+    *value = g_nextQueryResult;
+    g_nextQueryResult += 2'500'000;
 }
 
 struct GpuTimerStubs {
     GpuTimerStubs(const bool supported = true) {
         g_timerLog = {};
+        g_nextQueryResult = 1'000'000;
         m_genQueries = gl::glGenQueries;
         m_deleteQueries = gl::glDeleteQueries;
-        m_beginQuery = gl::glBeginQuery;
-        m_endQuery = gl::glEndQuery;
+        m_queryCounter = gl::glQueryCounter;
         m_getQueryObjectuiv = gl::glGetQueryObjectuiv;
         m_getQueryObjectui64v = gl::glGetQueryObjectui64v;
 
         gl::glGenQueries = supported ? &StubGenQueries : nullptr;
         gl::glDeleteQueries = &StubDeleteQueries;
-        gl::glBeginQuery = &StubBeginQuery;
-        gl::glEndQuery = &StubEndQuery;
+        gl::glQueryCounter = &StubQueryCounter;
         gl::glGetQueryObjectuiv = &StubGetQueryObjectuiv;
         gl::glGetQueryObjectui64v = &StubGetQueryObjectui64v;
     }
@@ -202,16 +199,14 @@ struct GpuTimerStubs {
     ~GpuTimerStubs() {
         gl::glGenQueries = m_genQueries;
         gl::glDeleteQueries = m_deleteQueries;
-        gl::glBeginQuery = m_beginQuery;
-        gl::glEndQuery = m_endQuery;
+        gl::glQueryCounter = m_queryCounter;
         gl::glGetQueryObjectuiv = m_getQueryObjectuiv;
         gl::glGetQueryObjectui64v = m_getQueryObjectui64v;
     }
 
     decltype(gl::glGenQueries) m_genQueries{};
     decltype(gl::glDeleteQueries) m_deleteQueries{};
-    decltype(gl::glBeginQuery) m_beginQuery{};
-    decltype(gl::glEndQuery) m_endQuery{};
+    decltype(gl::glQueryCounter) m_queryCounter{};
     decltype(gl::glGetQueryObjectuiv) m_getQueryObjectuiv{};
     decltype(gl::glGetQueryObjectui64v) m_getQueryObjectui64v{};
 };
@@ -345,8 +340,8 @@ TEST_CASE("GpuTimer liefert ein Ergebnis aus dem Query-Ring", "[glstate][gpstime
     REQUIRE(timer.resolve(milliseconds));
     REQUIRE(milliseconds == Catch::Approx(2.5f));
     REQUIRE(timer.getLastMilliseconds() == Catch::Approx(2.5f));
-    REQUIRE(g_timerLog.beginQuery == 1);
-    REQUIRE(g_timerLog.endQuery == 1);
+    REQUIRE(g_timerLog.queryCounter == 2);
+    REQUIRE(g_timerLog.genQueries == 1);
 }
 
 TEST_CASE("GpuTimer ohne Query-Unterstuetzung ist ein No-Op", "[glstate][gpstimer]") {

@@ -43,6 +43,7 @@
 #include "Color.hpp"
 #include "Framebuffer.hpp"
 #include "MeshFont.hpp"
+#include "PostProcess.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -146,6 +147,10 @@ struct Render3dSettings {
     f32          exposure{1.0f};
     Color        clearColor{20, 24, 32, 255};
     bool         clearDepthAfter{true};
+
+    // Optionale Post-Processing-Kette statt des eingebauten Tonemaps.
+    bool                usePostProcess{false};
+    PostProcessSettings postProcess{};
 };
 
 struct Render3dStats {
