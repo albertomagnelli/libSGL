@@ -1022,6 +1022,11 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     Render2dDevice* device = DeviceForCurrentContext();
     if (device == nullptr) return;
 
+    // Kein fremdes Programm aktiv lassen: sowohl das Clear als auch das
+    // spaetere Umschalten der VAO wuerde sonst eine Shader-Neukompilierung
+    // ausloesen ("... being recompiled based on GL state").
+    Shader::Unbind();
+
     if (clearDepth) {
         // Farbe bleibt erhalten: der naechste 2D-Batch liegt ueber dem
         // vorherigen. Innerhalb des Batches bleibt die Per-Command-Tiefe aktiv.
@@ -1069,12 +1074,9 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
         device->indexCapacity = indexBytes;
     }
 
-    const Shader& shader = device->shader;
-    shader.use();
-    shader.setUniform("uViewport", vec2(screenWidth, screenHeight));
-    shader.setUniform("uTransform", transform);
-    shader.setUniform("uTexture", 0);
-
+    // Zustand und VAO vor dem ersten glUseProgram setzen. Wird die VAO erst
+    // nach dem Binden des Programms umgeschaltet, kompiliert der Treiber den
+    // Vertex-Shader erneut, weil sich die Attributbelegung unterscheidet.
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
@@ -1083,6 +1085,12 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     glBindVertexArray(device->vertexArray);
+
+    const Shader& shader = device->shader;
+    shader.use();
+    shader.setUniform("uViewport", vec2(screenWidth, screenHeight));
+    shader.setUniform("uTransform", transform);
+    shader.setUniform("uTexture", 0);
 
     const auto draw = [](const GLenum primitive, const std::vector<GLsizei>& counts,
                          const std::vector<const void*>& offsets) {
@@ -1159,6 +1167,9 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth) {
 
     flush();
 
+    // Programm vor der VAO loesen, sonst sieht der Treiber beim Unbind der VAO
+    // eine andere Attributbelegung und kompiliert den Vertex-Shader neu.
+    Shader::Unbind();
     glBindVertexArray(0);
 }
 

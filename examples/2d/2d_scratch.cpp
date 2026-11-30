@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 
 using namespace sgl;
@@ -13,7 +14,13 @@ using namespace gl;
 
 auto main() -> i32 {
   // Default: 4x-MSAA, damit Mesh-Glyphen und Formen kantengeglaettet sind.
-  std::unique_ptr<Window> window = CreateWindow(1280, 720, "2d Scratch").value();
+  auto created = CreateWindow(1280, 720, "2d Scratch");
+  if (!created) {
+    std::fprintf(stderr, "Fenster: %d %s\n", static_cast<int>(created.error().code),
+                 created.error().message.c_str());
+    return 1;
+  }
+  std::unique_ptr<Window> window = std::move(*created);
 
   glClearColor(0.4f, 0.6f, 0.8f, 1.0f);
 

@@ -318,10 +318,13 @@ void DrawScene(Scene& scene, i32 designWidth, i32 designHeight, i32 viewportWidt
     const mat4 projection = glm::ortho(0.0f, static_cast<f32>(designWidth),
                                        static_cast<f32>(designHeight), 0.0f, -1.0f, 1.0f);
 
+    // VAO vor dem ersten Programmgebrauch binden: die Vertex-Fetch-Belegung
+    // wird sonst erst bei gebundenem Shader umgeschaltet und der Treiber
+    // kompiliert den Vertex-Shader neu.
+    glBindVertexArray(scene.vao);
     scene.textShader.use();
     scene.textShader.setUniform("uProjection", projection);
     scene.textShader.setUniform("uTime", time);
-    glBindVertexArray(scene.vao);
 
     // 1. Schatten: versetzt, leicht größer, halbtransparent
     scene.textShader.setUniform("uScale", 1.02f);
@@ -345,6 +348,8 @@ void DrawScene(Scene& scene, i32 designWidth, i32 designHeight, i32 viewportWidt
     scene.textShader.setUniform("uWave", 3.0f);
     glDrawElements(GL_TRIANGLES, scene.indexCount, GL_UNSIGNED_INT, nullptr);
 
+    // Programm vor der VAO loesen (siehe Render3d/Render2d).
+    glUseProgram(0);
     glBindVertexArray(0);
 }
 

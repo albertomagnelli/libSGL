@@ -425,9 +425,11 @@ void Skybox::draw(const mat4& inverseViewProjection, const vec3& cameraPosition)
 
     glBindVertexArray(m_vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
 
+    // Programm vor der VAO loesen: die VAO-Attributbelegung darf sich nicht
+    // mehr aendern, solange der Shader gebunden ist (sonst Neukompilierung).
     glUseProgram(0);
+    glBindVertexArray(0);
     glBindTextureUnit(0, 0);
 
     glDepthMask(GL_TRUE);

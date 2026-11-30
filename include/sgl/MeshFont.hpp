@@ -184,7 +184,8 @@ protected:
 // ─── Freie Helfer ───────────────────────────────────────────────────────────
 
 // Sucht eine TrueType-Schrift; liefert einen leeren Pfad, wenn keine gefunden wird.
-// Reihenfolge: Umgebungsvariable LIBRAY_FONT, dann die üblichen Systempfade.
+// Reihenfolge: SGL_FONT/LIBRAY_FONT, dann die üblichen Systempfade (Linux,
+// Windows, macOS) und schließlich verbreitete Ersatzschriften.
 std::filesystem::path FindSystemFont(const std::string& preferred = "DejaVuSans.ttf");
 
 // Eingebettete Standardschrift, beim ersten Window::Create aus den

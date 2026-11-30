@@ -308,13 +308,14 @@ void DrawScene(Scene& scene, i32 width, i32 height, f32 time, bool wireframe) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    // VAO jeweils vor dem Programm binden (stabile Vertex-Fetch-Belegung).
+    glBindVertexArray(scene.floor.vao);
     scene.floorShader.use();
     scene.floorShader.setUniform("uMvp", projection * view);
     scene.floorShader.setUniform("uBaseColor", vec3(0.10f, 0.11f, 0.14f));
     scene.floorShader.setUniform("uTime", time);
     scene.floorShader.setUniform("uTextCenter", scene.textCenter);
     scene.floorShader.setUniform("uTextExtent", scene.textExtent);
-    glBindVertexArray(scene.floor.vao);
     glDrawElements(GL_TRIANGLES, scene.floor.indexCount, GL_UNSIGNED_INT, nullptr);
 
     // ── Schrift ─────────────────────────────────────────────────────────────
@@ -325,6 +326,7 @@ void DrawScene(Scene& scene, i32 width, i32 height, f32 time, bool wireframe) {
     glFrontFace(GL_CCW);
 
     glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
+    glBindVertexArray(scene.text.vao);
     scene.textShader.use();
     scene.textShader.setUniform("uMvp", projection * view * model);
     scene.textShader.setUniform("uModel", model);
@@ -334,8 +336,9 @@ void DrawScene(Scene& scene, i32 width, i32 height, f32 time, bool wireframe) {
     scene.textShader.setUniform("uFillLight", vec3(0.65f, 0.25f, -0.70f));
     scene.textShader.setUniform("uAmbient", 0.22f);
     scene.textShader.setUniform("uRimColor", vec3(0.30f, 0.45f, 0.85f));
-    glBindVertexArray(scene.text.vao);
     glDrawElements(GL_TRIANGLES, scene.text.indexCount, GL_UNSIGNED_INT, nullptr);
+    // Programm vor der VAO loesen (siehe Render3d/Render2d).
+    glUseProgram(0);
     glBindVertexArray(0);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 }

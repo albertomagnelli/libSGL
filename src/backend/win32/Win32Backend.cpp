@@ -324,7 +324,7 @@ public:
     [[nodiscard]] std::string getClipboardString() const override;
     void setClipboardString(std::string_view text) override;
 
-    LRESULT handleMessage(UINT message, WPARAM wparam, LPARAM lparam);
+    LRESULT handleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
     void destroy();
 
 private:
@@ -401,7 +401,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         }
     }
     if (window) {
-        return window->handleMessage(message, wparam, lparam);
+        return window->handleMessage(hwnd, message, wparam, lparam);
     }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -1733,7 +1733,14 @@ void Win32WindowBackend::setClipboardString(std::string_view text) {
     CloseClipboard();
 }
 
-LRESULT Win32WindowBackend::handleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+LRESULT Win32WindowBackend::handleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    // Waehrend CreateWindowExW ist m_hwnd noch nicht gesetzt. Ab WM_NCCREATE
+    // ist das Handle gueltig und wird fuer die restlichen Erzeugungsnachrichten
+    // (z. B. WM_MOVE, WM_DPICHANGED) benoetigt.
+    if (message == WM_NCCREATE) {
+        m_hwnd = hwnd;
+    }
+
     switch (message) {
     case WM_CLOSE:
         m_closeRequested = true;
@@ -1796,7 +1803,7 @@ LRESULT Win32WindowBackend::handleMessage(UINT message, WPARAM wparam, LPARAM lp
     case WM_KEYUP:
     case WM_SYSKEYUP: {
         if (message == WM_SYSKEYDOWN && wparam == VK_F4) {
-            return DefWindowProcW(m_hwnd, message, wparam, lparam);
+            return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         if (message == WM_SYSKEYDOWN && wparam == VK_MENU && !m_hints.win32KeyboardMenu) {
             return 0;
@@ -1991,7 +1998,7 @@ LRESULT Win32WindowBackend::handleMessage(UINT message, WPARAM wparam, LPARAM lp
                 }
             }
         }
-        return DefWindowProcW(m_hwnd, message, wparam, lparam);
+        return DefWindowProcW(hwnd, message, wparam, lparam);
     }
 
     case WM_NCHITTEST:
@@ -2011,7 +2018,7 @@ LRESULT Win32WindowBackend::handleMessage(UINT message, WPARAM wparam, LPARAM lp
     default:
         break;
     }
-    return DefWindowProcW(m_hwnd, message, wparam, lparam);
+    return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
 } // namespace sgl::detail::win32

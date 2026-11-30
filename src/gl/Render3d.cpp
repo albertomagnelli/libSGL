@@ -270,6 +270,7 @@ struct Render3dDevice {
     GBuffer3d     gbuffer;
     ShadowTarget3d shadows[3];
     std::array<PointShadowTarget3d, kMaxPointShadowLights> pointShadows{};
+    u32 shadowFallback{0};
     u32 pointShadowFallback{0};
     u32 pointShadowActive{0};
 
@@ -1432,6 +1433,24 @@ void EnsurePointShadowTarget(PointShadowTarget3d& target, const i32 size) {
     target.size = size;
 }
 
+void CreateShadowFallback(Render3dDevice& device) {
+    // Die Surface-Shader deklarieren immer sampler2DShadow fuer alle drei
+    // Kaskaden. Sind weniger Kaskaden aktiv, muss trotzdem eine Tiefentextur
+    // mit aktivem Depth-Compare gebunden sein - sonst warnen Treiber ueber
+    // undefiniertes Verhalten, weil sonst die Default-Textur 0 anliegt.
+    glCreateTextures(GL_TEXTURE_2D, 1, &device.shadowFallback);
+    glTextureStorage2D(device.shadowFallback, 1, GL_DEPTH_COMPONENT24, 1, 1);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
+    glTextureParameteri(device.shadowFallback, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+
+    const f32 one = 1.0f;
+    glClearTexImage(device.shadowFallback, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &one);
+}
+
 void CreatePointShadowFallback(Render3dDevice& device) {
     glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &device.pointShadowFallback);
     glTextureStorage2D(device.pointShadowFallback, 1, GL_DEPTH_COMPONENT24, 1, 1);
@@ -1466,6 +1485,7 @@ Render3dDevice* DeviceForCurrentContext() {
     LoadBindless(device->bindless);
     device->bindlessActive = device->bindless.available;
     EnsureSharedTextures(*device);
+    CreateShadowFallback(*device);
     CreatePointShadowFallback(*device);
 
     if (device->bindless.available) {
@@ -1996,7 +2016,10 @@ void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
 
 void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
     for (u32 i = 0; i < 3; ++i) {
-        glBindTextureUnit(6 + i, i < shadow.count ? device.shadows[i].depth : 0);
+        const u32 depth = i < shadow.count ? device.shadows[i].depth : 0;
+        // Nie Textur 0 binden: sampler2DShadow erwartet eine Tiefentextur mit
+        // aktivem Vergleich, sonst ist das Sampling undefiniert.
+        glBindTextureUnit(6 + i, depth != 0 ? depth : device.shadowFallback);
     }
 }
 
@@ -2014,9 +2037,8 @@ void ApplyPointShadowUniforms(Shader& shader, const Render3dSettings& settings) 
 
 void BindPointShadowMaps(Render3dDevice& device) {
     for (u32 i = 0; i < kMaxPointShadowLights; ++i) {
-        glBindTextureUnit(14 + i, i < device.pointShadowActive
-                                       ? device.pointShadows[i].cube
-                                       : device.pointShadowFallback);
+        const u32 cube = i < device.pointShadowActive ? device.pointShadows[i].cube : 0;
+        glBindTextureUnit(14 + i, cube != 0 ? cube : device.pointShadowFallback);
     }
 }
 
@@ -2141,6 +2163,10 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(2.0f, 4.0f);
 
+    // VAO vor dem ersten Programmgebrauch binden, damit die Attributbelegung
+    // beim ersten Draw bereits dem spaeteren Zustand entspricht.
+    glBindVertexArray(device.pool.vao);
+
     Shader& shader = device.shadow;
     shader.use();
     shader.setUniform("uViewProjection", shadow.matrices[cascade]);
@@ -2152,8 +2178,6 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
          settings.frustumCulling, useGpu, shadowStats, false);
     shader.use();
 
-    glBindVertexArray(device.pool.vao);
-
     for (const CommandGroup& group : frame.groups) {
         if (!group.castsShadow) continue;
         const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2163,6 +2187,10 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
         DrawIndirect(device.buffers, group.firstCommand, 1);
     }
 
+    // Erst das Programm loesen, dann die VAO: Bindet man die VAO bei noch
+    // aktivem Programm auf 0, kompiliert NVIDIA den Vertex-Shader erneut
+    // ("Vertex shader in program ... is being recompiled based on GL state").
+    Shader::Unbind();
     glBindVertexArray(0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     stats.shadowCascades = shadow.count;
@@ -2188,6 +2216,9 @@ void RenderPointShadowPass(
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
+    // VAO einmal fuer alle Wuerfelflaechen binden. Ein Unbind zwischen den
+    // Faces wuerde den Vertex-Shader-Zustand erneut invalidieren.
+    glBindVertexArray(device.pool.vao);
     shader.use();
     BindFrameBuffers(device.buffers);
 
@@ -2218,6 +2249,9 @@ void RenderPointShadowPass(
         for (u32 face = 0; face < 6; ++face) {
             glNamedFramebufferTextureLayer(target.fbo, GL_DEPTH_ATTACHMENT, target.cube, 0,
                                            static_cast<GLint>(face));
+            // Clear nie bei aktivem Programm: das kann ebenfalls eine
+            // Shader-Neukompilierung ausloesen.
+            Shader::Unbind();
             glClear(GL_DEPTH_BUFFER_BIT);
 
             const mat4 view = glm::lookAt(light.position,
@@ -2230,7 +2264,6 @@ void RenderPointShadowPass(
                  settings.frustumCulling, useGpu, stats, false);
             shader.use();
 
-            glBindVertexArray(device.pool.vao);
             for (const CommandGroup& group : frame.groups) {
                 if (!group.castsShadow) continue;
                 const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2238,9 +2271,12 @@ void RenderPointShadowPass(
                 shader.setUniform("uCommandIndex", group.firstCommand);
                 DrawIndirect(device.buffers, group.firstCommand, 1);
             }
-            glBindVertexArray(0);
         }
     }
+
+    // Siehe RenderShadowPass: Programm vor der VAO loesen.
+    Shader::Unbind();
+    glBindVertexArray(0);
 }
 
 void BindClassicMaterial(Shader& shader, Render3dDevice& device,
@@ -2289,6 +2325,18 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     Shader& shader = device.bindlessActive ? device.forwardBindless : device.forwardClassic;
     if (!shader.isValid()) return;
 
+    // Zustand und VAO vor dem ersten glUseProgram setzen: die Vertex-Fetch-
+    // Konfiguration ist Teil des Zustands, den der Treiber in den Shader
+    // einbackt. Ein spaeteres Umschalten wuerde eine Neukompilierung ausloesen.
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glBindVertexArray(device.pool.vao);
+
     shader.use();
     shader.setUniform("uViewProjection", viewProjection);
     shader.setUniform("uCameraPosition", cameraPosition);
@@ -2301,18 +2349,9 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     BindShadowMaps(device, shadow);
     BindPointShadowMaps(device);
 
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
     Cull(device, frame, Frustum::FromViewProjection(viewProjection),
          settings.frustumCulling, useGpu, stats);
     shader.use();
-
-    glBindVertexArray(device.pool.vao);
 
     if (device.bindlessActive) {
         DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
@@ -2330,6 +2369,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     }
     stats.bindless = device.bindlessActive;
 
+    Shader::Unbind();
     glBindVertexArray(0);
     glDisable(GL_BLEND);
 }
@@ -2340,16 +2380,12 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     GBuffer3d& target = device.gbuffer;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     glViewport(0, 0, target.width, target.height);
+    Shader::Unbind();
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     Shader& shader = device.bindlessActive ? device.gbufferBindless : device.gbufferClassic;
     if (!shader.isValid()) return;
-
-    shader.use();
-    shader.setUniform("uViewProjection", viewProjection);
-
-    BindFrameBuffers(device.buffers);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -2357,11 +2393,16 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
 
+    glBindVertexArray(device.pool.vao);
+
+    shader.use();
+    shader.setUniform("uViewProjection", viewProjection);
+
+    BindFrameBuffers(device.buffers);
+
     Cull(device, frame, Frustum::FromViewProjection(viewProjection), culling, useGpu,
          stats);
     shader.use();
-
-    glBindVertexArray(device.pool.vao);
 
     if (device.bindlessActive) {
         DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
@@ -2379,6 +2420,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     }
 
     stats.bindless = device.bindlessActive;
+    Shader::Unbind();
     glBindVertexArray(0);
 }
 
@@ -2393,6 +2435,16 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
 
     Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
     if (!shader.isValid()) return;
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindVertexArray(device.emptyVao);
+    if (device.hdr.samples > 1) {
+        // Ein Fragment-Durchlauf pro Sample, damit jede Abtastung ihre eigenen
+        // G-Buffer-Werte (Tiefe, Normale, Albedo) bekommt.
+        glEnable(GL_SAMPLE_SHADING);
+        glMinSampleShading(1.0f);
+    }
 
     shader.use();
     shader.setUniform("uCameraPosition", cameraPosition);
@@ -2420,17 +2472,10 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     BindShadowMaps(device, shadow);
     BindPointShadowMaps(device);
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glBindVertexArray(device.emptyVao);
-    if (device.hdr.samples > 1) {
-        // Ein Fragment-Durchlauf pro Sample, damit jede Abtastung ihre eigenen
-        // G-Buffer-Werte (Tiefe, Normale, Albedo) bekommt.
-        glEnable(GL_SAMPLE_SHADING);
-        glMinSampleShading(1.0f);
-    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (device.hdr.samples > 1) glDisable(GL_SAMPLE_SHADING);
+
+    Shader::Unbind();
     glBindVertexArray(0);
 
     stats.drawCalls += 1;
@@ -2444,15 +2489,18 @@ void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, con
     Shader& shader = device.tonemap;
     if (!shader.isValid()) return;
 
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindVertexArray(device.emptyVao);
+
     shader.use();
     glBindTextureUnit(13, hdrColor);
     shader.setUniform("uHdr", 13);
     shader.setUniform("uExposure", settings.exposure);
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glBindVertexArray(device.emptyVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    Shader::Unbind();
     glBindVertexArray(0);
 
     if (settings.clearDepthAfter) {
@@ -2570,6 +2618,8 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
         RenderTarget3d& target = device->hdr;
         glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
         glViewport(0, 0, target.width, target.height);
+        // Clear mit gebundenem Programm vermeiden (Treiber-Neukompilierung).
+        Shader::Unbind();
         glClearColor(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
                      settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

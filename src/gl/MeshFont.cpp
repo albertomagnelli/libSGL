@@ -133,8 +133,8 @@ Font2d& Font2d::operator=(Font2d&& other) noexcept {
 Font2d Font2d::FromFile(const std::filesystem::path& file) {
     Font2d font;
     ttf_t* raw = nullptr;
-    const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
-    if (result != TTF_DONE || raw == nullptr) {
+    if (const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
+        result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, file.string()));
     }
     font.m_font = raw;
@@ -291,8 +291,8 @@ Font3d& Font3d::operator=(Font3d&& other) noexcept {
 Font3d Font3d::FromFile(const std::filesystem::path& file) {
     Font3d font;
     ttf_t* raw = nullptr;
-    const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
-    if (result != TTF_DONE || raw == nullptr) {
+    if (const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
+        result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, file.string()));
     }
     font.m_font = raw;
@@ -307,8 +307,9 @@ Font3d Font3d::FromMemory(std::span<const u8> data) {
     }
     Font3d font;
     ttf_t* raw = nullptr;
-    const i32 result = ttf_load_from_mem(data.data(), static_cast<int>(data.size()), &raw, false);
-    if (result != TTF_DONE || raw == nullptr) {
+    if (const i32 result =
+            ttf_load_from_mem(data.data(), static_cast<int>(data.size()), &raw, false);
+        result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, "<Speicher>"));
     }
     font.m_font = raw;
@@ -386,7 +387,7 @@ GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
         // ttf2mesh legt die Normalen pro Eckpunkt an (nvert Einträge), nicht
         // pro Dreieck. Die Zuordnung erfolgt über dieselben Vertexindizes.
         result.normals.reserve(static_cast<std::size_t>(mesh->nvert));
-        for (int i = 0; i < mesh->nvert; ++i) {
+        for (auto i = 0; i < mesh->nvert; ++i) {
             // ttf2mesh liefert die Wandnormalen nicht zwingend normiert
             vec3 normal(mesh->normals[i].x, mesh->normals[i].y, mesh->normals[i].z);
             const f32 length = glm::length(normal);
@@ -394,7 +395,7 @@ GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
         }
     }
     result.indices.reserve(static_cast<std::size_t>(mesh->nfaces) * 3);
-    for (int i = 0; i < mesh->nfaces; ++i) {
+    for (auto i = 0; i < mesh->nfaces; ++i) {
         result.indices.push_back(static_cast<u32>(mesh->faces[i].v1));
         result.indices.push_back(static_cast<u32>(mesh->faces[i].v2));
         result.indices.push_back(static_cast<u32>(mesh->faces[i].v3));
@@ -411,17 +412,63 @@ std::filesystem::path FindSystemFont(const std::string& preferred) {
     for (const char* variable : {"SGL_FONT", "LIBRAY_FONT"}) {
         if (const char* fromEnvironment = std::getenv(variable);
             fromEnvironment != nullptr && *fromEnvironment != '\0') {
-            if (std::filesystem::exists(fromEnvironment)) {
-                return fromEnvironment;
+            if (const std::filesystem::path path(fromEnvironment);
+                std::filesystem::is_regular_file(path)) {
+                return path;
             }
         }
     }
-    const char* directories[] = {"/usr/share/fonts/truetype/dejavu/", "/usr/share/fonts/TTF/",
-                                 "/usr/share/fonts/truetype/", "/usr/local/share/fonts/"};
-    for (const char* directory : directories) {
-        const std::filesystem::path candidate = std::filesystem::path(directory) / preferred;
-        if (std::filesystem::exists(candidate)) {
-            return candidate;
+
+    // Die Verzeichnisse haengen vom Betriebssystem ab. Ohne diese Liste findet
+    // z. B. 3d_scratch unter Windows keine Schrift und laesst den 3D-Text aus.
+    std::vector<std::filesystem::path> directories;
+#if defined(_WIN32)
+    if (const char* windowsDirectory = std::getenv("WINDIR");
+        windowsDirectory != nullptr && *windowsDirectory != '\0') {
+        directories.emplace_back(std::filesystem::path(windowsDirectory) / "Fonts");
+    }
+    if (const char* localAppData = std::getenv("LOCALAPPDATA");
+        localAppData != nullptr && *localAppData != '\0') {
+        directories.emplace_back(std::filesystem::path(localAppData) / "Microsoft" / "Windows" /
+                                 "Fonts");
+    }
+    directories.emplace_back("C:/Windows/Fonts");
+#elif defined(__APPLE__)
+    directories.emplace_back("/System/Library/Fonts");
+    directories.emplace_back("/System/Library/Fonts/Supplemental");
+    directories.emplace_back("/Library/Fonts");
+#else
+    directories.emplace_back("/usr/share/fonts/truetype/dejavu");
+    directories.emplace_back("/usr/share/fonts/TTF");
+    directories.emplace_back("/usr/share/fonts/truetype");
+    directories.emplace_back("/usr/local/share/fonts");
+#endif
+
+    // Der Vorgabename DejaVuSans.ttf ist unter Windows/macOS meist nicht
+    // vorhanden. Daher zusaetzlich verbreitete Ersatzschriften probieren.
+    const char* const fallbacks[] = {
+        "DejaVuSans.ttf",       "LiberationSans-Regular.ttf", "Arial.ttf",
+        "arial.ttf",            "SegoeUI.ttf",                "segoeui.ttf",
+        "Tahoma.ttf",           "tahoma.ttf",                 "Verdana.ttf",
+        "verdana.ttf",          "Calibri.ttf",                "calibri.ttf",
+        "Times.ttf",            "times.ttf",
+    };
+
+    for (const std::filesystem::path& directory : directories) {
+        if (!preferred.empty()) {
+            if (const std::filesystem::path candidate = directory / preferred;
+                std::filesystem::is_regular_file(candidate)) {
+                return candidate;
+            }
+        }
+        for (const char* fallback : fallbacks) {
+            if (preferred == fallback) {
+                continue;
+            }
+            if (const std::filesystem::path candidate = directory / fallback;
+                std::filesystem::is_regular_file(candidate)) {
+                return candidate;
+            }
         }
     }
     return {};

@@ -872,10 +872,13 @@ void SkyDome::draw(const mat4& inverseViewProjection, const vec3& cameraPosition
 
     glBindVertexArray(m_vertexArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    // Programm vor der VAO loesen, damit das Umschalten der Attributbelegung
+    // keine Shader-Neukompilierung ausloest.
+    glUseProgram(0);
     glBindVertexArray(0);
 
     glBindTextureUnit(0, 0);
-    glUseProgram(0);
 
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);

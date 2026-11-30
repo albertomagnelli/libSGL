@@ -597,6 +597,13 @@ void DrawInstance(const ModelInstance& instance, const Shader& shader, const f32
     for (std::size_t i = 0; i < instance.meshes.size(); ++i) {
         const GpuMesh& mesh = instance.meshes[i];
 
+        // VAO bei geloestem Programm wechseln und erst danach binden; sonst
+        // kompiliert der Treiber den Vertex-Shader fuer die neue
+        // Attributbelegung erneut.
+        Shader::Unbind();
+        glBindVertexArray(mesh.vao);
+        shader.use();
+
         shader.setUniform("uNormalScale", mesh.material.normalScale);
         shader.setUniform("uOcclusionStrength", mesh.material.occlusionStrength);
         shader.setUniform("uEmissiveStrength", mesh.material.emissiveStrength);
@@ -622,10 +629,10 @@ void DrawInstance(const ModelInstance& instance, const Shader& shader, const f32
         mesh.material.normal.use(4);
         mesh.material.emissive.use(5);
 
-        glBindVertexArray(mesh.vao);
         glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
     }
 
+    Shader::Unbind();
     glBindVertexArray(0);
 }
 
