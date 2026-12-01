@@ -1026,7 +1026,7 @@ TEST_CASE("Render3d Schatten und Bindless-Pfad", "[gl][render3d]") {
     BeginRender3d(&batch, settings);
     EndRender3d();
     Framebuffer::BindDefault();
-    REQUIRE(GetLastRender3dStats().shadowCascades == 3);
+    REQUIRE(GetLastRender3dStats().shadowCascades == 4);
 
     // Bindless-Texturpfad muss dieselbe Szene sichtbar rendern.
     settings.shadows.mode = ShadowMode::None;

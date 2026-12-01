@@ -10,6 +10,8 @@ struct ScoreEvent {
 
 int main() {
     sgl::App::Config config;
+    config.window.clientApi=sgl::ClientApi::OpenGL;
+    config.window.contextApi=sgl::ContextApi::Native;
     config.window.width = 800;
     config.window.height = 600;
     config.window.title = "Hello Events";

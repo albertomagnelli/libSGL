@@ -9,15 +9,19 @@ find_dependency(Threads)
 # werden nur deren Namen gespeichert, daher müssen sie hier neu erzeugt
 # werden. Die @...@-Werte stammen aus der Konfiguration des Builds.
 if(UNIX AND NOT APPLE)
+    if("@SGL_PACKAGE_EGL@" AND NOT TARGET PkgConfig::EGL)
+        find_dependency(PkgConfig)
+        pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+    endif()
     if("@SGL_BACKEND_X11@" AND NOT TARGET PkgConfig::X11)
         find_dependency(PkgConfig)
         pkg_check_modules(X11 REQUIRED IMPORTED_TARGET
-            x11 xrandr xinerama xcursor xi xext gl egl)
+            x11 xrandr xinerama xcursor xi xext gl)
     endif()
-    if("@SGL_BACKEND_WAYLAND@" AND NOT TARGET PkgConfig::WAYLAND)
+    if("@SGL_PACKAGE_WAYLAND@" AND NOT TARGET PkgConfig::WAYLAND)
         find_dependency(PkgConfig)
         pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET
-            wayland-client wayland-egl wayland-cursor xkbcommon egl)
+            wayland-client wayland-egl wayland-cursor xkbcommon)
     endif()
     if("@SGL_PACKAGE_OSMESA@" AND NOT TARGET PkgConfig::OSMESA)
         find_dependency(PkgConfig)

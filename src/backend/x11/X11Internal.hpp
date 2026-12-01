@@ -22,8 +22,10 @@
 #include <GL/glx.h>
 #include <GL/glxext.h>
 
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 
 // X11 defines None as a macro, which clashes with our scoped enumerators.
 #undef None
@@ -197,7 +199,9 @@ public:
     void handleXdnd(XClientMessageEvent& event);
     void handleRawMotion(XIRawEvent& event);
 
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
     void createEglContext(const WindowHints& hints, Error& error);
+#endif
 
     [[nodiscard]] ::Window getX11Window() const { return m_window; }
     [[nodiscard]] GLXContext getGLXContext() const { return m_glxContext; }
@@ -223,10 +227,12 @@ private:
     XIC m_ic = nullptr;
 
     bool m_useEgl = false;
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
     EGLDisplay m_eglDisplay = EGL_NO_DISPLAY;
     EGLConfig m_eglConfig = nullptr;
     EGLSurface m_eglSurface = EGL_NO_SURFACE;
     EGLContext m_eglContext = EGL_NO_CONTEXT;
+#endif
 
     ivec2 m_size{0, 0};
     ivec2 m_position{0, 0};

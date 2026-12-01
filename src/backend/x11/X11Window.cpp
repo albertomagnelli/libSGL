@@ -53,6 +53,13 @@ X11WindowBackend::X11WindowBackend(const WindowHints& hints, Error& error)
     m_visible = false;
 
     m_useEgl = hints.contextApi == ContextApi::EGL;
+#if !defined(SGL_HAS_EGL) || !SGL_HAS_EGL
+    if (m_useEgl) {
+        error = MakeError(ErrorCode::FeatureUnavailable,
+                          "Dieser Build wurde ohne EGL-Unterstuetzung gebaut.");
+        return;
+    }
+#endif
     if (hints.contextApi != ContextApi::Native && !m_useEgl) {
         error = MakeError(ErrorCode::FeatureUnavailable,
                           "Dieses Backend unterstuetzt nur native GLX- oder EGL-Kontexte.");
@@ -78,6 +85,7 @@ X11WindowBackend::X11WindowBackend(const WindowHints& hints, Error& error)
     XVisualInfo* visual = nullptr;
 
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         auto getPlatformDisplay = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
             eglGetProcAddress("eglGetPlatformDisplayEXT"));
         if (getPlatformDisplay) {
@@ -139,6 +147,7 @@ X11WindowBackend::X11WindowBackend(const WindowHints& hints, Error& error)
         templateInfo.visualid = static_cast<VisualID>(visualId);
         int visualCount = 0;
         visual = XGetVisualInfo(s.display, VisualIDMask, &templateInfo, &visualCount);
+#endif
     } else {
         int fbAttribs[] = {
             GLX_X_RENDERABLE, True,
@@ -250,10 +259,12 @@ X11WindowBackend::X11WindowBackend(const WindowHints& hints, Error& error)
     }
 
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         createEglContext(hints, error);
         if (error.isError()) {
             return;
         }
+#endif
     } else {
         auto createContext = LoadGlx<CreateContextAttribsProc>("glXCreateContextAttribsARB");
         if (!createContext) {
@@ -338,6 +349,7 @@ X11WindowBackend::~X11WindowBackend() {
     destroy();
 }
 
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
 void X11WindowBackend::createEglContext(const WindowHints& hints, Error& error) {
     m_eglSurface = eglCreateWindowSurface(m_eglDisplay, m_eglConfig,
                                           static_cast<EGLNativeWindowType>(m_window), nullptr);
@@ -380,6 +392,7 @@ void X11WindowBackend::createEglContext(const WindowHints& hints, Error& error) 
     }
     m_glx = false;
 }
+#endif
 
 void X11WindowBackend::destroy() {
     State& s = GetX11State();
@@ -391,6 +404,7 @@ void X11WindowBackend::destroy() {
         XDestroyIC(m_ic);
         m_ic = nullptr;
     }
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
     if (m_eglDisplay != EGL_NO_DISPLAY) {
         eglMakeCurrent(m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (m_eglContext != EGL_NO_CONTEXT) {
@@ -404,6 +418,7 @@ void X11WindowBackend::destroy() {
         eglTerminate(m_eglDisplay);
         m_eglDisplay = EGL_NO_DISPLAY;
     }
+#endif
     if (m_glxContext) {
         if (glXGetCurrentContext() == m_glxContext) {
             glXMakeCurrent(s.display, X11None, nullptr);
@@ -427,7 +442,9 @@ void X11WindowBackend::destroy() {
 
 void X11WindowBackend::makeContextCurrent() {
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         eglMakeCurrent(m_eglDisplay, m_eglSurface, m_eglSurface, m_eglContext);
+#endif
     } else {
         glXMakeCurrent(GetX11State().display, m_glxWindow, m_glxContext);
     }
@@ -435,7 +452,9 @@ void X11WindowBackend::makeContextCurrent() {
 
 void X11WindowBackend::swapBuffers() {
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         eglSwapBuffers(m_eglDisplay, m_eglSurface);
+#endif
     } else {
         glXSwapBuffers(GetX11State().display, m_glxWindow);
     }
@@ -443,7 +462,11 @@ void X11WindowBackend::swapBuffers() {
 
 void* X11WindowBackend::getProcAddress(const char* name) {
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         return reinterpret_cast<void*>(eglGetProcAddress(name));
+#else
+        return nullptr;
+#endif
     }
     return reinterpret_cast<void*>(glXGetProcAddressARB(reinterpret_cast<const GLubyte*>(name)));
 }
@@ -453,18 +476,26 @@ NativeHandle X11WindowBackend::getNativeHandle() const {
     handle.platform = NativePlatform::X11;
     handle.display = GetX11State().display;
     handle.window = reinterpret_cast<void*>(static_cast<uintptr_t>(m_window));
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
     handle.context = m_useEgl ? static_cast<void*>(m_eglContext) : m_glxContext;
     handle.surface = m_useEgl ? static_cast<void*>(m_eglSurface)
                               : reinterpret_cast<void*>(static_cast<uintptr_t>(m_glxWindow));
     handle.eglDisplay = m_eglDisplay;
+#else
+    handle.context = m_glxContext;
+    handle.surface = reinterpret_cast<void*>(static_cast<uintptr_t>(m_glxWindow));
+    handle.eglDisplay = nullptr;
+#endif
     return handle;
 }
 
 void X11WindowBackend::setSwapInterval(i32 interval) {
     if (m_useEgl) {
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
         if (m_eglDisplay != EGL_NO_DISPLAY) {
             eglSwapInterval(m_eglDisplay, interval);
         }
+#endif
         m_swapInterval = interval;
         return;
     }
@@ -486,6 +517,7 @@ void X11WindowBackend::setSwapInterval(i32 interval) {
 
 bool X11WindowBackend::isExtensionSupported(const char* name) {
     Display* display = GetX11State().display;
+#if defined(SGL_HAS_EGL) && SGL_HAS_EGL
     if (m_useEgl) {
         const char* eglExtensions = eglQueryString(m_eglDisplay, EGL_EXTENSIONS);
         if (eglExtensions && std::strstr(eglExtensions, name)) {
@@ -509,6 +541,7 @@ bool X11WindowBackend::isExtensionSupported(const char* name) {
         }
         return false;
     }
+#endif
 
     const char* glxExtensions = glXQueryExtensionsString(display, GetX11State().screen);
     if (glxExtensions && std::strstr(glxExtensions, name)) {

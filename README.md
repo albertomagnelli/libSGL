@@ -108,8 +108,8 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - 3D-Rendering: gebatcht über `Batch3d`/`Render3d` mit
   `BeginBatch3d`/`EndBatch3d` und `BeginRender3d`/`EndRender3d`. Forward
   (Default) und Deferred, Flat-/Phong-/PBR-Shading, eine
-  Schatten-Richtungslichtquelle mit Simple- oder 3-Kaskaden-Shadowmapping
-  (4096/2048/1024), bis zu 16 zusätzliche Punkt-/Spot-/Richtungslichter,
+  Schatten-Richtungslichtquelle mit Simple- oder 4-Kaskaden-Shadowmapping
+  (beide mit 2048er Maps), bis zu 16 zusätzliche Punkt-/Spot-/Richtungslichter,
   CPU-/GPU-Frustumculling über Compute + SSBOs, Bindless-Texturen mit
   Materialgruppen-Fallback sowie prozedurale Primitive (Plane, Cube, Box,
   Tetraeder, Sphere, Cone, Cylinder, Pyramid, Torus, Knot) in Color- und

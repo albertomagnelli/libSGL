@@ -276,7 +276,7 @@ struct Render3dDevice {
 
     RenderTarget3d hdr;
     GBuffer3d     gbuffer;
-    ShadowTarget3d shadows[3];
+    std::array<ShadowTarget3d, kMaxShadowCascades> shadows{};
     std::array<PointShadowTarget3d, kMaxPointShadowLights> pointShadows{};
     u32 shadowFallback{0};
     u32 pointShadowFallback{0};
@@ -469,16 +469,18 @@ const char* const kShadowSampling = R"(
 uniform sampler2DShadow uShadowMap0;
 uniform sampler2DShadow uShadowMap1;
 uniform sampler2DShadow uShadowMap2;
-uniform mat4  uShadowMatrices[3];
+uniform sampler2DShadow uShadowMap3;
+uniform mat4  uShadowMatrices[4];
 uniform vec4  uShadowSplits;  // x,y,z = Split-Distanzen, w = Kaskaden
 uniform vec4  uShadowParams;  // y = Normal-Bias, z = PCF, w = Radius
-uniform vec4  uShadowBias;    // x,y,z = normierter Depth-Bias je Kaskade
+uniform vec4  uShadowBias;    // x,y,z,w = normierter Depth-Bias je Kaskade
 uniform float uShadowStrength;
 
 float ShadowDepthBias(const int cascade) {
     if (cascade == 0) return uShadowBias.x;
     if (cascade == 1) return uShadowBias.y;
-    return uShadowBias.z;
+    if (cascade == 2) return uShadowBias.z;
+    return uShadowBias.w;
 }
 
 float Pcf(sampler2DShadow map, const vec3 coordinate, const vec2 texel) {
@@ -502,6 +504,7 @@ float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
     int cascade = 0;
     if (distance > uShadowSplits.x) cascade = 1;
     if (distance > uShadowSplits.y) cascade = 2;
+    if (distance > uShadowSplits.z) cascade = 3;
     cascade = min(cascade, count - 1);
 
     const vec4 lightSpace = uShadowMatrices[cascade] *
@@ -518,7 +521,8 @@ float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
 
     if (cascade == 0) return Pcf(uShadowMap0, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap0, 0)));
     if (cascade == 1) return Pcf(uShadowMap1, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap1, 0)));
-    return Pcf(uShadowMap2, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap2, 0)));
+    if (cascade == 2) return Pcf(uShadowMap2, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap2, 0)));
+    return Pcf(uShadowMap3, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap3, 0)));
 }
 
 layout(binding = 14) uniform samplerCubeShadow uPointShadow0;
@@ -1456,7 +1460,7 @@ void EnsurePointShadowTarget(PointShadowTarget3d& target, const i32 size) {
 }
 
 void CreateShadowFallback(Render3dDevice& device) {
-    // Die Surface-Shader deklarieren immer sampler2DShadow fuer alle drei
+    // Die Surface-Shader deklarieren immer sampler2DShadow fuer alle
     // Kaskaden. Sind weniger Kaskaden aktiv, muss trotzdem eine Tiefentextur
     // mit aktivem Depth-Compare gebunden sein - sonst warnen Treiber ueber
     // undefiniertes Verhalten, weil sonst die Default-Textur 0 anliegt.
@@ -1923,13 +1927,16 @@ struct LightBlock {
 };
 
 struct ShadowUniforms {
-    std::array<mat4, 3> matrices{};
+    std::array<mat4, kMaxShadowCascades> matrices{};
     vec4 splits{0.0f};
     vec4 params{0.0f};
     vec4 depthBias{0.0f};  // normiert je Kaskade
     f32  strength{1.0f};
     u32  count{0};
 };
+
+// Texturunits 9-13 sind im Deferred-Pfad fuer den G-Buffer und HDR reserviert.
+constexpr std::array<u32, kMaxShadowCascades> kShadowTextureUnits{6, 7, 8, 22};
 
 void EnsureShaders(Render3dDevice& device) {
     if (!device.forwardClassic.isValid()) {
@@ -2086,22 +2093,24 @@ void DrawSky(const Render3dSettings& settings, const mat4& inverseViewProjection
 }
 
 void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
-    shader.setUniform("uShadowMatrices", shadow.matrices.data(), 3);
+    shader.setUniform("uShadowMatrices", shadow.matrices.data(),
+                      static_cast<GLsizei>(kMaxShadowCascades));
     shader.setUniform("uShadowSplits", shadow.splits);
     shader.setUniform("uShadowParams", shadow.params);
     shader.setUniform("uShadowBias", shadow.depthBias);
     shader.setUniform("uShadowStrength", shadow.strength);
-    shader.setUniform("uShadowMap0", 6);
-    shader.setUniform("uShadowMap1", 7);
-    shader.setUniform("uShadowMap2", 8);
+    shader.setUniform("uShadowMap0", static_cast<i32>(kShadowTextureUnits[0]));
+    shader.setUniform("uShadowMap1", static_cast<i32>(kShadowTextureUnits[1]));
+    shader.setUniform("uShadowMap2", static_cast<i32>(kShadowTextureUnits[2]));
+    shader.setUniform("uShadowMap3", static_cast<i32>(kShadowTextureUnits[3]));
 }
 
 void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
-    for (u32 i = 0; i < 3; ++i) {
+    for (u32 i = 0; i < kMaxShadowCascades; ++i) {
         const u32 depth = i < shadow.count ? device.shadows[i].depth : 0;
         // Nie Textur 0 binden: sampler2DShadow erwartet eine Tiefentextur mit
         // aktivem Vergleich, sonst ist das Sampling undefiniert.
-        glBindTextureUnit(6 + i, depth != 0 ? depth : device.shadowFallback);
+        glBindTextureUnit(kShadowTextureUnits[i], depth != 0 ? depth : device.shadowFallback);
         ++device.textureBinds;
     }
 }
@@ -2150,7 +2159,7 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
                            const mat4& projection, const f32 aspect, const f32 sceneDepth,
                            ShadowUniforms& shadow) {
     (void)projection;
-    const u32 count = settings.shadows.mode == ShadowMode::Cascaded ? 3u : 1u;
+    const u32 count = settings.shadows.mode == ShadowMode::Cascaded ? kMaxShadowCascades : 1u;
     shadow.count = count;
 
     const f32 nearPlane = std::max(settings.camera.nearPlane, 0.01f);
@@ -2163,11 +2172,12 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
     const f32 farPlane =
         std::clamp(sceneDepth * 1.05f + 0.25f, nearPlane + 1.0f, requestedFar);
 
-    std::array<f32, 3> splits{farPlane, farPlane, farPlane};
-    if (count == 3) {
+    std::array<f32, kMaxShadowCascades> splits{};
+    splits.fill(farPlane);
+    if (count > 1u) {
         const f32 lambda = std::clamp(settings.shadows.splitLambda, 0.0f, 1.0f);
-        for (u32 i = 0; i < 3; ++i) {
-            const f32 p = static_cast<f32>(i + 1) / 3.0f;
+        for (u32 i = 0; i + 1u < count; ++i) {
+            const f32 p = static_cast<f32>(i + 1u) / static_cast<f32>(count);
             const f32 logarithmic = nearPlane * std::pow(farPlane / nearPlane, p);
             const f32 uniform = nearPlane + (farPlane - nearPlane) * p;
             splits[i] = lambda * logarithmic + (1.0f - lambda) * uniform;
@@ -2227,8 +2237,8 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
         }
 
         const i32 resolution = static_cast<i32>(
-            count == 3 ? settings.shadows.cascadeResolutions[cascade]
-                       : settings.shadows.simpleResolution);
+            count == 1u ? settings.shadows.simpleResolution
+                        : settings.shadows.cascadeResolutions[cascade]);
         const f32 resolutionScale = static_cast<f32>(std::max(resolution, 1));
 
         // Quadratische Box mit etwas Rand (Off-Screen-Caster) und auf ein
@@ -2266,7 +2276,7 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
         previousSplit = splits[cascade];
     }
 
-    for (u32 i = count; i < 3; ++i) shadow.matrices[i] = mat4(1.0f);
+    for (u32 i = count; i < kMaxShadowCascades; ++i) shadow.matrices[i] = mat4(1.0f);
 
     shadow.splits = vec4(splits[0], splits[1], splits[2], static_cast<f32>(count));
     const f32 pcfRadius =

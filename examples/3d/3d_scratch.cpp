@@ -155,6 +155,8 @@ auto main(int argc, char** argv) -> i32 {
         hints.contextVersionMajor = 4;
         hints.contextVersionMinor = 6;
         hints.contextProfile = ContextProfile::Core;
+        hints.clientApi=ClientApi::OpenGL;
+        hints.contextApi=ContextApi::Native;
         auto created = InitWindow(hints);
         if (!created) {
             std::fprintf(stderr, "Fenster: %s\n", created.error().message.c_str());

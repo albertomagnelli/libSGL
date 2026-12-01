@@ -78,11 +78,33 @@ if(UNIX)
 endif()
 
 # ---------------------------------------------------------------------------
+# EGL (optional; used by Wayland and the X11 EGL context path)
+# ---------------------------------------------------------------------------
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(EGL IMPORTED_TARGET egl)
+    endif()
+    if(EGL_FOUND)
+        list(APPEND SGL_LINK_LIBS PkgConfig::EGL)
+        list(APPEND SGL_DEFINITIONS SGL_HAS_EGL=1)
+        set(SGL_PACKAGE_EGL ON)
+    else()
+        message(STATUS "EGL not found - EGL context support disabled")
+        list(APPEND SGL_DEFINITIONS SGL_HAS_EGL=0)
+        set(SGL_PACKAGE_EGL OFF)
+    endif()
+else()
+    list(APPEND SGL_DEFINITIONS SGL_HAS_EGL=0)
+    set(SGL_PACKAGE_EGL OFF)
+endif()
+
+# ---------------------------------------------------------------------------
 # X11 / GLX
 # ---------------------------------------------------------------------------
 if(UNIX AND NOT APPLE AND SGL_BACKEND_X11)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xrandr xinerama xcursor xi xext gl egl)
+    pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xrandr xinerama xcursor xi xext gl)
     list(APPEND SGL_SOURCES
         src/backend/x11/X11Backend.cpp
         src/backend/x11/X11Window.cpp
@@ -98,57 +120,65 @@ endif()
 # ---------------------------------------------------------------------------
 # Wayland / EGL
 # ---------------------------------------------------------------------------
+set(SGL_PACKAGE_WAYLAND OFF)
 if(UNIX AND NOT APPLE AND SGL_BACKEND_WAYLAND)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET
-        wayland-client wayland-egl wayland-cursor xkbcommon egl)
-    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+    pkg_check_modules(WAYLAND QUIET IMPORTED_TARGET
+        wayland-client wayland-egl wayland-cursor xkbcommon)
+    find_program(WAYLAND_SCANNER wayland-scanner)
 
     set(WAYLAND_PROTOCOLS_DIR "/usr/share/wayland-protocols")
-    if(NOT EXISTS "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
-        message(FATAL_ERROR "wayland-protocols not found in ${WAYLAND_PROTOCOLS_DIR}")
+    if(WAYLAND_FOUND AND WAYLAND_SCANNER AND EGL_FOUND
+       AND EXISTS "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+        set(SGL_WAYLAND_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/wayland")
+        file(MAKE_DIRECTORY "${SGL_WAYLAND_GENERATED_DIR}")
+
+        function(sgl_generate_wayland_protocol xml_file base_name)
+            set(header "${SGL_WAYLAND_GENERATED_DIR}/${base_name}-client-protocol.h")
+            set(source "${SGL_WAYLAND_GENERATED_DIR}/${base_name}-protocol.c")
+            add_custom_command(
+                OUTPUT "${header}"
+                COMMAND ${WAYLAND_SCANNER} client-header "${xml_file}" "${header}"
+                DEPENDS "${xml_file}"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${source}"
+                COMMAND ${WAYLAND_SCANNER} private-code "${xml_file}" "${source}"
+                DEPENDS "${xml_file}" "${header}"
+                VERBATIM)
+            list(APPEND SGL_WAYLAND_GENERATED_SOURCES "${source}")
+            set(SGL_WAYLAND_GENERATED_SOURCES "${SGL_WAYLAND_GENERATED_SOURCES}" PARENT_SCOPE)
+            list(APPEND SGL_WAYLAND_GENERATED_HEADERS "${header}")
+            set(SGL_WAYLAND_GENERATED_HEADERS "${SGL_WAYLAND_GENERATED_HEADERS}" PARENT_SCOPE)
+        endfunction()
+
+        sgl_generate_wayland_protocol(
+            "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" xdg-shell)
+        sgl_generate_wayland_protocol(
+            "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+            xdg-decoration-unstable-v1)
+        sgl_generate_wayland_protocol(
+            "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml" viewporter)
+        sgl_generate_wayland_protocol(
+            "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml"
+            xdg-output-unstable-v1)
+
+        list(APPEND SGL_SOURCES
+            src/backend/wayland/WaylandBackend.cpp
+            src/backend/wayland/WaylandWindow.cpp
+            ${SGL_WAYLAND_GENERATED_SOURCES}
+        )
+        list(APPEND SGL_PRIVATE_INCLUDE_DIRS "${SGL_WAYLAND_GENERATED_DIR}")
+        list(APPEND SGL_LINK_LIBS PkgConfig::WAYLAND)
+        set(SGL_PACKAGE_WAYLAND ON)
+    else()
+        message(STATUS
+            "Wayland backend disabled - missing wayland-client/wayland-egl/"
+            "wayland-cursor/xkbcommon/EGL, wayland-scanner or wayland-protocols")
     endif()
+endif()
 
-    set(SGL_WAYLAND_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/wayland")
-    file(MAKE_DIRECTORY "${SGL_WAYLAND_GENERATED_DIR}")
-
-    function(sgl_generate_wayland_protocol xml_file base_name)
-        set(header "${SGL_WAYLAND_GENERATED_DIR}/${base_name}-client-protocol.h")
-        set(source "${SGL_WAYLAND_GENERATED_DIR}/${base_name}-protocol.c")
-        add_custom_command(
-            OUTPUT "${header}"
-            COMMAND ${WAYLAND_SCANNER} client-header "${xml_file}" "${header}"
-            DEPENDS "${xml_file}"
-            VERBATIM)
-        add_custom_command(
-            OUTPUT "${source}"
-            COMMAND ${WAYLAND_SCANNER} private-code "${xml_file}" "${source}"
-            DEPENDS "${xml_file}" "${header}"
-            VERBATIM)
-        list(APPEND SGL_WAYLAND_GENERATED_SOURCES "${source}")
-        set(SGL_WAYLAND_GENERATED_SOURCES "${SGL_WAYLAND_GENERATED_SOURCES}" PARENT_SCOPE)
-        list(APPEND SGL_WAYLAND_GENERATED_HEADERS "${header}")
-        set(SGL_WAYLAND_GENERATED_HEADERS "${SGL_WAYLAND_GENERATED_HEADERS}" PARENT_SCOPE)
-    endfunction()
-
-    sgl_generate_wayland_protocol(
-        "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" xdg-shell)
-    sgl_generate_wayland_protocol(
-        "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
-        xdg-decoration-unstable-v1)
-    sgl_generate_wayland_protocol(
-        "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml" viewporter)
-    sgl_generate_wayland_protocol(
-        "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml"
-        xdg-output-unstable-v1)
-
-    list(APPEND SGL_SOURCES
-        src/backend/wayland/WaylandBackend.cpp
-        src/backend/wayland/WaylandWindow.cpp
-        ${SGL_WAYLAND_GENERATED_SOURCES}
-    )
-    list(APPEND SGL_PRIVATE_INCLUDE_DIRS "${SGL_WAYLAND_GENERATED_DIR}")
-    list(APPEND SGL_LINK_LIBS PkgConfig::WAYLAND)
+if(SGL_PACKAGE_WAYLAND)
     list(APPEND SGL_DEFINITIONS SGL_HAS_WAYLAND=1)
 else()
     list(APPEND SGL_DEFINITIONS SGL_HAS_WAYLAND=0)
@@ -190,15 +220,6 @@ endif()
 # Null platform (always available)
 # ---------------------------------------------------------------------------
 list(APPEND SGL_SOURCES src/backend/null/NullBackend.cpp)
-
-# ---------------------------------------------------------------------------
-# Shared context helpers
-# ---------------------------------------------------------------------------
-if(UNIX AND NOT APPLE AND SGL_BACKEND_WAYLAND)
-    list(APPEND SGL_DEFINITIONS SGL_HAS_EGL=1)
-else()
-    list(APPEND SGL_DEFINITIONS SGL_HAS_EGL=0)
-endif()
 
 if(SGL_BACKEND_OSMESA)
     find_package(PkgConfig QUIET)

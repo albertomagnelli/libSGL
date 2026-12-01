@@ -90,10 +90,15 @@ enum class ShadingModel : u8 { Flat, Phong, Pbr };
 enum class RenderPath : u8 { Forward, Deferred };
 enum class ShadowMode : u8 { None, Simple, Cascaded };
 
+inline constexpr u32 kMaxShadowCascades = 4;
+
 struct ShadowSettings {
     ShadowMode         mode{ShadowMode::Simple};
     u32                simpleResolution{2048};
-    std::array<u32, 3> cascadeResolutions{4096, 2048, 1024};
+    // Alle Kaskaden nutzen dieselbe Aufloesung wie die Simple-Map. So ist der
+    // Qualitaetsunterschied zwischen Simple und Cascaded unabhaengig von der
+    // Texturaufloesung und zeigt nur den Effekt der kleineren Kaskaden-Frusten.
+    std::array<u32, kMaxShadowCascades> cascadeResolutions{2048, 2048, 2048, 2048};
     // Obergrenze fuer die Schatten-Zeichenweite. Der genutzte Frustum wird
     // pro Frame auf die sichtbare Geometrie gefittet und ist meist kleiner.
     f32                maxDistance{100.0f};
