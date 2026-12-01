@@ -41,18 +41,18 @@ namespace {
 enum class ShadowCycle : i32 { None = 0, Simple = 1, Cascaded = 2 };
 
 Color LightColor(const i32 index) {
-    return FromHsv(Hsv{static_cast<f32>(index) * (360.0f / 16.0f), 0.75f, 1.0f});
+    return FromHsv(Hsv{.h = static_cast<f32>(index) * (360.0f / 16.0f), .s = 0.75f, .v = 1.0f});
 }
 
 int RunBenchmark(const u32 count, const std::filesystem::path& csvPath) {
     const u32 side = static_cast<u32>(std::ceil(std::sqrt(static_cast<f32>(count))));
-    const f32 spacing = 2.0f;
 
     Batch3d batch;
     BeginBatch3d(&batch);
     for (u32 i = 0; i < count; ++i) {
-        const f32 x = static_cast<f32>(i % side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
-        const f32 z = static_cast<f32>(i / side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
+        constexpr f32 spacing = 2.0f;
+        const f32 x       = static_cast<f32>(i % side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
+        const f32 z       = static_cast<f32>(i / side) * spacing - static_cast<f32>(side) * spacing * 0.5f;
         DrawCube(glm::translate(mat4(1.0f), vec3(x, 0.0f, z)), Color{200, 120, 60, 255});
     }
     EndBatch3d();
@@ -92,9 +92,9 @@ int RunBenchmark(const u32 count, const std::filesystem::path& csvPath) {
         csv << "mode,frames,instances,visible,culled,drawCalls,gpuTimeMs,stateChanges\n";
     }
 
-    constexpr u32 kFrames = 30;
     for (const bool gpu : {false, true}) {
-        settings.gpuCulling = gpu;
+        constexpr u32 kFrames = 30;
+        settings.gpuCulling   = gpu;
         for (u32 warmup = 0; warmup < 3; ++warmup) {
             BeginRender3d(&batch, settings);
             EndRender3d();
@@ -128,7 +128,7 @@ int RunBenchmark(const u32 count, const std::filesystem::path& csvPath) {
 auto main(int argc, char** argv) -> i32 {
     std::filesystem::path framePath;
     std::filesystem::path csvPath;
-    SampleCount msaa = SampleCount::One;
+    auto msaa = SampleCount::One;
     bool deferred = false;
     u32 benchmarkCount = 0;
     for (i32 i = 1; i < argc; ++i) {
@@ -198,7 +198,7 @@ auto main(int argc, char** argv) -> i32 {
     }
 
     // Alle Primitive in einem Raster.
-    const std::array<Color, 9> colors = {
+    constexpr std::array<Color, 9> colors = {
         Color{240, 120, 70, 255},  Color{120, 200, 240, 255}, Color{160, 240, 120, 255},
         Color{240, 210, 90, 255},  Color{210, 120, 240, 255}, Color{90, 240, 190, 255},
         Color{240, 120, 150, 255}, Color{130, 150, 250, 255}, Color{240, 180, 110, 255},
@@ -249,7 +249,7 @@ auto main(int argc, char** argv) -> i32 {
         light.type = LightType::Point;
         light.position = vec3(std::cos(angle) * 7.0f, 3.4f, std::sin(angle) * 7.0f);
         const Color lightColor =
-            FromHsv(Hsv{static_cast<f32>(i) * (360.0f / 16.0f), 0.75f, 1.0f});
+            FromHsv(Hsv{.h = static_cast<f32>(i) * (360.0f / 16.0f), .s = 0.75f, .v = 1.0f});
         light.color = vec3(lightColor.r / 255.0f, lightColor.g / 255.0f,
                            lightColor.b / 255.0f);
         light.intensity = 0.6f;
@@ -262,7 +262,7 @@ auto main(int argc, char** argv) -> i32 {
     f32 pitch = 30.0f;
     f32 distance = 12.0f;
 
-    ShadowCycle shadowCycle = ShadowCycle::Simple;
+    auto shadowCycle = ShadowCycle::Simple;
     i32 shadowMode = 1;
 
     if (!framePath.empty()) {
