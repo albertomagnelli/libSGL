@@ -13,16 +13,23 @@ int main() {
     auto app = sgl::App::Create(config);
     if (!app) return 1;
     auto& scene = *app.value()->getScene();
+
     sgl::Camera3d cam3d;
     cam3d.position = glm::vec3(0.0f, 2.0f, 6.0f);
     sgl::engine::Camera camera;
     camera.camera3d = cam3d;
-    scene.entity("Camera").add<sgl::engine::Camera>(camera).add<sgl::Transform>();
+    scene.world.entity("Camera")
+        .set<sgl::engine::Camera>(camera)
+        .set<sgl::Transform>(sgl::Transform{});
+
     sgl::engine::Light light;
     light.data.type = sgl::LightType::Directional;
     light.data.direction = glm::vec3(-0.4f, -1.0f, -0.3f);
-    scene.entity("Sun").add<sgl::engine::Light>(light);
-    app.value()->getScheduler()->add<sgl::engine::RenderSystem>();
+    scene.world.entity("Sun").set<sgl::engine::Light>(light);
+
+    (void)sgl::engine::RegisterRenderSystem(scene.world, scene,
+                                            *app.value()->getFrameGraph());
+
     auto batch = std::make_shared<sgl::Batch3d>();
     app.value()->onRender = [batch](sgl::Scene&, sgl::engine::FrameGraph& graph) {
         sgl::BeginBatch3d(batch.get());

@@ -2,11 +2,11 @@
 
 #include <memory>
 
-#include <sgl/ecs/Registry.hpp>
+#include <sgl/scene/Scene.hpp>
 #include <sgl/engine/RenderComponents.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 
 TEST_CASE("Render-Components haben sinnvolle Defaults", "[engine][render_components]") {
@@ -32,34 +32,31 @@ TEST_CASE("Render-Components haben sinnvolle Defaults", "[engine][render_compone
     REQUIRE(light.data.type == LightType::Point);
 }
 
-TEST_CASE("Render-Components lassen sich in der Registry halten", "[engine][render_components]") {
-    Registry registry;
-    const Entity entity = registry.create();
+TEST_CASE("Render-Components lassen sich in der Scene halten", "[engine][render_components]") {
+    Scene scene("Test");
+    const Entity entity = scene.createEntity("Entity");
 
     const auto texture = std::make_shared<Texture2d>();
     const auto mesh = std::make_shared<Mesh>();
 
-    SpriteRenderer& sprite = registry.emplace<SpriteRenderer>(entity);
+    SpriteRenderer& sprite = entity.ensure<SpriteRenderer>();
     sprite.texture = texture;
     sprite.tint = Color{10, 20, 30, 255};
     sprite.sortingOrder = 3;
 
-    MeshRenderer& meshRenderer = registry.emplace<MeshRenderer>(entity);
+    MeshRenderer& meshRenderer = entity.ensure<MeshRenderer>();
     meshRenderer.mesh = mesh;
 
-    registry.emplace<Camera>(entity, Camera{.is3d = false, .primary = false});
-    registry.emplace<Light>(entity);
+    entity.set<Camera>(Camera{.is3d = false, .primary = false});
+    entity.ensure<Light>();
 
-    REQUIRE(registry.get<SpriteRenderer>(entity).texture == texture);
-    REQUIRE(registry.get<MeshRenderer>(entity).mesh == mesh);
-    REQUIRE_FALSE(registry.get<Camera>(entity).is3d);
-    REQUIRE(registry.has<Light>(entity));
+    REQUIRE(entity.get<SpriteRenderer>().texture == texture);
+    REQUIRE(entity.get<MeshRenderer>().mesh == mesh);
+    REQUIRE_FALSE(entity.get<Camera>().is3d);
+    REQUIRE(entity.has<Light>());
 
     std::size_t sprites = 0;
-    for (auto [en, component] : registry.view<SpriteRenderer>()) {
-        (void)en;
-        (void)component;
-        ++sprites;
-    }
+    scene.world.each<SpriteRenderer>(
+        [&](flecs::entity, SpriteRenderer&) { ++sprites; });
     REQUIRE(sprites == 1);
 }

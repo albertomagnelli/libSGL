@@ -1,31 +1,32 @@
 #pragma once
 
+// sgl · Scene-Komponenten
+//
+// Reine Datenkomponenten für die flecs-Welt. Die Hierarchie liegt nicht mehr
+// in Transform, sondern in der flecs-Beziehung ChildOf.
+
 #include <string>
-#include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include "sgl/Types.hpp"
-#include "sgl/ecs/Entity.hpp"
 
-namespace sgl::ecs {
-
-struct Name {
-    std::string value;
-};
+namespace sgl::scene {
 
 struct Tag {
     std::string value;
+};
+
+// Marker + stabile Erstellungsreihenfolge für Serialisierung/Fenster.
+struct SceneEntity {
+    u32 order{0};
 };
 
 struct Transform {
     vec3 position{0.0f};
     quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
     vec3 scale{1.0f};
-
-    Entity parent{kNullEntity};
-    std::vector<Entity> children;
 
     mat4 world{1.0f};
     bool dirty{true};
@@ -36,4 +37,4 @@ struct Transform {
     }
 };
 
-}  // namespace sgl::ecs
+}  // namespace sgl::scene

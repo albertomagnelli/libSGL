@@ -4,7 +4,7 @@
 #include <sgl/Render2d.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
@@ -20,10 +20,10 @@ TEST_CASE("Text2d hat sinnvolle Defaults", "[engine][text]") {
 TEST_CASE("RenderSystem verarbeitet Text2d ohne Absturz", "[engine][text]") {
     Scene scene;
     const Entity entity = scene.createEntity("Label");
-    Text2d& text = scene.registry.emplace<Text2d>(entity);
+    Text2d& text = entity.ensure<Text2d>();
     text.text = "Hallo\nWelt";
     text.size = 18.0f;
-    scene.registry.emplace<Transform>(entity).position = vec3(10.0f, 20.0f, 0.0f);
+    entity.ensure<Transform>().position = vec3(10.0f, 20.0f, 0.0f);
 
     RenderSystem system;
     FrameGraph graph;

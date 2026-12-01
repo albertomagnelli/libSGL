@@ -44,23 +44,24 @@ int main() {
 ```
 
 `autoRender` ist standardmäßig `true`: App beginnt den FrameGraph vor
-`onRender` und beendet ihn nach dem Scheduler. Mit `autoRender = false`
-steuerst du `beginFrame()`/`endFrame()` selbst.
+`onRender` und beendet ihn nach der flecs-Render-Pipeline. Mit
+`autoRender = false` steuerst du `beginFrame()`/`endFrame()` selbst.
 
 ## Entities und Komponenten
 
 ```cpp
 auto& scene = *app.value()->getScene();
-const sgl::Entity player = scene.entity("Player", "player")
-    .add<sgl::Transform>(sgl::Transform{.position = {0, 1, 0}})
-    .add<sgl::engine::SpriteRenderer>(
-        sgl::engine::SpriteRenderer::fromImage(image))
-    .add<sgl::engine::Rigidbody2d>()
-    .get();
+const sgl::Entity player = scene.world.entity("Player");
+player.set<sgl::Transform>(sgl::Transform{.position = {0, 1, 0}});
+player.set<sgl::engine::SpriteRenderer>(
+    sgl::engine::SpriteRenderer::fromImage(image));
+player.set<sgl::engine::Rigidbody2d>();
+player.set<sgl::scene::Tag>(sgl::scene::Tag{"player"});
 ```
 
-`scene.entity(...).add<T>(...)` ist der kurze Weg; `scene.registry` bleibt für
-fortgeschrittene Fälle verfügbar.
+`scene.world` ist die flecs-Welt; Komponenten werden mit `set/ensure/get_mut`
+gelesen und geschrieben. `scene.createEntity(...)` setzt Name/Tag und die
+Scene-Marker-Komponente.
 
 ## 3D
 
@@ -69,13 +70,16 @@ sgl::Camera3d camera3d;
 camera3d.position = {0, 2, 6};
 sgl::engine::Camera camera;
 camera.camera3d = camera3d;
-scene.entity("Camera").add<sgl::engine::Camera>(camera).add<sgl::Transform>();
+const sgl::Entity cameraEntity = scene.world.entity("Camera");
+cameraEntity.set<sgl::engine::Camera>(camera);
+cameraEntity.set<sgl::Transform>(sgl::Transform{});
 
 sgl::engine::Light sun;
 sun.data.type = sgl::LightType::Directional;
-scene.entity("Sun").add<sgl::engine::Light>(sun);
+scene.world.entity("Sun").set<sgl::engine::Light>(sun);
 
-app.value()->getScheduler()->add<sgl::engine::RenderSystem>();
+sgl::engine::RegisterRenderSystem(scene.world, scene,
+                                 *app.value()->getFrameGraph());
 ```
 
 Ein `Batch3d` mit `DrawCube`/`DrawMesh` wird im `onRender`-Callback per
@@ -89,7 +93,7 @@ scene.events.on<sgl::CollisionEnter>([&](const sgl::CollisionEnter& event) {
     // event.a / event.b
 });
 
-app.value()->getScheduler()->add<sgl::engine::PhysicsSystem>();
+sgl::engine::RegisterPhysicsSystem(scene.world, scene);
 ```
 
 `PhysicsSystem` emittiert `CollisionEnter/Exit` und `TriggerEnter/Exit`.
@@ -140,7 +144,7 @@ scene.events.on<sgl::CollisionEnter>([&](const sgl::CollisionEnter& event) {
     scene.events.post(ScoreEvent{10});
 });
 
-app.value()->getScheduler()->add<sgl::engine::PhysicsSystem>();
+sgl::engine::RegisterPhysicsSystem(scene.world, scene);
 app.value()->onUpdate = [&](sgl::Scene& s, float) { s.events.dispatch(); };
 ```
 

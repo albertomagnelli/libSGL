@@ -27,7 +27,7 @@ int main() {
 }
 ```
 
-Mehr zu Fenstern, ECS, Events, Physik und Assets:
+Mehr zu Fenstern, Scene/flecs, Events, Physik und Assets:
 [`docs/engine/quickstart.md`](docs/engine/quickstart.md).
 
 Der OpenGL-Loader in `include/sgl/GL.hpp` / `src/gl/GL.cpp` verwendet `sgl::GetProcAddress()` und
@@ -119,6 +119,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - Physik-Basis: 2D-/3D-AABB, Kreis/Sphere/Capsule, Raycasts, Swept-AABB,
   Move-and-Slide und DebugDraw (`sgl::Physics2d`, `sgl::Physics3d`,
   `sgl::DebugDraw`, siehe [docs/physics.md](docs/physics.md))
+- Scene/Engine: `sgl::scene::Scene` auf Basis von **flecs v4.2** (Entities,
+  `ChildOf`-Hierarchie, Queries, Fixed-/Variable-/Render-Pipelines, Meta);
+  `App` treibt die Pipelines, `AppState` bleibt der Lifecycle.
 - Framebuffer: Farb-/Tiefe-/Stencil-Anhänge, MRT, MSAA und Blit/Resolve
   (`sgl::Framebuffer`)
 - Audio: WAV/FLAC/MP3/OGG/QOA dekodieren, WAV/QOA schreiben, Effekte mit

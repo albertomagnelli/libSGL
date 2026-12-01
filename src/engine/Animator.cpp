@@ -77,7 +77,8 @@ void Animator::update(const f32 dt) {
     }
 }
 
-void Animator::apply(scene::Scene& scene, const std::span<const ecs::Entity> nodes) const {
+void Animator::apply(scene::Scene& scene, const std::span<const scene::Entity> nodes) const {
+    (void)scene;
     const ModelAnimation* clip = getCurrentClip();
     if (clip == nullptr) return;
 
@@ -88,9 +89,9 @@ void Animator::apply(scene::Scene& scene, const std::span<const ecs::Entity> nod
         const std::size_t nodeIndex = static_cast<std::size_t>(channel.node);
         if (nodeIndex >= nodes.size()) continue;
 
-        const ecs::Entity entity = nodes[nodeIndex];
-        if (!scene.registry.alive(entity)) continue;
-        ecs::Transform* transform = scene.registry.tryGet<ecs::Transform>(entity);
+        scene::Entity entity = nodes[nodeIndex];
+        if (!entity.is_alive()) continue;
+        scene::Transform* transform = entity.try_get_mut<scene::Transform>();
         if (transform == nullptr) continue;
 
         if (channel.sampler < 0 ||

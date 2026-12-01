@@ -1,5 +1,12 @@
 # libSGL → 2D/3D Game Engine — Detailplan
 
+> **Hinweis (2026-12):** Das eigene Sparse-Set-ECS wurde vollständig durch
+> **flecs v4.2** ersetzt. Die ECS-/Registry-/SystemScheduler-/Prefab-Abschnitte
+> in diesem Dokument sind historisch und beschreiben nicht mehr den aktuellen
+> Stand. Aktuell: `sgl::scene::Scene` besitzt eine `flecs::world`, Hierarchie
+> über `ChildOf`, Systeme über flecs-Pipelines, Serialisierung über
+> flecs-Meta + Editor-Schema-Adapter.
+
 1. Leitprinzipien
 2.  Kleine Aufgaben. Eine Aufgabe berührt höchstens 1 bis 3 Dateien und passt samt Kontext in ca. 128000k Token
 3.  Jede Aufgabe endet mit einem Test. Kein Test, keine Erledigung. Kein Weitermachen bei roten Tests.

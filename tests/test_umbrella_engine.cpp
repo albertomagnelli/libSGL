@@ -1,25 +1,23 @@
-#include <catch_amalgamated.hpp>
+﻿#include <catch_amalgamated.hpp>
+
+#include <string>
 
 #include <sgl/engine.hpp>
 
 using namespace sgl;
 
-TEST_CASE("engine.hpp stellt ECS, Scene und Systeme bereit", "[umbrella][engine]") {
-    ecs::Registry registry;
-    const ecs::Entity entity = registry.create();
-    registry.emplace<ecs::Name>(entity, ecs::Name{"Hero"});
-    REQUIRE(registry.get<ecs::Name>(entity).value == "Hero");
-
+TEST_CASE("engine.hpp stellt Scene und flecs bereit", "[umbrella][engine]") {
     scene::Scene scene("Level");
-    REQUIRE(scene.createEntity("Player") != ecs::kNullEntity);
-
-    engine::SystemScheduler scheduler;
-    REQUIRE(scheduler.isEmpty());
+    const Entity entity = scene.createEntity("Player");
+    REQUIRE(entity.is_alive());
+    REQUIRE(scene.findByName("Player") == entity);
+    REQUIRE(scene.aliveCount() == 1);
 }
 
-TEST_CASE("engine.hpp bietet Kurzaliase fuer ECS und Scene", "[umbrella][engine][aliases]") {
+TEST_CASE("engine.hpp bietet Kurzaliase fuer Scene und Transform", "[umbrella][engine][aliases]") {
     Scene scene("Alias");
-    const Entity entity = scene.entity("Hero").add<Transform>().get();
-    REQUIRE(scene.registry.alive(entity));
-    REQUIRE(scene.registry.has<Transform>(entity));
+    const Entity entity = scene.world.entity("Hero").set<Transform>(Transform{});
+    REQUIRE(entity.is_alive());
+    REQUIRE(entity.has<Transform>());
+    REQUIRE(std::string(entity.name().c_str()) == "Hero");
 }

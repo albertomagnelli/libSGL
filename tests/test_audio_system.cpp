@@ -6,7 +6,7 @@
 #include <sgl/engine/RenderComponents.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
@@ -28,7 +28,7 @@ TEST_CASE("AudioSource hat sinnvolle Defaults", "[engine][audio]") {
 TEST_CASE("AudioSystem loest den Listener aus einer Component auf", "[engine][audio]") {
     Scene scene;
     const Entity entity = scene.createEntity("Listener");
-    AudioListenerComponent& component = scene.registry.emplace<AudioListenerComponent>(entity);
+    AudioListenerComponent& component = entity.ensure<AudioListenerComponent>();
     component.listener.position = vec3(1.0f, 2.0f, 3.0f);
     component.listener.forward = vec3(0.0f, 0.0f, 1.0f);
 
@@ -42,7 +42,7 @@ TEST_CASE("AudioSystem loest den Listener aus einer Component auf", "[engine][au
 TEST_CASE("AudioSystem faellt auf die erste 3D-Kamera zurueck", "[engine][audio]") {
     Scene scene;
     const Entity entity = scene.createEntity("Camera");
-    Camera& camera = scene.registry.emplace<Camera>(entity);
+    Camera& camera = entity.ensure<Camera>();
     camera.is3d = true;
     camera.camera3d.position = vec3(0.0f, 1.0f, 5.0f);
     camera.camera3d.target = vec3(0.0f, 1.0f, 0.0f);
@@ -57,7 +57,7 @@ TEST_CASE("AudioSystem faellt auf die erste 3D-Kamera zurueck", "[engine][audio]
 TEST_CASE("AudioSystem ignoriert ungueltige Sounds", "[engine][audio]") {
     Scene scene;
     const Entity entity = scene.createEntity("Source");
-    AudioSource& source = scene.registry.emplace<AudioSource>(entity);
+    AudioSource& source = entity.ensure<AudioSource>();
     source.playOnStart = true;
     source.spatial = true;
 
@@ -65,5 +65,5 @@ TEST_CASE("AudioSystem ignoriert ungueltige Sounds", "[engine][audio]") {
     system.onUpdate(scene, 0.016f);
 
     REQUIRE_FALSE(source.playing);
-    REQUIRE(scene.registry.alive(entity));
+    REQUIRE(entity.is_alive());
 }

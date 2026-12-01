@@ -161,7 +161,7 @@ if(WIN32 AND SGL_BACKEND_WIN32)
     list(APPEND SGL_SOURCES
         src/backend/win32/Win32Backend.cpp
     )
-    list(APPEND SGL_LINK_LIBS opengl32 gdi32 user32 shell32 ole32 winmm)
+    list(APPEND SGL_LINK_LIBS opengl32 gdi32 user32 shell32 ole32 winmm dbghelp)
     list(APPEND SGL_DEFINITIONS SGL_HAS_WIN32=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     list(APPEND SGL_DEFINITIONS SGL_HAS_WIN32=0)
@@ -230,6 +230,23 @@ set(SGL_THIRD_PARTY_C_SOURCES
     third_party/audio/jar_xm_impl.c
     third_party/model/cgltf_impl.c
     third_party/model/ufbx.c
+    third_party/ecs/flecs.c
+)
+
+# flecs: schlanker Custom-Build. Die Addon-Auswahl muss fuer den C-Kern und
+# alle Consumer identisch sein, daher PUBLIC.
+set(SGL_FLECS_DEFINITIONS
+    FLECS_CUSTOM_BUILD
+    FLECS_CPP
+    FLECS_LOG
+    FLECS_OS_API_IMPL
+    FLECS_CACHED_QUERIES
+    FLECS_QUERY_PLANS
+    FLECS_META
+    FLECS_JSON
+    FLECS_MULTI_WORLD
+    FLECS_PIPELINE
+    FLECS_SYSTEM
 )
 
 # C++-Wrapper um vendorte Header (Implementierung mit Warnungen deaktiviert).
@@ -274,7 +291,10 @@ target_include_directories(sgl
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE ${SGL_PRIVATE_INCLUDE_DIRS})
+target_include_directories(sgl SYSTEM PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/ecs>)
 target_compile_definitions(sgl PRIVATE ${SGL_DEFINITIONS})
+target_compile_definitions(sgl PUBLIC ${SGL_FLECS_DEFINITIONS})
 target_link_libraries(sgl PUBLIC ${SGL_LINK_LIBS})
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -348,6 +368,10 @@ if(SGL_INSTALL)
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(DIRECTORY include/sgl DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES third_party/ecs/flecs.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES third_party/ecs/LICENSE
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/flecs)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/sgl/Version.hpp"
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sgl)
     install(EXPORT sglTargets

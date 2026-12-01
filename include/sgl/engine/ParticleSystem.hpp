@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
 // sgl · ParticleSystem
@@ -8,13 +8,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <span>
 #include <unordered_map>
 #include <vector>
 
+#include <flecs.h>
+
 #include "sgl/Color.hpp"
-#include "sgl/engine/System.hpp"
 #include "sgl/scene/Scene.hpp"
 
 namespace sgl::engine {
@@ -50,12 +52,12 @@ struct ParticleEmitter {
     bool active{true};
 };
 
-class ParticleSystem final : public System {
+class ParticleSystem {
 public:
-    void onUpdate(scene::Scene& scene, f32 dt) override;
+    void onUpdate(scene::Scene& scene, f32 dt);
 
-    [[nodiscard]] std::span<const Particle> getParticles(ecs::Entity emitter) const;
-    [[nodiscard]] std::size_t aliveCount(ecs::Entity emitter) const;
+    [[nodiscard]] std::span<const Particle> getParticles(scene::Entity emitter) const;
+    [[nodiscard]] std::size_t aliveCount(scene::Entity emitter) const;
 
     void setSeed(u32 seed) { m_rng.seed(seed); }
     void clear() noexcept { m_runtimes.clear(); }
@@ -66,10 +68,7 @@ private:
         f32 accumulator{0.0f};
     };
 
-    static std::uint64_t Key(ecs::Entity entity) noexcept {
-        return (static_cast<std::uint64_t>(entity.gen) << 32) |
-               static_cast<std::uint64_t>(entity.id);
-    }
+    static std::uint64_t Key(scene::Entity entity) noexcept { return entity.id(); }
 
     void spawn(const ParticleEmitter& emitter, Runtime& runtime);
     vec3 sampleOffset(const ParticleEmitter& emitter);
@@ -78,5 +77,8 @@ private:
     std::unordered_map<std::uint64_t, Runtime> m_runtimes;
     std::mt19937 m_rng{1337u};
 };
+
+[[nodiscard]] std::shared_ptr<ParticleSystem> RegisterParticleSystem(
+    flecs::world& world, scene::Scene& scene, std::shared_ptr<ParticleSystem> system = {});
 
 }  // namespace sgl::engine

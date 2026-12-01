@@ -63,42 +63,41 @@ void ParticleSystem::spawn(const ParticleEmitter& emitter, Runtime& runtime) {
 void ParticleSystem::onUpdate(scene::Scene& scene, const f32 dt) {
     const f32 delta = std::max(dt, 0.0f);
 
-    for (auto [entity, emitter] : scene.registry.view<ParticleEmitter>()) {
-        Runtime& runtime = m_runtimes[Key(entity)];
+    scene.world.each(
+        [&](flecs::entity entity, ParticleEmitter& emitter) {
+            Runtime& runtime = m_runtimes[Key(entity)];
 
-        if (emitter.active && emitter.emissionRate > 0.0f) {
-            runtime.accumulator += emitter.emissionRate * delta;
-            while (runtime.accumulator >= 1.0f &&
-                   runtime.particles.size() < emitter.maxParticles) {
-                spawn(emitter, runtime);
-                runtime.accumulator -= 1.0f;
+            if (emitter.active && emitter.emissionRate > 0.0f) {
+                runtime.accumulator += emitter.emissionRate * delta;
+                while (runtime.accumulator >= 1.0f &&
+                       runtime.particles.size() < emitter.maxParticles) {
+                    spawn(emitter, runtime);
+                    runtime.accumulator -= 1.0f;
+                }
             }
-        }
 
-        for (Particle& particle : runtime.particles) {
-            particle.age += delta;
-            particle.velocity += emitter.gravity * delta;
-            particle.position += particle.velocity * delta;
+            for (Particle& particle : runtime.particles) {
+                particle.age += delta;
+                particle.velocity += emitter.gravity * delta;
+                particle.position += particle.velocity * delta;
 
-            const f32 t = particle.lifetime > 0.0f ? particle.age / particle.lifetime : 1.0f;
-            particle.size = emitter.startSize + (emitter.endSize - emitter.startSize) *
-                                                    std::clamp(t, 0.0f, 1.0f);
-            particle.color = LerpColor(emitter.startColor, emitter.endColor, t);
-        }
+                const f32 t = particle.lifetime > 0.0f ? particle.age / particle.lifetime : 1.0f;
+                particle.size = emitter.startSize + (emitter.endSize - emitter.startSize) *
+                                                        std::clamp(t, 0.0f, 1.0f);
+                particle.color = LerpColor(emitter.startColor, emitter.endColor, t);
+            }
 
-        runtime.particles.erase(
-            std::remove_if(runtime.particles.begin(), runtime.particles.end(),
-                           [](const Particle& particle) {
-                               return particle.age >= particle.lifetime;
-                           }),
-            runtime.particles.end());
-    }
+            runtime.particles.erase(
+                std::remove_if(runtime.particles.begin(), runtime.particles.end(),
+                               [](const Particle& particle) {
+                                   return particle.age >= particle.lifetime;
+                               }),
+                runtime.particles.end());
+        });
 
     // Runtimes zerstoerter Entities aufraeumen.
     for (auto it = m_runtimes.begin(); it != m_runtimes.end();) {
-        const ecs::Entity entity{static_cast<u32>(it->first & 0xFFFFFFFFu),
-                                 static_cast<u32>(it->first >> 32)};
-        if (!scene.registry.alive(entity)) {
+        if (!scene.world.entity(it->first).is_alive()) {
             it = m_runtimes.erase(it);
         } else {
             ++it;
@@ -106,14 +105,25 @@ void ParticleSystem::onUpdate(scene::Scene& scene, const f32 dt) {
     }
 }
 
-std::span<const Particle> ParticleSystem::getParticles(const ecs::Entity emitter) const {
+std::span<const Particle> ParticleSystem::getParticles(const scene::Entity emitter) const {
     const auto found = m_runtimes.find(Key(emitter));
     if (found == m_runtimes.end()) return {};
     return found->second.particles;
 }
 
-std::size_t ParticleSystem::aliveCount(const ecs::Entity emitter) const {
+std::size_t ParticleSystem::aliveCount(const scene::Entity emitter) const {
     return getParticles(emitter).size();
+}
+
+std::shared_ptr<ParticleSystem> RegisterParticleSystem(
+    flecs::world& world, scene::Scene& scene, std::shared_ptr<ParticleSystem> system) {
+    if (!system) system = std::make_shared<ParticleSystem>();
+    world.system("ParticleSystem")
+        .kind(flecs::PostUpdate)
+        .run([system, &scene](flecs::iter& it) {
+            system->onUpdate(scene, static_cast<f32>(it.delta_time()));
+        });
+    return system;
 }
 
 }  // namespace sgl::engine

@@ -5,6 +5,7 @@
 
 #include <sgl/Render2d.hpp>
 #include <sgl/Window.hpp>
+#include <sgl/engine/FrameGraph.hpp>
 
 namespace sgl::engine {
 
@@ -62,11 +63,12 @@ void UiSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
     m_batch2d.clear();
     BeginBatch2d(&m_batch2d);
 
-    for (auto [entity, element] : scene.registry.view<UiElement>()) {
-        if (!element.visible) continue;
+    scene.world.each([&](flecs::entity entity, UiElement& element) {
+        if (!element.visible) return;
 
         const Rectangle bounds = ResolveUiRect(element, viewport);
-        const std::string id = element.id.empty() ? ("ui_" + std::to_string(entity.id)) : element.id;
+        const std::string id =
+            element.id.empty() ? ("ui_" + std::to_string(entity.id())) : element.id;
 
         switch (element.type) {
         case UiElementType::Panel:
@@ -87,10 +89,19 @@ void UiSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
             }
             break;
         }
-    }
+    });
 
     EndBatch2d();
     if (!m_batch2d.isEmpty()) graph.submit2d(m_batch2d);
+}
+
+std::shared_ptr<UiSystem> RegisterUiSystem(flecs::world& world, scene::Scene& scene,
+                                           FrameGraph& graph, std::shared_ptr<UiSystem> system) {
+    if (!system) system = std::make_shared<UiSystem>();
+    world.system("UiSystem")
+        .kind(scene.renderPhase())
+        .run([system, &scene, &graph](flecs::iter&) { system->onRender(scene, graph); });
+    return system;
 }
 
 }  // namespace sgl::engine

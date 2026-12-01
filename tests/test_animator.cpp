@@ -7,7 +7,7 @@
 #include <sgl/engine/Animator.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
@@ -60,7 +60,7 @@ ModelAnimation MakeRotationClip() {
 TEST_CASE("Animator interpoliert Translation linear", "[engine][animator]") {
     Scene scene;
     const Entity node = scene.createEntity("Node");
-    scene.registry.emplace<Transform>(node);
+    node.ensure<Transform>();
 
     Animator animator;
     animator.clips.push_back(MakeTranslationClip());
@@ -72,13 +72,13 @@ TEST_CASE("Animator interpoliert Translation linear", "[engine][animator]") {
     const std::array<Entity, 1> nodes{node};
     animator.apply(scene, nodes);
 
-    REQUIRE(scene.registry.get<Transform>(node).position == vec3(5.0f, 0.0f, 0.0f));
+    REQUIRE(node.get<Transform>().position == vec3(5.0f, 0.0f, 0.0f));
 }
 
 TEST_CASE("Animator interpoliert Rotation mit slerp", "[engine][animator]") {
     Scene scene;
     const Entity node = scene.createEntity("Node");
-    scene.registry.emplace<Transform>(node);
+    node.ensure<Transform>();
 
     Animator animator;
     animator.clips.push_back(MakeRotationClip());
@@ -88,7 +88,7 @@ TEST_CASE("Animator interpoliert Rotation mit slerp", "[engine][animator]") {
     const std::array<Entity, 1> nodes{node};
     animator.apply(scene, nodes);
 
-    const vec3 rotated = scene.registry.get<Transform>(node).rotation * vec3(0.0f, 0.0f, 1.0f);
+    const vec3 rotated = node.get<Transform>().rotation * vec3(0.0f, 0.0f, 1.0f);
     REQUIRE(rotated.x == Catch::Approx(0.70710678f).margin(1e-4f));
     REQUIRE(rotated.z == Catch::Approx(0.70710678f).margin(1e-4f));
 }
@@ -96,7 +96,7 @@ TEST_CASE("Animator interpoliert Rotation mit slerp", "[engine][animator]") {
 TEST_CASE("Animator respektiert Step-Interpolation", "[engine][animator]") {
     Scene scene;
     const Entity node = scene.createEntity("Node");
-    scene.registry.emplace<Transform>(node);
+    node.ensure<Transform>();
 
     ModelAnimation clip = MakeTranslationClip();
     clip.getSamplers()[0].interpolation = AnimationInterpolation::Step;
@@ -109,7 +109,7 @@ TEST_CASE("Animator respektiert Step-Interpolation", "[engine][animator]") {
     const std::array<Entity, 1> nodes{node};
     animator.apply(scene, nodes);
 
-    REQUIRE(scene.registry.get<Transform>(node).position == vec3(0.0f));
+    REQUIRE(node.get<Transform>().position == vec3(0.0f));
 }
 
 TEST_CASE("Animator loopt und beachtet speed", "[engine][animator]") {
@@ -131,7 +131,7 @@ TEST_CASE("Animator loopt und beachtet speed", "[engine][animator]") {
 TEST_CASE("Animator ignoriert ungueltige Clips und Nodes", "[engine][animator]") {
     Scene scene;
     const Entity node = scene.createEntity("Node");
-    scene.registry.emplace<Transform>(node);
+    node.ensure<Transform>();
 
     Animator animator;
     animator.play(3);
@@ -150,5 +150,5 @@ TEST_CASE("Animator ignoriert ungueltige Clips und Nodes", "[engine][animator]")
 
     animator.update(0.5f);
     animator.apply(scene, nodes);
-    REQUIRE(scene.registry.get<Transform>(node).position == vec3(0.0f));
+    REQUIRE(node.get<Transform>().position == vec3(0.0f));
 }

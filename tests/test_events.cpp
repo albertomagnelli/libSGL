@@ -3,7 +3,7 @@
 #include <sgl/engine/PhysicsSystem.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
@@ -21,14 +21,14 @@ TEST_CASE("EventBus ruft Handler typisiert auf", "[engine][events]") {
         ++triggers;
     });
 
-    bus.emit(CollisionEnter{Entity{1, 0}, Entity{2, 0}});
-    bus.emit(TriggerEnter{Entity{1, 0}, Entity{3, 0}});
-    bus.emit(CollisionEnter{Entity{1, 0}, Entity{4, 0}});
+    bus.emit(CollisionEnter{Entity{1}, Entity{2}});
+    bus.emit(TriggerEnter{Entity{1}, Entity{3}});
+    bus.emit(CollisionEnter{Entity{1}, Entity{4}});
 
     REQUIRE(collisions == 2);
     REQUIRE(triggers == 1);
 
-    bus.post(CollisionExit{Entity{1, 0}, Entity{2, 0}});
+    bus.post(CollisionExit{Entity{1}, Entity{2}});
     i32 exits = 0;
     bus.on<CollisionExit>([&](const CollisionExit&) { ++exits; });
     REQUIRE(exits == 0);
@@ -40,16 +40,17 @@ TEST_CASE("PhysicsSystem emittiert CollisionEnter und CollisionExit", "[engine][
     Scene scene;
 
     const Entity floorEntity = scene.createEntity("Floor");
-    scene.registry.emplace<Transform>(floorEntity).position = vec3(0.0f, 100.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(floorEntity).shape =
+    floorEntity.ensure<Transform>().position = vec3(0.0f, 100.0f, 0.0f);
+    floorEntity.ensure<Collider2d>().shape =
         Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
 
     const Entity bodyEntity = scene.createEntity("Body");
-    Transform& bodyTransform = scene.registry.emplace<Transform>(bodyEntity);
-    bodyTransform.position = vec3(0.0f, 0.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(bodyEntity).shape =
+    bodyEntity.ensure<Transform>().position = vec3(0.0f, 0.0f, 0.0f);
+    bodyEntity.ensure<Collider2d>().shape =
         Aabb2d{vec2(-10.0f, -10.0f), vec2(10.0f, 10.0f)};
-    Rigidbody2d& body = scene.registry.emplace<Rigidbody2d>(bodyEntity);
+    bodyEntity.ensure<Rigidbody2d>();
+    Transform& bodyTransform = bodyEntity.get_mut<Transform>();
+    Rigidbody2d& body = bodyEntity.get_mut<Rigidbody2d>();
 
     i32 enters = 0;
     i32 exits = 0;
@@ -87,17 +88,18 @@ TEST_CASE("PhysicsSystem emittiert TriggerEnter und TriggerExit", "[engine][even
     Scene scene;
 
     const Entity triggerEntity = scene.createEntity("Trigger");
-    scene.registry.emplace<Transform>(triggerEntity).position = vec3(0.0f, 20.0f, 0.0f);
-    Collider2d& trigger = scene.registry.emplace<Collider2d>(triggerEntity);
+    triggerEntity.ensure<Transform>().position = vec3(0.0f, 20.0f, 0.0f);
+    Collider2d& trigger = triggerEntity.ensure<Collider2d>();
     trigger.shape = Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
     trigger.isTrigger = true;
 
     const Entity bodyEntity = scene.createEntity("Body");
-    Transform& bodyTransform = scene.registry.emplace<Transform>(bodyEntity);
-    bodyTransform.position = vec3(0.0f, 0.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(bodyEntity).shape =
+    bodyEntity.ensure<Transform>().position = vec3(0.0f, 0.0f, 0.0f);
+    bodyEntity.ensure<Collider2d>().shape =
         Aabb2d{vec2(-10.0f, -10.0f), vec2(10.0f, 10.0f)};
-    Rigidbody2d& body = scene.registry.emplace<Rigidbody2d>(bodyEntity);
+    bodyEntity.ensure<Rigidbody2d>();
+    Transform& bodyTransform = bodyEntity.get_mut<Transform>();
+    Rigidbody2d& body = bodyEntity.get_mut<Rigidbody2d>();
 
     i32 enters = 0;
     i32 exits = 0;

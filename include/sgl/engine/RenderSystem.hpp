@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
 // sgl · RenderSystem
@@ -8,18 +8,20 @@
 // Kamera und Lichter werden aus Camera-/Light-Components aufgebaut.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <memory>
 #include <unordered_map>
+
+#include <flecs.h>
 
 #include "sgl/engine/FrameGraph.hpp"
 #include "sgl/engine/RenderComponents.hpp"
-#include "sgl/engine/System.hpp"
 #include "sgl/scene/Scene.hpp"
 
 namespace sgl::engine {
 
-class RenderSystem final : public System {
+class RenderSystem {
 public:
-    void onRender(scene::Scene& scene, FrameGraph& graph) override;
+    void onRender(scene::Scene& scene, FrameGraph& graph);
 
     [[nodiscard]] const Render3dSettings& getSettings() const noexcept { return m_settings; }
     [[nodiscard]] const Batch3d& getBatch3d() const noexcept { return m_batch3d; }
@@ -43,5 +45,9 @@ private:
     mat3             m_view2d{1.0f};
     std::unordered_map<const Image*, std::shared_ptr<Texture2d>> m_textureCache;
 };
+
+[[nodiscard]] std::shared_ptr<RenderSystem> RegisterRenderSystem(
+    flecs::world& world, scene::Scene& scene, FrameGraph& graph,
+    std::shared_ptr<RenderSystem> system = {});
 
 }  // namespace sgl::engine

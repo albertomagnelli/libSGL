@@ -15,14 +15,18 @@ namespace sgl::engine {
 namespace {
 
 const Camera* FindPrimaryCamera(const scene::Scene& scene, const bool is3d) {
+    const Camera* primary = nullptr;
     const Camera* fallback = nullptr;
-    for (const ecs::Entity entity : scene.registry.entities()) {
-        const Camera* camera = scene.registry.tryGet<Camera>(entity);
-        if (camera == nullptr || camera->is3d != is3d) continue;
-        if (camera->primary) return camera;
-        if (fallback == nullptr) fallback = camera;
-    }
-    return fallback;
+    scene.world.each([&](flecs::entity entity, Camera& camera) {
+        (void)entity;
+        if (camera.is3d != is3d) return;
+        if (camera.primary) {
+            if (primary == nullptr) primary = &camera;
+        } else if (fallback == nullptr) {
+            fallback = &camera;
+        }
+    });
+    return primary != nullptr ? primary : fallback;
 }
 
 vec2 ViewportSize() {
@@ -54,22 +58,20 @@ void RenderSystem::collectLights(const scene::Scene& scene) {
     m_settings.shadowLight = DirectionalLight{};
 
     bool hasDirectional = false;
-    for (const ecs::Entity entity : scene.registry.entities()) {
-        const Light* light = scene.registry.tryGet<Light>(entity);
-        if (light == nullptr) continue;
-
-        if (light->data.type == LightType::Directional && !hasDirectional) {
-            m_settings.shadowLight.direction = light->data.direction;
-            m_settings.shadowLight.color = light->data.color;
-            m_settings.shadowLight.intensity = light->data.intensity;
+    scene.world.each([&](flecs::entity entity, Light& light) {
+        (void)entity;
+        if (light.data.type == LightType::Directional && !hasDirectional) {
+            m_settings.shadowLight.direction = light.data.direction;
+            m_settings.shadowLight.color = light.data.color;
+            m_settings.shadowLight.intensity = light.data.intensity;
             hasDirectional = true;
-            continue;
+            return;
         }
 
         if (m_settings.lightCount < m_settings.lights.size()) {
-            m_settings.lights[m_settings.lightCount++] = light->data;
+            m_settings.lights[m_settings.lightCount++] = light.data;
         }
-    }
+    });
 }
 
 void RenderSystem::collectMeshes(scene::Scene& scene) {
@@ -83,22 +85,24 @@ void RenderSystem::collectMeshes(scene::Scene& scene) {
     std::vector<MeshSortKey> keys;
 
     const mat4 view = m_settings.camera.viewMatrix();
-    for (auto [entity, renderer, transform] : scene.registry.view<MeshRenderer, ecs::Transform>()) {
-        (void)entity;
-        if (!renderer.visible || !renderer.mesh) continue;
+    scene.world.each(
+        [&](flecs::entity entity, MeshRenderer& renderer, scene::Transform& transform) {
+            (void)entity;
+            if (!renderer.visible || !renderer.mesh) return;
 
-        const Material* material = renderer.material ? renderer.material.get() : nullptr;
-        if (material == nullptr) {
-            const auto& meshMaterial = renderer.mesh->getMaterial();
-            material = meshMaterial ? meshMaterial.get() : nullptr;
-        }
+            const Material* material = renderer.material ? renderer.material.get() : nullptr;
+            if (material == nullptr) {
+                const auto& meshMaterial = renderer.mesh->getMaterial();
+                material = meshMaterial ? meshMaterial.get() : nullptr;
+            }
 
-        const vec3 worldPosition(transform.world[3]);
-        const f32 viewDepth = (view * vec4(worldPosition, 1.0f)).z;
+            const vec3 worldPosition(transform.world[3]);
+            const f32 viewDepth = (view * vec4(worldPosition, 1.0f)).z;
 
-        draws.push_back(MeshDraw{renderer.mesh.get(), transform.world, material});
-        keys.push_back(MeshSortKey{material != nullptr && material->isTransparent(), viewDepth});
-    }
+            draws.push_back(MeshDraw{renderer.mesh.get(), transform.world, material});
+            keys.push_back(MeshSortKey{material != nullptr && material->isTransparent(),
+                                       viewDepth});
+        });
 
     m_batch3d.clear();
     BeginBatch3d(&m_batch3d);
@@ -124,20 +128,22 @@ void RenderSystem::collectSprites(scene::Scene& scene) {
     std::vector<SpriteDraw> draws;
     std::vector<SpriteSortKey> keys;
 
-    for (auto [entity, renderer, transform] : scene.registry.view<SpriteRenderer, ecs::Transform>()) {
-        (void)entity;
-        if (!renderer.visible || !renderer.texture) continue;
+    scene.world.each(
+        [&](flecs::entity entity, SpriteRenderer& renderer, scene::Transform& transform) {
+            (void)entity;
+            if (!renderer.visible || !renderer.texture) return;
 
-        Rectangle source = renderer.source;
-        if (source.width <= 0.0f || source.height <= 0.0f) {
-            source = Rectangle{0.0f, 0.0f, static_cast<f32>(renderer.texture->getWidth()),
-                               static_cast<f32>(renderer.texture->getHeight())};
-        }
+            Rectangle source = renderer.source;
+            if (source.width <= 0.0f || source.height <= 0.0f) {
+                source = Rectangle{0.0f, 0.0f,
+                                   static_cast<f32>(renderer.texture->getWidth()),
+                                   static_cast<f32>(renderer.texture->getHeight())};
+            }
 
-        const vec2 position(transform.world[3][0], transform.world[3][1]);
-        draws.push_back(SpriteDraw{renderer.texture.get(), source, position, renderer.tint});
-        keys.push_back(SpriteSortKey{renderer.sortingOrder, position.y});
-    }
+            const vec2 position(transform.world[3][0], transform.world[3][1]);
+            draws.push_back(SpriteDraw{renderer.texture.get(), source, position, renderer.tint});
+            keys.push_back(SpriteSortKey{renderer.sortingOrder, position.y});
+        });
 
     m_batch2d.clear();
     BeginBatch2d(&m_batch2d);
@@ -152,16 +158,17 @@ void RenderSystem::collectText(scene::Scene& scene) {
     const Font2d* font = GetDefaultFont2d();
     if (font == nullptr) return;
 
-    for (auto [entity, text, transform] : scene.registry.view<Text2d, ecs::Transform>()) {
-        (void)entity;
-        if (!text.visible || text.text.empty() || text.size <= 0.0f) continue;
+    scene.world.each(
+        [&](flecs::entity entity, Text2d& text, scene::Transform& transform) {
+            (void)entity;
+            if (!text.visible || text.text.empty() || text.size <= 0.0f) return;
 
-        const vec2 position(transform.world[3][0], transform.world[3][1]);
-        const TextLayoutResult layout = LayoutText(*font, text.text, text.size, text.options);
-        for (const TextLine& line : layout.lines) {
-            DrawText(*font, line.text, position + line.offset, text.size, text.color);
-        }
-    }
+            const vec2 position(transform.world[3][0], transform.world[3][1]);
+            const TextLayoutResult layout = LayoutText(*font, text.text, text.size, text.options);
+            for (const TextLine& line : layout.lines) {
+                DrawText(*font, line.text, position + line.offset, text.size, text.color);
+            }
+        });
 }
 
 std::shared_ptr<Texture2d> RenderSystem::getOrCreateTexture(const Image& image) {
@@ -174,7 +181,7 @@ std::shared_ptr<Texture2d> RenderSystem::getOrCreateTexture(const Image& image) 
 }
 
 void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
-    ecs::TransformSystem::update(scene.registry);
+    scene.updateTransforms();
 
     collectCameras(scene, graph.getViewport());
     collectLights(scene);
@@ -188,6 +195,16 @@ void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
     graph.setSettings(m_settings);
     if (!m_batch3d.isEmpty()) graph.submit3d(m_batch3d);
     if (!m_batch2d.isEmpty()) graph.submit2d(m_batch2d, m_view2d);
+}
+
+std::shared_ptr<RenderSystem> RegisterRenderSystem(flecs::world& world, scene::Scene& scene,
+                                                   FrameGraph& graph,
+                                                   std::shared_ptr<RenderSystem> system) {
+    if (!system) system = std::make_shared<RenderSystem>();
+    world.system("RenderSystem")
+        .kind(scene.renderPhase())
+        .run([system, &scene, &graph](flecs::iter&) { system->onRender(scene, graph); });
+    return system;
 }
 
 }  // namespace sgl::engine

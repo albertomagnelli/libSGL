@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
 // sgl · UiSystem (Retained-Mode-Ergaenzung)
@@ -8,14 +8,18 @@
 // bestehende Ui2d-API. Immediate-Mode-Ui2d bleibt fuer Debug-HUDs erhalten.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <memory>
 #include <string>
 #include <string_view>
 
+#include <flecs.h>
+
 #include "sgl/Ui2d.hpp"
-#include "sgl/engine/System.hpp"
 #include "sgl/scene/Scene.hpp"
 
 namespace sgl::engine {
+
+class FrameGraph;
 
 enum class UiAnchor {
     TopLeft,
@@ -54,9 +58,9 @@ struct UiElement {
 // rect.x/rect.y sind bei rechten/unteren Ankern der Abstand zur Kante.
 [[nodiscard]] Rectangle ResolveUiRect(const UiElement& element, vec2 viewport);
 
-class UiSystem final : public System {
+class UiSystem {
 public:
-    void onRender(scene::Scene& scene, FrameGraph& graph) override;
+    void onRender(scene::Scene& scene, FrameGraph& graph);
 
     [[nodiscard]] const std::string& getLastClicked() const noexcept { return m_lastClicked; }
     [[nodiscard]] bool consumeClick(std::string_view id);
@@ -70,5 +74,9 @@ private:
     vec2    m_viewportOverride{-1.0f, -1.0f};
     std::string m_lastClicked;
 };
+
+[[nodiscard]] std::shared_ptr<UiSystem> RegisterUiSystem(
+    flecs::world& world, scene::Scene& scene, FrameGraph& graph,
+    std::shared_ptr<UiSystem> system = {});
 
 }  // namespace sgl::engine

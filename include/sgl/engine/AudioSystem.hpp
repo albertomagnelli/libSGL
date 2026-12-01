@@ -8,9 +8,12 @@
 // ComputeSpatialMix (Distanz, Pan, Doppler).
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <memory>
+
+#include <flecs.h>
+
 #include "sgl/AudioMixer.hpp"
 #include "sgl/Resources.hpp"
-#include "sgl/engine/System.hpp"
 #include "sgl/scene/Scene.hpp"
 
 namespace sgl::engine {
@@ -31,9 +34,9 @@ struct AudioListenerComponent {
     bool primary{true};
 };
 
-class AudioSystem final : public System {
+class AudioSystem {
 public:
-    void onUpdate(scene::Scene& scene, f32 dt) override;
+    void onUpdate(scene::Scene& scene, f32 dt);
 
     void setSettings(const SpatialAudioSettings& settings) noexcept { m_settings = settings; }
     [[nodiscard]] const SpatialAudioSettings& getSettings() const noexcept { return m_settings; }
@@ -47,5 +50,8 @@ private:
     SpatialAudioSettings m_settings{};
     AudioListener        m_listener{};
 };
+
+[[nodiscard]] std::shared_ptr<AudioSystem> RegisterAudioSystem(
+    flecs::world& world, scene::Scene& scene, std::shared_ptr<AudioSystem> system = {});
 
 }  // namespace sgl::engine

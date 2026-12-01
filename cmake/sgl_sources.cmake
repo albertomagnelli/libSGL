@@ -35,7 +35,6 @@ set(SGL_SOURCES
     src/gl/SkyDome.cpp
     src/gl/ShaderCache.cpp
     src/engine/FrameGraph.cpp
-    src/engine/System.cpp
     src/engine/RenderSystem.cpp
     src/engine/RenderSort.cpp
     src/engine/InputMap.cpp
@@ -43,11 +42,11 @@ set(SGL_SOURCES
     src/engine/PhysicsSystem.cpp
     src/engine/TilemapCollider.cpp
     src/engine/Animator.cpp
-    src/engine/Prefab.cpp
     src/engine/ParticleSystem.cpp
     src/engine/Atlas.cpp
     src/engine/UiSystem.cpp
     src/scene/Scene.cpp
+    src/scene/SceneMeta.cpp
     src/engine/SceneSerializer.cpp
     src/gl/Skybox.cpp
     src/gl/Primitives3d.cpp
@@ -71,4 +70,5 @@ set(SGL_SOURCES
     third_party/audio/jar_xm_impl.c
     third_party/model/cgltf_impl.c
     third_party/model/ufbx.c
+    third_party/ecs/flecs.c
 )

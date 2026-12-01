@@ -6,7 +6,7 @@
 #include <glm/geometric.hpp>
 
 #include <sgl/engine/RenderComponents.hpp>
-#include <sgl/ecs/Components.hpp>
+#include <sgl/scene/Components.hpp>
 
 namespace sgl::engine {
 
@@ -14,15 +14,13 @@ void AudioSystem::resolveListener(scene::Scene& scene) {
     m_listener = AudioListener{};
 
     const AudioListenerComponent* chosen = nullptr;
-    for (const ecs::Entity entity : scene.registry.entities()) {
-        const AudioListenerComponent* component =
-            scene.registry.tryGet<AudioListenerComponent>(entity);
-        if (component == nullptr) continue;
-        if (chosen == nullptr || (component->primary && !chosen->primary)) {
-            chosen = component;
-            if (component->primary) break;
-        }
-    }
+    scene.world.each(
+        [&](flecs::entity entity, AudioListenerComponent& component) {
+            (void)entity;
+            if (chosen == nullptr || (component.primary && !chosen->primary)) {
+                chosen = &component;
+            }
+        });
 
     if (chosen != nullptr) {
         m_listener = chosen->listener;
@@ -30,15 +28,16 @@ void AudioSystem::resolveListener(scene::Scene& scene) {
     }
 
     // Fallback: erste 3D-Kamera.
-    for (const ecs::Entity entity : scene.registry.entities()) {
-        const Camera* camera = scene.registry.tryGet<Camera>(entity);
-        if (camera == nullptr || !camera->is3d) continue;
-
-        m_listener.position = camera->camera3d.position;
-        const vec3 direction = camera->camera3d.target - camera->camera3d.position;
+    const Camera* firstCamera = nullptr;
+    scene.world.each([&](flecs::entity entity, Camera& camera) {
+        (void)entity;
+        if (firstCamera == nullptr && camera.is3d) firstCamera = &camera;
+    });
+    if (firstCamera != nullptr) {
+        m_listener.position = firstCamera->camera3d.position;
+        const vec3 direction = firstCamera->camera3d.target - firstCamera->camera3d.position;
         if (glm::length(direction) > 1e-5f) m_listener.forward = glm::normalize(direction);
-        m_listener.up = camera->camera3d.up;
-        return;
+        m_listener.up = firstCamera->camera3d.up;
     }
 }
 
@@ -46,8 +45,8 @@ void AudioSystem::onUpdate(scene::Scene& scene, const f32 dt) {
     (void)dt;
     resolveListener(scene);
 
-    for (auto [entity, source] : scene.registry.view<AudioSource>()) {
-        if (!source.sound.isValid()) continue;
+    scene.world.each([&](flecs::entity entity, AudioSource& source) {
+        if (!source.sound.isValid()) return;
 
         if (source.playOnStart && !source.playing) {
             source.sound->setLooping(source.loop);
@@ -57,7 +56,7 @@ void AudioSystem::onUpdate(scene::Scene& scene, const f32 dt) {
 
         if (source.spatial) {
             vec3 position = source.position;
-            if (const ecs::Transform* transform = scene.registry.tryGet<ecs::Transform>(entity)) {
+            if (const scene::Transform* transform = entity.try_get<scene::Transform>()) {
                 position = vec3(transform->world[3]);
             }
 
@@ -71,7 +70,18 @@ void AudioSystem::onUpdate(scene::Scene& scene, const f32 dt) {
             source.sound->setPan(0.0f);
             source.sound->setPitch(1.0f);
         }
-    }
+    });
+}
+
+std::shared_ptr<AudioSystem> RegisterAudioSystem(flecs::world& world, scene::Scene& scene,
+                                                 std::shared_ptr<AudioSystem> system) {
+    if (!system) system = std::make_shared<AudioSystem>();
+    world.system("AudioSystem")
+        .kind(flecs::PostUpdate)
+        .run([system, &scene](flecs::iter& it) {
+            system->onUpdate(scene, static_cast<f32>(it.delta_time()));
+        });
+    return system;
 }
 
 }  // namespace sgl::engine

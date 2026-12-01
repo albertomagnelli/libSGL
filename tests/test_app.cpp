@@ -3,8 +3,9 @@
 #include <chrono>
 #include <thread>
 
+#include <memory>
+
 #include <sgl/App.hpp>
-#include <sgl/engine/System.hpp>
 #include <sgl/scene/Scene.hpp>
 
 using namespace sgl;
@@ -81,21 +82,17 @@ TEST_CASE("App führt AppState in einem Fixed-Timestep aus", "[app]") {
 
 namespace {
 
-struct SceneProbeSystem final : engine::System {
+struct SceneProbe {
     u32 updates{0};
     u32 fixed{0};
     u32 renders{0};
-
-    void onUpdate(scene::Scene&, f32) override { ++updates; }
-    void onFixedUpdate(scene::Scene&, f32) override { ++fixed; }
-    void onRender(scene::Scene&, engine::FrameGraph&) override { ++renders; }
 };
 
 // Beendet die Schleife erst, wenn mindestens ein Fixed-Update lief. Bei sehr
 // schnellen Frames kann das einige Durchlaeufe dauern.
 class SceneRunState final : public AppState {
 public:
-    SceneProbeSystem* probe{nullptr};
+    SceneProbe* probe{nullptr};
     App* app{nullptr};
     u32 renders{0};
 
@@ -131,19 +128,25 @@ TEST_CASE("App treibt optionale Scene-Systeme", "[app][scene][system]") {
     }
 
     REQUIRE(app.value()->getScene() != nullptr);
-    REQUIRE(app.value()->getScheduler() != nullptr);
 
-    auto& probe = app.value()->getScheduler()->add<SceneProbeSystem>();
+    auto& scene = *app.value()->getScene();
+    auto probe = std::make_shared<SceneProbe>();
+    scene.world.system("ProbeUpdate").kind(flecs::OnUpdate).run(
+        [probe](flecs::iter&) { ++probe->updates; });
+    scene.world.system("ProbeFixed").kind(scene.fixedPhase()).run(
+        [probe](flecs::iter&) { ++probe->fixed; });
+    scene.world.system("ProbeRender").kind(scene.renderPhase()).run(
+        [probe](flecs::iter&) { ++probe->renders; });
 
     SceneRunState state;
-    state.probe = &probe;
+    state.probe = probe.get();
     state.app = app.value().get();
     app.value()->run(state);
     const FrameTiming timing = app.value()->getTiming();
-    // Probe gehoert dem Scheduler und wird mit der App freigegeben.
-    const u32 probeUpdates = probe.updates;
-    const u32 probeFixed = probe.fixed;
-    const u32 probeRenders = probe.renders;
+    // Die Probe haengt an der Scene und wird mit der App freigegeben.
+    const u32 probeUpdates = probe->updates;
+    const u32 probeFixed = probe->fixed;
+    const u32 probeRenders = probe->renders;
     app->reset();
     Terminate();
 

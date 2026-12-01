@@ -3,95 +3,80 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // sgl · Scene
 //
-// Eine Scene buendelt eine ECS-Registry mit einem Namen und bietet die
-// haeufigsten Entity-Operationen (erzeugen, duplizieren, suchen, zerstoeren)
-// sowie einen JSON-Roundtrip fuer Transform/Name/Tag.
+// Eine Scene besitzt eine flecs::world und bietet die szenennahen Operationen
+// (erzeugen, duplizieren, suchen, zerstoeren) sowie den JSON-Roundtrip.
+//
+// Hierarchie: flecs::ChildOf
+// Namen:      flecs-Builtin-Namen (entity.set_name / world.lookup)
+// Update:     Fixed-/Variable-/Render-Pipeline (flecs)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <expected>
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
-#include "sgl/ecs/Components.hpp"
-#include "sgl/ecs/Registry.hpp"
-#include "sgl/ecs/TransformSystem.hpp"
+#include <flecs.h>
+
 #include "sgl/EventBus.hpp"
+#include "sgl/scene/Components.hpp"
+#include "sgl/scene/Entity.hpp"
 
 namespace sgl::scene {
 
-using ecs::Entity;
-using ecs::Name;
-using ecs::Registry;
-using ecs::Tag;
-using ecs::Transform;
-using ecs::kNullEntity;
-
 class Scene {
 public:
-    Scene() = default;
-    explicit Scene(std::string sceneName) : name(std::move(sceneName)) {}
+    explicit Scene(std::string sceneName = "Scene");
+    ~Scene();
 
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
     Scene(Scene&&) = delete;
     Scene& operator=(Scene&&) = delete;
 
-    Registry    registry;
+    flecs::world world;
     std::string name;
     EventBus    events;
 
     // Legt eine Entity an; Name/Tag werden nur gesetzt, wenn nicht leer.
     Entity createEntity(std::string entityName = {}, std::string tag = {});
 
-    // Kopiert die Entity inklusive bekannter Komponenten und ihrer Kinder.
-    // Liefert kNullEntity, wenn die Quelle nicht existiert.
+    // Kopiert die Entity inklusive aller Komponenten und ihres Teilbaums.
     Entity duplicate(Entity entity);
 
-    // Zerstoert die Entity und alle Kinder.
+    // Zerstoert die Entity und alle Kinder (ChildOf: OnDeleteTarget=Delete).
     void destroyEntity(Entity entity);
 
-    // Entfernt alle Entities; der Scene-Name bleibt erhalten.
+    // Entfernt alle Scene-Entities; Pipelines/Systeme bleiben erhalten.
     void clear();
+
+    [[nodiscard]] std::size_t aliveCount() const;
 
     [[nodiscard]] Entity findByName(std::string_view entityName) const;
     [[nodiscard]] std::vector<Entity> findByTag(std::string_view tag) const;
 
-    class EntityBuilder {
-    public:
-        EntityBuilder(Scene& scene, const Entity entity) : m_scene(&scene), m_entity(entity) {}
+    // Berechnet alle Weltmatrizen aus ChildOf + lokalen Transforms.
+    void updateTransforms();
 
-        template <class C, class... Args>
-        EntityBuilder& add(Args&&... args) {
-            m_scene->registry.emplace<C>(m_entity, std::forward<Args>(args)...);
-            return *this;
-        }
+    [[nodiscard]] flecs::entity variablePipeline() const noexcept { return m_variablePipeline; }
+    [[nodiscard]] flecs::entity fixedPipeline() const noexcept { return m_fixedPipeline; }
+    [[nodiscard]] flecs::entity renderPipeline() const noexcept { return m_renderPipeline; }
+    [[nodiscard]] flecs::entity fixedPhase() const noexcept { return m_fixedPhase; }
+    [[nodiscard]] flecs::entity renderPhase() const noexcept { return m_renderPhase; }
 
-        [[nodiscard]] Entity get() const noexcept { return m_entity; }
-        operator Entity() const noexcept { return m_entity; }
-
-    private:
-        Scene* m_scene{nullptr};
-        Entity m_entity{kNullEntity};
-    };
-
-    [[nodiscard]] EntityBuilder entity(std::string entityName = {}, std::string tag = {}) {
-        return EntityBuilder(*this, createEntity(std::move(entityName), std::move(tag)));
-    }
-
-    // JSON-Format:
-    // { "name": "...", "entities": [
-    //     { "id": 0, "name": "...", "tag": "...", "parent": 0,
-    //       "components": { "Transform": { "position": [x,y,z],
-    //                                      "rotation": [w,x,y,z],
-    //                                      "scale": [x,y,z] } } } ] }
+    // JSON-Format bleibt kompatibel zum Leveleditor.
     std::expected<void, std::string> loadFromJson(const std::filesystem::path& path);
     std::expected<void, std::string> saveToJson(const std::filesystem::path& path) const;
 
 private:
-    void copyKnownComponents(Entity source, Entity target);
+    flecs::entity m_fixedPhase{};
+    flecs::entity m_renderPhase{};
+    flecs::entity m_variablePipeline{};
+    flecs::entity m_fixedPipeline{};
+    flecs::entity m_renderPipeline{};
+    flecs::query<Transform, const Transform*> m_transformQuery{};
+    u32 m_nextOrder{0};
 };
 
 }  // namespace sgl::scene

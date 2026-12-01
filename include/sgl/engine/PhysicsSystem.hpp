@@ -6,14 +6,20 @@
 // Leichtgewichtige Bewegung ueber MoveAndSlide. Collider sind lokale AABBs um
 // den Transform-Ursprung; Rotationen werden im MVP als achsenparallele Huelle
 // behandelt. Kein Solver, keine Joints.
+//
+// Registrierung: engine::RegisterPhysicsSystem(world, scene) haengt das System
+// in die Fixed-Pipeline.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstdint>
-#include <unordered_map>
+#include <map>
+#include <memory>
+#include <utility>
+
+#include <flecs.h>
 
 #include "sgl/Physics2d.hpp"
 #include "sgl/Physics3d.hpp"
-#include "sgl/engine/System.hpp"
 #include "sgl/scene/Scene.hpp"
 
 namespace sgl::engine {
@@ -53,9 +59,9 @@ struct Collider3d {
     bool   isTrigger{false};
 };
 
-class PhysicsSystem final : public System {
+class PhysicsSystem {
 public:
-    void onFixedUpdate(scene::Scene& scene, f32 dt) override;
+    void onFixedUpdate(scene::Scene& scene, f32 dt);
 
     vec2 gravity2d{kGravityScreen};
     vec3 gravity3d{kGravityWorld};
@@ -63,12 +69,13 @@ public:
 
 private:
     struct Overlap {
-        ecs::Entity a{};
-        ecs::Entity b{};
+        scene::Entity a{};
+        scene::Entity b{};
         bool trigger{false};
     };
 
-    using OverlapMap = std::unordered_map<std::uint64_t, Overlap>;
+    using Pair = std::pair<std::uint64_t, std::uint64_t>;
+    using OverlapMap = std::map<Pair, Overlap>;
 
     void update2d(scene::Scene& scene, f32 dt);
     void update3d(scene::Scene& scene, f32 dt);
@@ -78,5 +85,10 @@ private:
     OverlapMap m_previous2d;
     OverlapMap m_previous3d;
 };
+
+// Registriert das System in der Fixed-Pipeline. Liefert die Instanz zum
+// Konfigurieren (Gravity, enabled, ...).
+[[nodiscard]] std::shared_ptr<PhysicsSystem> RegisterPhysicsSystem(
+    flecs::world& world, scene::Scene& scene, std::shared_ptr<PhysicsSystem> system = {});
 
 }  // namespace sgl::engine

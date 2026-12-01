@@ -31,10 +31,7 @@ add_executable(sgl_tests
     test_sky.cpp
     test_framegraph.cpp
     test_renderqueue.cpp
-    test_ecs.cpp
-    test_transform.cpp
     test_scene.cpp
-    test_system.cpp
     test_render_components.cpp
     test_render_system.cpp
     test_render_sort.cpp
@@ -43,7 +40,6 @@ add_executable(sgl_tests
     test_physics_system.cpp
     test_tilemap_collider.cpp
     test_animator.cpp
-    test_prefab.cpp
     test_particles.cpp
     test_sprite_atlas.cpp
     test_text2d.cpp
@@ -52,6 +48,7 @@ add_executable(sgl_tests
     test_umbrella_graphics.cpp
     test_umbrella_engine.cpp
     test_scene_serialize.cpp
+    test_meta.cpp
     test_shader_cache.cpp
     test_model_arena.cpp
     test_events.cpp

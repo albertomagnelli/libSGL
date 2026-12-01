@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "sgl/ecs/Entity.hpp"
+#include "sgl/scene/Entity.hpp"
 
 namespace sgl {
 
@@ -22,23 +22,23 @@ class Scene;
 }
 
 struct CollisionEnter {
-    ecs::Entity a{};
-    ecs::Entity b{};
+    scene::Entity a{};
+    scene::Entity b{};
 };
 
 struct CollisionExit {
-    ecs::Entity a{};
-    ecs::Entity b{};
+    scene::Entity a{};
+    scene::Entity b{};
 };
 
 struct TriggerEnter {
-    ecs::Entity a{};
-    ecs::Entity b{};
+    scene::Entity a{};
+    scene::Entity b{};
 };
 
 struct TriggerExit {
-    ecs::Entity a{};
-    ecs::Entity b{};
+    scene::Entity a{};
+    scene::Entity b{};
 };
 
 struct SceneLoaded {

@@ -41,7 +41,6 @@ class Scene;
 namespace engine {
 class FrameGraph;
 class InputMap;
-class SystemScheduler;
 }
 
 // Zeitinformationen des aktuellen Frames.
@@ -82,12 +81,12 @@ public:
         f32 maxDeltaSeconds{0.1f};           // Frame-Delta-Limit
         i32 swapInterval{1};                 // 0 = aus, 1 = vsync, -1 = adaptiv
 
-        // Opt-in: App legt eine Scene + SystemScheduler an und ruft die Systeme
-        // im Fixed-/Variable-/Render-Schritt auf. Bestehende AppState-Nutzer
-        // bleiben unberuehrt.
+        // Opt-in: App legt eine Scene (flecs::world) an und treibt die
+        // Fixed-/Variable-/Render-Pipeline. Bestehende AppState-Nutzer bleiben
+        // unberuehrt.
         bool useScene{false};
         // false: der Nutzer rendert selbst (z. B. eigenes Begin/EndFrame im
-        // onRender-Callback); true: App treibt FrameGraph + Scheduler.
+        // onRender-Callback); true: App treibt FrameGraph + Render-Pipeline.
         bool autoRender{true};
     };
 
@@ -123,10 +122,6 @@ public:
     // Nur gesetzt, wenn Config::useScene aktiv ist.
     [[nodiscard]] scene::Scene* getScene() noexcept { return m_scene.get(); }
     [[nodiscard]] const scene::Scene* getScene() const noexcept { return m_scene.get(); }
-    [[nodiscard]] engine::SystemScheduler* getScheduler() noexcept { return m_scheduler.get(); }
-    [[nodiscard]] const engine::SystemScheduler* getScheduler() const noexcept {
-        return m_scheduler.get();
-    }
     [[nodiscard]] engine::FrameGraph* getFrameGraph() noexcept { return m_frameGraph.get(); }
     [[nodiscard]] const engine::FrameGraph* getFrameGraph() const noexcept {
         return m_frameGraph.get();
@@ -159,7 +154,6 @@ private:
     Config m_config;
     std::unique_ptr<Window> m_window;
     std::unique_ptr<scene::Scene> m_scene;
-    std::unique_ptr<engine::SystemScheduler> m_scheduler;
     std::unique_ptr<engine::FrameGraph> m_frameGraph;
     std::unique_ptr<engine::InputMap> m_inputMap;
     FrameTiming m_timing{};

@@ -20,21 +20,24 @@ Verbindlich für neue Module unter `src/engine`, `src/ecs`, `src/scene` und
   Benutzercode.
 - Assets laufen über `ResourceHandle<T>` (intern `shared_ptr`), nicht über rohe
   `GLuint`.
-- Entities sind trivial kopierbar: `struct Entity { u32 id; u32 gen; }`.
+- Entities sind flecs-Handles (`sgl::scene::Entity = flecs::entity`). Komponenten
+  sind plain structs; Hierarchie läuft über `flecs::ChildOf`, Namen über
+  `entity.set_name()`/`world.lookup()`.
 
 ## Namensregeln (CI: `readability-identifier-naming`)
 
 - Typen: `PascalCase`; freie Funktionen/statische Fabriken: `PascalCase`.
 - Instanzmethoden: `camelCase`; Getter `getX()`/`isX()`/`setX()`.
 - Felder: `m_camelCase`; Namespaces: `lower_case`.
-- Header: `<sgl/...>`; neue Schichten unter `include/sgl/{engine,ecs,scene}`.
+- Header: `<sgl/...>`; neue Schichten unter `include/sgl/{engine,scene}`.
+  ECS-Kern ist flecs (`third_party/ecs`).
 
 ## Schichten
 
 ```
 Layer 0  src/common, src/backend   Window, Input, Time, Log, Error
 Layer 1  src/gl                    Image, Texture, Shader, Render2d/3d, Assets
-Layer 2  src/{engine,ecs,scene}    ECS, Scene, Systems, FrameGraph
+Layer 2  src/{engine,scene}        Scene (flecs), Systems, FrameGraph
 Layer 3  examples/game             Spielcode
 ```
 
@@ -56,8 +59,9 @@ Layer 3  examples/game             Spielcode
 - `sgl/engine.hpp` exportiert `sgl::Entity`, `sgl::Name`, `sgl::Tag`,
   `sgl::Transform` und `sgl::Scene`, damit Spielcode nicht dreifach
   qualifizieren muss. Engine-Komponenten bleiben in `sgl::engine`.
-- `scene.entity("Name").add<T>(...)` ist der kurze Weg; die Rueckgabe ist ein
-  `EntityBuilder` mit `get()` und impliziter `Entity`-Konvertierung.
+- `scene.world.entity("Name").set<T>(...)` ist der kurze Weg; `ensure<T>()`
+  legt fehlende Komponenten an, `get_mut<T>()` liefert eine schreibbare
+  Referenz. (`get<T>()` ist const.)
 - `App::run()` ohne `AppState` nutzt `onEnter/onExit/onFixedUpdate/onUpdate/
   onRender`-Lambdas. `Config::autoRender` steuert, ob App den FrameGraph treibt.
 - Assets: `resources.load<T>(path)` dispatcht auf die typisierten Caches.

@@ -67,21 +67,21 @@ engine::SceneSerializer::load(scene, "assets/scenes/level1.scene.json", options)
 
 ```cpp
 scene::Scene scene("Level1");
-scene.createEntity("Player", "player");
-scene.registry.emplace<ecs::Transform>(entity).position = vec3(0, 1, 0);
+const Entity entity = scene.createEntity("Player", "player");
+entity.ensure<Transform>().position = vec3(0, 1, 0);
 auto saved = scene.saveToJson("assets/scenes/level1.scene.json");
 auto loaded = scene.loadFromJson("assets/scenes/level1.scene.json");
 ```
 
-## Prefabs
+## Entity-Duplizierung
 
-`engine::Prefab` klont einen Entity-Teilbaum in eine Ziel-Scene. Kopiert werden
-ECS-, Render-, Physik-, Audio- und UI-Komponenten; Texturen/Meshes/Materialien
-werden über `shared_ptr` geteilt.
+`Scene::duplicate` klont einen Entity-Teilbaum inklusive aller Komponenten und
+`ChildOf`-Kinder. Texturen/Meshes/Materialien werden über `shared_ptr` geteilt.
+Prefabs gibt es nicht mehr; Duplizierung und (später) flecs-`IsA` decken den
+Anwendungsfall ab.
 
 ```cpp
-auto prefab = engine::Prefab::FromScene(source, rootEntity);
-Entity instance = prefab->instantiate(target, ecs::Transform{.position = {10, 0, 0}});
+const Entity copy = scene.duplicate(rootEntity);
 ```
 
 ## Atlanten

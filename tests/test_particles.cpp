@@ -3,15 +3,15 @@
 #include <sgl/engine/ParticleSystem.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
 namespace {
 
 Entity MakeEmitter(Scene& scene, const ParticleEmitter& emitter) {
-    const Entity entity = scene.createEntity("Emitter");
-    scene.registry.emplace<ParticleEmitter>(entity, emitter);
+    Entity entity = scene.createEntity("Emitter");
+    entity.set<ParticleEmitter>(emitter);
     return entity;
 }
 
@@ -44,7 +44,7 @@ TEST_CASE("ParticleSystem entfernt abgelaufene Partikel", "[engine][particles]")
     system.onUpdate(scene, 0.5f);
     REQUIRE(system.aliveCount(entity) > 0);
 
-    scene.registry.get<ParticleEmitter>(entity).active = false;
+    entity.get_mut<ParticleEmitter>().active = false;
     system.onUpdate(scene, 2.0f);
     REQUIRE(system.aliveCount(entity) == 0);
 }
@@ -93,7 +93,7 @@ TEST_CASE("ParticleSystem interpoliert Farbe und Groesse", "[engine][particles]"
     system.onUpdate(scene, 0.01f);
     REQUIRE(system.aliveCount(entity) == 1);
 
-    scene.registry.get<ParticleEmitter>(entity).active = false;
+    entity.get_mut<ParticleEmitter>().active = false;
     system.onUpdate(scene, 0.5f);
 
     const std::span<const Particle> particles = system.getParticles(entity);

@@ -30,7 +30,7 @@ struct Animator {
     void update(f32 dt);
 
     // nodes[channel.node] liefert die Entity fuer den ModelNode.
-    void apply(scene::Scene& scene, std::span<const ecs::Entity> nodes) const;
+    void apply(scene::Scene& scene, std::span<const scene::Entity> nodes) const;
 
     [[nodiscard]] const ModelAnimation* getCurrentClip() const;
     [[nodiscard]] bool isPlaying() const;

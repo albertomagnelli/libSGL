@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include "sgl/scene/SceneMeta.hpp"
+
 #include "common/Json.hpp"
 
 namespace sgl::scene {
@@ -80,117 +82,153 @@ quat ReadQuat(const detail::Json* node, const quat& fallback) {
                 node->at(2).floatValue(fallback.y), node->at(3).floatValue(fallback.z));
 }
 
+std::string EntityName(const Entity entity) {
+    return std::string(entity.name().c_str());
+}
+
 }  // namespace
 
+Scene::Scene(std::string sceneName) : name(std::move(sceneName)) {
+    world.component<Tag>();
+    world.component<SceneEntity>();
+    world.component<Transform>();
+    RegisterSceneMeta(world);
+
+    m_fixedPhase = world.entity("FixedUpdatePhase").add(flecs::Phase).depends_on(flecs::OnUpdate);
+    m_renderPhase = world.entity("RenderPhase").add(flecs::Phase).depends_on(flecs::PostUpdate);
+
+    m_variablePipeline = world.pipeline("Variable")
+                             .with(flecs::System)
+                             .without(m_fixedPhase)
+                             .without(m_renderPhase)
+                             .build();
+    m_fixedPipeline = world.pipeline("Fixed").with(flecs::System).with(m_fixedPhase).build();
+    m_renderPipeline = world.pipeline("Render").with(flecs::System).with(m_renderPhase).build();
+    world.set_pipeline(m_variablePipeline);
+
+    m_transformQuery = world.query_builder<Transform, const Transform*>()
+                           .term_at(1)
+                           .parent()
+                           .cascade()
+                           .build();
+
+    const auto updateTransform = [](Transform& transform, const Transform* parent) {
+        transform.world = (parent ? parent->world : mat4(1.0f)) * transform.localMatrix();
+        transform.dirty = false;
+    };
+
+    // Variable-Pipeline: vor PostUpdate/Render.
+    world.system<Transform, const Transform*>("TransformSystem")
+        .kind(flecs::OnValidate)
+        .term_at(1)
+        .parent()
+        .cascade()
+        .each(updateTransform);
+
+    // Fixed-Pipeline: vor Physik (System wird vor den Nutzer-Systemen angelegt).
+    world.system<Transform, const Transform*>("FixedTransformSystem")
+        .kind(m_fixedPhase)
+        .term_at(1)
+        .parent()
+        .cascade()
+        .each(updateTransform);
+}
+
+Scene::~Scene() = default;
+
 Entity Scene::createEntity(std::string entityName, std::string tag) {
-    const Entity entity = registry.create();
-    if (!entityName.empty()) registry.emplace<Name>(entity, Name{std::move(entityName)});
-    if (!tag.empty()) registry.emplace<Tag>(entity, Tag{std::move(tag)});
+    const Entity entity = world.entity().set<SceneEntity>(SceneEntity{m_nextOrder++});
+    if (!entityName.empty()) entity.set_name(entityName.c_str());
+    if (!tag.empty()) entity.set<Tag>(Tag{std::move(tag)});
     return entity;
 }
 
-void Scene::copyKnownComponents(const Entity source, const Entity target) {
-    // Werte zuerst kopieren: emplace() kann den Storage-Vektor vergroessern und
-    // damit Zeiger/Referenzen auf die Quelle ungueltig machen.
-    if (const Name* name = registry.tryGet<Name>(source)) {
-        const Name copy = *name;
-        registry.emplace<Name>(target, copy);
-    }
-    if (const Tag* tag = registry.tryGet<Tag>(source)) {
-        const Tag copy = *tag;
-        registry.emplace<Tag>(target, copy);
-    }
-    if (const Transform* transform = registry.tryGet<Transform>(source)) {
-        const vec3 position = transform->position;
-        const quat rotation = transform->rotation;
-        const vec3 scale = transform->scale;
-
-        Transform& copy = registry.emplace<Transform>(target);
-        copy.position = position;
-        copy.rotation = rotation;
-        copy.scale = scale;
-        copy.parent = kNullEntity;
-        copy.children.clear();
-        copy.world = copy.localMatrix();
-        copy.dirty = false;
-    }
-}
-
 Entity Scene::duplicate(const Entity entity) {
-    if (!registry.alive(entity)) return kNullEntity;
+    if (!entity.is_alive()) return kNullEntity;
 
-    const Entity copy = registry.create();
-    copyKnownComponents(entity, copy);
+    Entity copy = entity.clone();
+    copy.set<SceneEntity>(SceneEntity{m_nextOrder++});
 
-    const Transform* sourceTransform = registry.tryGet<Transform>(entity);
-    if (sourceTransform == nullptr) return copy;
+    // clone() kopiert ChildOf mit; fÃ¼r eine eigenstÃ¤ndige Kopie lÃ¶sen wir die
+    // Beziehung zum ursprÃ¼nglichen Elternknoten und bauen den Teilbaum neu auf.
+    const Entity parent = entity.parent();
+    if (parent.is_valid()) copy.remove(flecs::ChildOf, parent);
 
-    const std::vector<Entity> children = sourceTransform->children;
+    const std::string entityName = EntityName(entity);
+    if (!entityName.empty() && copy.is_alive()) copy.set_name(entityName.c_str());
+
+    std::vector<Entity> children;
+    entity.children([&](flecs::entity child) { children.push_back(child); });
     for (const Entity child : children) {
         const Entity childCopy = duplicate(child);
-        if (childCopy == kNullEntity) continue;
-
-        // duplicate() legt Komponenten an; Referenzen neu holen.
-        registry.get<Transform>(childCopy).parent = copy;
-        registry.get<Transform>(copy).children.push_back(childCopy);
+        if (childCopy.is_alive()) childCopy.child_of(copy);
     }
-
     return copy;
 }
 
 void Scene::destroyEntity(const Entity entity) {
-    if (!registry.alive(entity)) return;
-
-    // Kinder zuerst; danach die eigene Transform erneut holen, weil das
-    // Entfernen von Komponenten die Storage-Vektoren umsortiert.
-    if (const Transform* transform = registry.tryGet<Transform>(entity)) {
-        const std::vector<Entity> children = transform->children;
-        for (const Entity child : children) destroyEntity(child);
-    }
-
-    if (const Transform* transform = registry.tryGet<Transform>(entity)) {
-        if (transform->parent != kNullEntity && registry.alive(transform->parent)) {
-            if (Transform* parent = registry.tryGet<Transform>(transform->parent)) {
-                parent->children.erase(
-                    std::remove(parent->children.begin(), parent->children.end(), entity),
-                    parent->children.end());
-            }
-        }
-    }
-
-    registry.destroy(entity);
+    if (entity.is_alive()) entity.destruct();
 }
 
-void Scene::clear() { registry.clear(); }
+void Scene::clear() {
+    std::vector<Entity> entities;
+    world.each<SceneEntity>([&](flecs::entity entity, SceneEntity&) {
+        entities.push_back(entity);
+    });
+    for (const Entity entity : entities) {
+        if (entity.is_alive()) entity.destruct();
+    }
+    m_nextOrder = 0;
+}
+
+std::size_t Scene::aliveCount() const {
+    std::size_t count = 0;
+    const_cast<flecs::world&>(world).each<SceneEntity>(
+        [&](flecs::entity, SceneEntity&) { ++count; });
+    return count;
+}
 
 Entity Scene::findByName(const std::string_view entityName) const {
-    for (const Entity entity : registry.entities()) {
-        if (const Name* name = registry.tryGet<Name>(entity);
-            name != nullptr && name->value == entityName) {
-            return entity;
-        }
-    }
-    return kNullEntity;
+    if (entityName.empty()) return kNullEntity;
+
+    // Bewusst über alle Scene-Entities suchen: flecs-Namen sind hierarchisch,
+    // world.lookup() findet keine Kinder über ihren Kurznamen.
+    Entity result = kNullEntity;
+    const_cast<flecs::world&>(world).each<SceneEntity>(
+        [&](flecs::entity entity, SceneEntity&) {
+            if (result.is_valid()) return;
+            if (entityName == entity.name().c_str()) result = entity;
+        });
+    return result;
 }
 
 std::vector<Entity> Scene::findByTag(const std::string_view tag) const {
     std::vector<Entity> result;
-    for (const Entity entity : registry.entities()) {
-        if (const Tag* component = registry.tryGet<Tag>(entity);
-            component != nullptr && component->value == tag) {
-            result.push_back(entity);
-        }
-    }
+    world.each<Tag>([&](flecs::entity entity, Tag& component) {
+        if (component.value == tag) result.push_back(entity);
+    });
     return result;
 }
 
-std::expected<void, std::string> Scene::saveToJson(const std::filesystem::path& path) const {
-    const std::vector<Entity> entities = registry.entities();
+void Scene::updateTransforms() {
+    m_transformQuery.each([](Transform& transform, const Transform* parent) {
+        transform.world = (parent ? parent->world : mat4(1.0f)) * transform.localMatrix();
+        transform.dirty = false;
+    });
+}
 
-    std::unordered_map<u32, std::size_t> indexOf;
-    indexOf.reserve(entities.size());
-    for (std::size_t i = 0; i < entities.size(); ++i) {
-        indexOf.emplace(entities[i].id, i);
+std::expected<void, std::string> Scene::saveToJson(const std::filesystem::path& path) const {
+    std::vector<std::pair<u32, Entity>> ordered;
+    world.each<SceneEntity>([&](flecs::entity entity, SceneEntity& marker) {
+        ordered.emplace_back(marker.order, entity);
+    });
+    std::sort(ordered.begin(), ordered.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    std::unordered_map<u64, std::size_t> indexOf;
+    indexOf.reserve(ordered.size());
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+        indexOf.emplace(ordered[i].second.id(), i);
     }
 
     std::string out;
@@ -198,25 +236,25 @@ std::expected<void, std::string> Scene::saveToJson(const std::filesystem::path& 
     out += "  \"name\": \"" + EscapeJson(name) + "\",\n";
     out += "  \"entities\": [";
 
-    for (std::size_t i = 0; i < entities.size(); ++i) {
-        const Entity entity = entities[i];
-        const Name* entityName = registry.tryGet<Name>(entity);
-        const Tag* tag = registry.tryGet<Tag>(entity);
-        const Transform* transform = registry.tryGet<Transform>(entity);
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+        const Entity entity = ordered[i].second;
+        const Tag* tag = entity.try_get<Tag>();
+        const Transform* transform = entity.try_get<Transform>();
+        const std::string entityName = EntityName(entity);
 
         out += (i == 0) ? "\n" : ",\n";
         out += "    {\n";
         out += "      \"id\": " + std::to_string(i);
 
-        if (entityName != nullptr && !entityName->value.empty()) {
-            out += ",\n      \"name\": \"" + EscapeJson(entityName->value) + "\"";
+        if (!entityName.empty()) {
+            out += ",\n      \"name\": \"" + EscapeJson(entityName) + "\"";
         }
         if (tag != nullptr && !tag->value.empty()) {
             out += ",\n      \"tag\": \"" + EscapeJson(tag->value) + "\"";
         }
-        if (transform != nullptr && transform->parent != kNullEntity &&
-            registry.alive(transform->parent)) {
-            if (const auto found = indexOf.find(transform->parent.id); found != indexOf.end()) {
+        const Entity parent = entity.parent();
+        if (parent.is_valid()) {
+            if (const auto found = indexOf.find(parent.id()); found != indexOf.end()) {
                 out += ",\n      \"parent\": " + std::to_string(found->second);
             }
         }
@@ -238,7 +276,7 @@ std::expected<void, std::string> Scene::saveToJson(const std::filesystem::path& 
         out += "\n    }";
     }
 
-    if (!entities.empty()) out += '\n';
+    if (!ordered.empty()) out += '\n';
     out += "  ]\n}\n";
 
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -295,12 +333,13 @@ std::expected<void, std::string> Scene::loadFromJson(const std::filesystem::path
             const detail::Json* transform =
                 components != nullptr ? components->find("Transform") : nullptr;
             if (transform != nullptr && transform->isObject()) {
-                Transform& component = registry.emplace<Transform>(entity);
+                Transform component;
                 component.position =
                     ReadVec3(transform->find("position"), component.position);
                 component.rotation = ReadQuat(transform->find("rotation"), component.rotation);
                 component.scale = ReadVec3(transform->find("scale"), component.scale);
                 component.dirty = true;
+                entity.set<Transform>(component);
             }
 
             if (node.find("parent") != nullptr) {
@@ -312,13 +351,11 @@ std::expected<void, std::string> Scene::loadFromJson(const std::filesystem::path
     for (const auto& [entity, parentId] : pendingParents) {
         const auto found = entityById.find(parentId);
         if (found == entityById.end()) continue;
-        if (!registry.has<Transform>(entity) || !registry.has<Transform>(found->second)) continue;
-
-        registry.get<Transform>(entity).parent = found->second;
-        registry.get<Transform>(found->second).children.push_back(entity);
+        if (!entity.is_alive() || !found->second.is_alive()) continue;
+        entity.child_of(found->second);
     }
 
-    ecs::TransformSystem::update(registry);
+    updateTransforms();
     events.emit(SceneLoaded{this});
     return {};
 }

@@ -1,9 +1,9 @@
-#include <catch_amalgamated.hpp>
+﻿#include <catch_amalgamated.hpp>
 
 #include <sgl/engine/PhysicsSystem.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using namespace sgl::engine;
 using sgl::scene::Scene;
 
@@ -11,16 +11,19 @@ TEST_CASE("PhysicsSystem laesst einen 2D-Koerper auf dem Boden landen", "[engine
     Scene scene;
 
     const Entity floorEntity = scene.createEntity("Floor");
-    scene.registry.emplace<Transform>(floorEntity).position = vec3(0.0f, 100.0f, 0.0f);
-    Collider2d& floorCollider = scene.registry.emplace<Collider2d>(floorEntity);
-    floorCollider.shape = Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
+    floorEntity.ensure<Transform>().position = vec3(0.0f, 100.0f, 0.0f);
+    floorEntity.ensure<Collider2d>().shape =
+        Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
 
     const Entity boxEntity = scene.createEntity("Box");
-    Transform& boxTransform = scene.registry.emplace<Transform>(boxEntity);
-    boxTransform.position = vec3(0.0f, 0.0f, 0.0f);
-    Collider2d& boxCollider = scene.registry.emplace<Collider2d>(boxEntity);
-    boxCollider.shape = Aabb2d{vec2(-10.0f, -10.0f), vec2(10.0f, 10.0f)};
-    Rigidbody2d& body = scene.registry.emplace<Rigidbody2d>(boxEntity);
+    boxEntity.ensure<Transform>().position = vec3(0.0f, 0.0f, 0.0f);
+    boxEntity.ensure<Collider2d>().shape =
+        Aabb2d{vec2(-10.0f, -10.0f), vec2(10.0f, 10.0f)};
+    boxEntity.ensure<Rigidbody2d>();
+
+    // Nach allen ensure()-Aufrufen sind die Komponenten-Referenzen stabil.
+    Transform& boxTransform = boxEntity.get_mut<Transform>();
+    Rigidbody2d& body = boxEntity.get_mut<Rigidbody2d>();
 
     PhysicsSystem system;
     system.gravity2d = vec2(0.0f, 980.0f);
@@ -39,16 +42,16 @@ TEST_CASE("PhysicsSystem bewegt kinematische Koerper nicht", "[engine][physics]"
     Scene scene;
 
     const Entity floorEntity = scene.createEntity("Floor");
-    scene.registry.emplace<Transform>(floorEntity).position = vec3(0.0f, 100.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(floorEntity).shape =
+    floorEntity.ensure<Transform>().position = vec3(0.0f, 100.0f, 0.0f);
+    floorEntity.ensure<Collider2d>().shape =
         Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
 
     const Entity boxEntity = scene.createEntity("Kinematic");
-    Transform& transform = scene.registry.emplace<Transform>(boxEntity);
-    transform.position = vec3(5.0f, 5.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(boxEntity);
-    Rigidbody2d& body = scene.registry.emplace<Rigidbody2d>(boxEntity);
-    body.isKinematic = true;
+    boxEntity.ensure<Transform>().position = vec3(5.0f, 5.0f, 0.0f);
+    boxEntity.ensure<Collider2d>();
+    boxEntity.ensure<Rigidbody2d>().isKinematic = true;
+
+    Transform& transform = boxEntity.get_mut<Transform>();
 
     PhysicsSystem system;
     for (i32 step = 0; step < 60; ++step) {
@@ -62,15 +65,17 @@ TEST_CASE("PhysicsSystem laesst einen 3D-Koerper auf dem Boden landen", "[engine
     Scene scene;
 
     const Entity floorEntity = scene.createEntity("Floor");
-    scene.registry.emplace<Transform>(floorEntity).position = vec3(0.0f);
-    Collider3d& floorCollider = scene.registry.emplace<Collider3d>(floorEntity);
-    floorCollider.shape = Aabb3d{vec3(-10.0f, -1.0f, -10.0f), vec3(10.0f, 0.0f, 10.0f)};
+    floorEntity.ensure<Transform>().position = vec3(0.0f);
+    floorEntity.ensure<Collider3d>().shape =
+        Aabb3d{vec3(-10.0f, -1.0f, -10.0f), vec3(10.0f, 0.0f, 10.0f)};
 
     const Entity boxEntity = scene.createEntity("Box");
-    Transform& transform = scene.registry.emplace<Transform>(boxEntity);
-    transform.position = vec3(0.0f, 5.0f, 0.0f);
-    scene.registry.emplace<Collider3d>(boxEntity);
-    Rigidbody3d& body = scene.registry.emplace<Rigidbody3d>(boxEntity);
+    boxEntity.ensure<Transform>().position = vec3(0.0f, 5.0f, 0.0f);
+    boxEntity.ensure<Collider3d>();
+    boxEntity.ensure<Rigidbody3d>();
+
+    Transform& transform = boxEntity.get_mut<Transform>();
+    Rigidbody3d& body = boxEntity.get_mut<Rigidbody3d>();
 
     PhysicsSystem system;
     system.gravity3d = vec3(0.0f, -9.81f, 0.0f);
@@ -87,16 +92,18 @@ TEST_CASE("PhysicsSystem ignoriert Trigger-Collider als Hindernis", "[engine][ph
     Scene scene;
 
     const Entity triggerEntity = scene.createEntity("Trigger");
-    scene.registry.emplace<Transform>(triggerEntity).position = vec3(0.0f, 20.0f, 0.0f);
-    Collider2d& trigger = scene.registry.emplace<Collider2d>(triggerEntity);
+    triggerEntity.ensure<Transform>().position = vec3(0.0f, 20.0f, 0.0f);
+    Collider2d& trigger = triggerEntity.ensure<Collider2d>();
     trigger.shape = Aabb2d{vec2(-100.0f, 0.0f), vec2(100.0f, 10.0f)};
     trigger.isTrigger = true;
 
     const Entity boxEntity = scene.createEntity("Box");
-    Transform& transform = scene.registry.emplace<Transform>(boxEntity);
-    transform.position = vec3(0.0f, 0.0f, 0.0f);
-    scene.registry.emplace<Collider2d>(boxEntity);
-    Rigidbody2d& body = scene.registry.emplace<Rigidbody2d>(boxEntity);
+    boxEntity.ensure<Transform>().position = vec3(0.0f, 0.0f, 0.0f);
+    boxEntity.ensure<Collider2d>();
+    boxEntity.ensure<Rigidbody2d>();
+
+    Transform& transform = boxEntity.get_mut<Transform>();
+    Rigidbody2d& body = boxEntity.get_mut<Rigidbody2d>();
 
     PhysicsSystem system;
     for (i32 step = 0; step < 120; ++step) {

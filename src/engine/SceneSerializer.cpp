@@ -6,6 +6,7 @@
 #include <sgl/engine/RenderComponents.hpp>
 #include <sgl/engine/UiSystem.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <unordered_map>
@@ -20,9 +21,9 @@ namespace {
 
 using detail::Json;
 using detail::JsonBuilder;
-using ecs::Entity;
-using ecs::kNullEntity;
-using ecs::Transform;
+using scene::Entity;
+using scene::kNullEntity;
+using scene::Transform;
 
 f32 ReadFloat(const Json* node, const f32 fallback = 0.0f) {
     return node != nullptr ? node->floatValue(fallback) : fallback;
@@ -366,47 +367,48 @@ JsonBuilder WriteText2d(const Text2d& text) {
 }
 
 void WriteComponents(const scene::Scene& scene, const Entity entity, JsonBuilder& components) {
-    if (const Transform* transform = scene.registry.tryGet<Transform>(entity)) {
+    (void)scene;
+    if (const Transform* transform = entity.try_get<Transform>()) {
         components.set("Transform", WriteTransform(*transform));
     }
-    if (const Camera* camera = scene.registry.tryGet<Camera>(entity)) {
+    if (const Camera* camera = entity.try_get<Camera>()) {
         components.set("Camera", WriteCamera(*camera));
     }
-    if (const Light* light = scene.registry.tryGet<Light>(entity)) {
+    if (const Light* light = entity.try_get<Light>()) {
         components.set("Light", WriteLight(light->data));
     }
-    if (const SpriteRenderer* sprite = scene.registry.tryGet<SpriteRenderer>(entity)) {
+    if (const SpriteRenderer* sprite = entity.try_get<SpriteRenderer>()) {
         components.set("SpriteRenderer", WriteSpriteRenderer(*sprite));
     }
-    if (const MeshRenderer* mesh = scene.registry.tryGet<MeshRenderer>(entity)) {
+    if (const MeshRenderer* mesh = entity.try_get<MeshRenderer>()) {
         components.set("MeshRenderer", WriteMeshRenderer(*mesh));
     }
-    if (const Text2d* text = scene.registry.tryGet<Text2d>(entity)) {
+    if (const Text2d* text = entity.try_get<Text2d>()) {
         components.set("Text2d", WriteText2d(*text));
     }
-    if (const Rigidbody2d* body = scene.registry.tryGet<Rigidbody2d>(entity)) {
+    if (const Rigidbody2d* body = entity.try_get<Rigidbody2d>()) {
         components.set("Rigidbody2d", WriteRigidbody2d(*body));
     }
-    if (const Collider2d* collider = scene.registry.tryGet<Collider2d>(entity)) {
+    if (const Collider2d* collider = entity.try_get<Collider2d>()) {
         components.set("Collider2d", WriteCollider2d(*collider));
     }
-    if (const Rigidbody3d* body = scene.registry.tryGet<Rigidbody3d>(entity)) {
+    if (const Rigidbody3d* body = entity.try_get<Rigidbody3d>()) {
         components.set("Rigidbody3d", WriteRigidbody3d(*body));
     }
-    if (const Collider3d* collider = scene.registry.tryGet<Collider3d>(entity)) {
+    if (const Collider3d* collider = entity.try_get<Collider3d>()) {
         components.set("Collider3d", WriteCollider3d(*collider));
     }
-    if (const AudioSource* source = scene.registry.tryGet<AudioSource>(entity)) {
+    if (const AudioSource* source = entity.try_get<AudioSource>()) {
         components.set("AudioSource", WriteAudioSource(*source));
     }
     if (const AudioListenerComponent* listener =
-            scene.registry.tryGet<AudioListenerComponent>(entity)) {
+            entity.try_get<AudioListenerComponent>()) {
         components.set("AudioListenerComponent", WriteAudioListener(*listener));
     }
-    if (const ParticleEmitter* emitter = scene.registry.tryGet<ParticleEmitter>(entity)) {
+    if (const ParticleEmitter* emitter = entity.try_get<ParticleEmitter>()) {
         components.set("ParticleEmitter", WriteParticleEmitter(*emitter));
     }
-    if (const UiElement* element = scene.registry.tryGet<UiElement>(entity)) {
+    if (const UiElement* element = entity.try_get<UiElement>()) {
         components.set("UiElement", WriteUiElement(*element));
     }
 }
@@ -579,68 +581,86 @@ void ReadText2d(const Json& node, Text2d& text) {
 
 void ReadComponents(scene::Scene& scene, const Entity entity, const Json& components,
                     const SceneLoadOptions& options) {
+    (void)scene;
     if (const Json* transform = components.find("Transform"); transform != nullptr) {
-        Transform& component = scene.registry.emplace<Transform>(entity);
+        Transform& component = entity.ensure<Transform>();
         component.position = ReadVec3(transform->find("position"), component.position);
         component.rotation = ReadQuat(transform->find("rotation"), component.rotation);
         component.scale = ReadVec3(transform->find("scale"), component.scale);
         component.dirty = true;
     }
     if (const Json* camera = components.find("Camera"); camera != nullptr) {
-        Camera& component = scene.registry.emplace<Camera>(entity);
+        Camera& component = entity.ensure<Camera>();
         ReadCamera(*camera, component);
     }
     if (const Json* light = components.find("Light"); light != nullptr) {
-        Light& component = scene.registry.emplace<Light>(entity);
+        Light& component = entity.ensure<Light>();
         ReadLight(*light, component.data);
     }
     if (const Json* sprite = components.find("SpriteRenderer"); sprite != nullptr) {
-        SpriteRenderer& component = scene.registry.emplace<SpriteRenderer>(entity);
+        SpriteRenderer& component = entity.ensure<SpriteRenderer>();
         ReadSpriteRenderer(*sprite, component, options);
     }
     if (const Json* mesh = components.find("MeshRenderer"); mesh != nullptr) {
-        MeshRenderer& component = scene.registry.emplace<MeshRenderer>(entity);
+        MeshRenderer& component = entity.ensure<MeshRenderer>();
         ReadMeshRenderer(*mesh, component, options);
     }
     if (const Json* text = components.find("Text2d"); text != nullptr) {
-        Text2d& component = scene.registry.emplace<Text2d>(entity);
+        Text2d& component = entity.ensure<Text2d>();
         ReadText2d(*text, component);
     }
     if (const Json* body = components.find("Rigidbody2d"); body != nullptr) {
-        ReadRigidbody2d(*body, scene.registry.emplace<Rigidbody2d>(entity));
+        ReadRigidbody2d(*body, entity.ensure<Rigidbody2d>());
     }
     if (const Json* collider = components.find("Collider2d"); collider != nullptr) {
-        ReadCollider2d(*collider, scene.registry.emplace<Collider2d>(entity));
+        ReadCollider2d(*collider, entity.ensure<Collider2d>());
     }
     if (const Json* body = components.find("Rigidbody3d"); body != nullptr) {
-        ReadRigidbody3d(*body, scene.registry.emplace<Rigidbody3d>(entity));
+        ReadRigidbody3d(*body, entity.ensure<Rigidbody3d>());
     }
     if (const Json* collider = components.find("Collider3d"); collider != nullptr) {
-        ReadCollider3d(*collider, scene.registry.emplace<Collider3d>(entity));
+        ReadCollider3d(*collider, entity.ensure<Collider3d>());
     }
     if (const Json* source = components.find("AudioSource"); source != nullptr) {
-        ReadAudioSource(*source, scene.registry.emplace<AudioSource>(entity));
+        ReadAudioSource(*source, entity.ensure<AudioSource>());
     }
     if (const Json* listener = components.find("AudioListenerComponent"); listener != nullptr) {
         ReadAudioListener(*listener,
-                          scene.registry.emplace<AudioListenerComponent>(entity));
+                          entity.ensure<AudioListenerComponent>());
     }
     if (const Json* emitter = components.find("ParticleEmitter"); emitter != nullptr) {
-        ReadParticleEmitter(*emitter, scene.registry.emplace<ParticleEmitter>(entity));
+        ReadParticleEmitter(*emitter, entity.ensure<ParticleEmitter>());
     }
     if (const Json* element = components.find("UiElement"); element != nullptr) {
-        ReadUiElement(*element, scene.registry.emplace<UiElement>(entity));
+        ReadUiElement(*element, entity.ensure<UiElement>());
     }
+}
+
+std::vector<Entity> SceneEntities(const scene::Scene& scene) {
+    std::vector<std::pair<u32, Entity>> ordered;
+    const_cast<flecs::world&>(scene.world).each<scene::SceneEntity>(
+        [&](flecs::entity entity, scene::SceneEntity& marker) {
+            ordered.emplace_back(marker.order, entity);
+        });
+    std::sort(ordered.begin(), ordered.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<Entity> result;
+    result.reserve(ordered.size());
+    for (const auto& [order, entity] : ordered) {
+        (void)order;
+        result.push_back(entity);
+    }
+    return result;
 }
 
 }  // namespace
 
 std::expected<std::string, std::string> SceneSerializer::toJson(const scene::Scene& scene) {
-    const std::vector<Entity> entities = scene.registry.entities();
+    const std::vector<Entity> entities = SceneEntities(scene);
 
-    std::unordered_map<u32, std::size_t> indexOf;
+    std::unordered_map<u64, std::size_t> indexOf;
     indexOf.reserve(entities.size());
-    for (std::size_t i = 0; i < entities.size(); ++i) indexOf.emplace(entities[i].id, i);
+    for (std::size_t i = 0; i < entities.size(); ++i) indexOf.emplace(entities[i].id(), i);
 
     JsonBuilder root = JsonBuilder::Object();
     root.set("name", JsonBuilder::String(scene.name));
@@ -652,19 +672,17 @@ std::expected<std::string, std::string> SceneSerializer::toJson(const scene::Sce
         JsonBuilder object = JsonBuilder::Object();
         object.set("id", JsonBuilder::Integer(static_cast<i64>(i)));
 
-        if (const ecs::Name* name = scene.registry.tryGet<ecs::Name>(entity);
-            name != nullptr && !name->value.empty()) {
-            object.set("name", JsonBuilder::String(name->value));
+        const std::string entityName = entity.name().c_str();
+        if (!entityName.empty()) {
+            object.set("name", JsonBuilder::String(entityName));
         }
-        if (const ecs::Tag* tag = scene.registry.tryGet<ecs::Tag>(entity);
+        if (const scene::Tag* tag = entity.try_get<scene::Tag>();
             tag != nullptr && !tag->value.empty()) {
             object.set("tag", JsonBuilder::String(tag->value));
         }
-        if (const Transform* transform = scene.registry.tryGet<Transform>(entity);
-            transform != nullptr && transform->parent != kNullEntity &&
-            scene.registry.alive(transform->parent)) {
-            if (const auto found = indexOf.find(transform->parent.id);
-                found != indexOf.end()) {
+        const Entity parent = entity.parent();
+        if (parent.is_valid()) {
+            if (const auto found = indexOf.find(parent.id()); found != indexOf.end()) {
                 object.set("parent", JsonBuilder::Integer(static_cast<i64>(found->second)));
             }
         }
@@ -729,15 +747,11 @@ std::expected<void, std::string> SceneSerializer::fromJson(scene::Scene& scene,
     for (const auto& [entity, parentId] : pendingParents) {
         const auto found = entityById.find(parentId);
         if (found == entityById.end()) continue;
-        if (!scene.registry.has<Transform>(entity) ||
-            !scene.registry.has<Transform>(found->second)) {
-            continue;
-        }
-        scene.registry.get<Transform>(entity).parent = found->second;
-        scene.registry.get<Transform>(found->second).children.push_back(entity);
+        if (!entity.is_alive() || !found->second.is_alive()) continue;
+        entity.child_of(found->second);
     }
 
-    ecs::TransformSystem::update(scene.registry);
+    scene.updateTransforms();
     scene.events.emit(SceneLoaded{&scene});
     return {};
 }

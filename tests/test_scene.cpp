@@ -10,7 +10,7 @@
 #include <sgl/scene/Scene.hpp>
 
 using namespace sgl;
-using namespace sgl::ecs;
+using namespace sgl::scene;
 using sgl::scene::Scene;
 
 namespace {
@@ -23,14 +23,21 @@ std::filesystem::path PrepareDirectory() {
     return directory;
 }
 
+std::vector<Entity> ChildrenOf(const Scene& scene, const Entity parent) {
+    std::vector<Entity> result;
+    parent.children([&](const flecs::entity child) { result.push_back(child); });
+    (void)scene;
+    return result;
+}
+
 }  // namespace
 
 TEST_CASE("Scene erzeugt, findet und zerstoert Entities", "[scene]") {
     Scene scene("Level1");
-    const Entity player = scene.createEntity("Player", "player");
-    const Entity enemy = scene.createEntity("Enemy", "enemy");
+    Entity player = scene.createEntity("Player", "player");
+    Entity enemy = scene.createEntity("Enemy", "enemy");
 
-    REQUIRE(scene.registry.aliveCount() == 2);
+    REQUIRE(scene.aliveCount() == 2);
     REQUIRE(scene.findByName("Player") == player);
     REQUIRE(scene.findByName("Missing") == kNullEntity);
 
@@ -39,59 +46,57 @@ TEST_CASE("Scene erzeugt, findet und zerstoert Entities", "[scene]") {
     REQUIRE(enemies[0] == enemy);
 
     scene.destroyEntity(player);
-    REQUIRE_FALSE(scene.registry.alive(player));
-    REQUIRE(scene.registry.aliveCount() == 1);
+    REQUIRE_FALSE(player.is_alive());
+    REQUIRE(scene.aliveCount() == 1);
 }
 
 TEST_CASE("Scene zerstoert Kinder mit dem Elternknoten", "[scene]") {
     Scene scene("Level1");
-    const Entity parent = scene.createEntity("Parent");
-    const Entity child = scene.createEntity("Child");
+    Entity parent = scene.createEntity("Parent");
+    Entity child = scene.createEntity("Child");
 
-    scene.registry.emplace<Transform>(parent);
-    scene.registry.emplace<Transform>(child);
-    scene.registry.get<Transform>(child).parent = parent;
-    scene.registry.get<Transform>(parent).children.push_back(child);
+    parent.ensure<Transform>();
+    child.ensure<Transform>();
+    child.child_of(parent);
 
     scene.destroyEntity(parent);
 
-    REQUIRE_FALSE(scene.registry.alive(parent));
-    REQUIRE_FALSE(scene.registry.alive(child));
-    REQUIRE(scene.registry.aliveCount() == 0);
+    REQUIRE_FALSE(parent.is_alive());
+    REQUIRE_FALSE(child.is_alive());
+    REQUIRE(scene.aliveCount() == 0);
 }
 
 TEST_CASE("Scene dupliziert Entities samt Kindern", "[scene]") {
     Scene scene("Level1");
-    const Entity parent = scene.createEntity("Parent", "group");
-    const Entity child = scene.createEntity("Child", "item");
+    Entity parent = scene.createEntity("Parent", "group");
+    Entity child = scene.createEntity("Child", "item");
 
-    scene.registry.emplace<Transform>(parent);
-    scene.registry.emplace<Transform>(child);
-    scene.registry.get<Transform>(parent).position = vec3(1.0f, 2.0f, 3.0f);
-    scene.registry.get<Transform>(child).position = vec3(0.0f, 1.0f, 0.0f);
-    scene.registry.get<Transform>(child).parent = parent;
-    scene.registry.get<Transform>(parent).children.push_back(child);
+    parent.ensure<Transform>();
+    child.ensure<Transform>();
+    parent.get_mut<Transform>().position = vec3(1.0f, 2.0f, 3.0f);
+    child.get_mut<Transform>().position = vec3(0.0f, 1.0f, 0.0f);
+    child.child_of(parent);
 
-    const Entity copy = scene.duplicate(parent);
+    Entity copy = scene.duplicate(parent);
     REQUIRE(copy != kNullEntity);
     REQUIRE(copy != parent);
-    REQUIRE(scene.registry.alive(copy));
-    REQUIRE(scene.registry.aliveCount() == 4);
+    REQUIRE(copy.is_alive());
+    REQUIRE(scene.aliveCount() == 4);
 
-    REQUIRE(scene.registry.get<Name>(copy).value == "Parent");
-    REQUIRE(scene.registry.get<Tag>(copy).value == "group");
-    REQUIRE(scene.registry.get<Transform>(copy).position == vec3(1.0f, 2.0f, 3.0f));
+    REQUIRE(std::string(copy.name().c_str()) == "Parent");
+    REQUIRE(copy.get<Tag>().value == "group");
+    REQUIRE(copy.get<Transform>().position == vec3(1.0f, 2.0f, 3.0f));
 
-    const Transform& copiedTransform = scene.registry.get<Transform>(copy);
-    REQUIRE(copiedTransform.children.size() == 1);
-    const Entity copiedChild = copiedTransform.children[0];
+    const std::vector<Entity> copiedChildren = ChildrenOf(scene, copy);
+    REQUIRE(copiedChildren.size() == 1);
+    Entity copiedChild = copiedChildren[0];
     REQUIRE(copiedChild != child);
-    REQUIRE(scene.registry.get<Transform>(copiedChild).parent == copy);
-    REQUIRE(scene.registry.get<Transform>(copiedChild).position == vec3(0.0f, 1.0f, 0.0f));
+    REQUIRE(copiedChild.parent() == copy);
+    REQUIRE(copiedChild.get<Transform>().position == vec3(0.0f, 1.0f, 0.0f));
 
     // Original bleibt unveraendert.
-    REQUIRE(scene.registry.get<Transform>(child).parent == parent);
-    REQUIRE(scene.registry.get<Transform>(parent).children.size() == 1);
+    REQUIRE(child.parent() == parent);
+    REQUIRE(ChildrenOf(scene, parent).size() == 1);
 }
 
 TEST_CASE("Scene JSON-Roundtrip erhaelt Hierarchie und Transforms", "[scene]") {
@@ -99,25 +104,24 @@ TEST_CASE("Scene JSON-Roundtrip erhaelt Hierarchie und Transforms", "[scene]") {
     const std::filesystem::path path = directory / "level.json";
 
     Scene scene("Level1");
-    const Entity parent = scene.createEntity("Player", "player");
-    const Entity child = scene.createEntity("Weapon", "item");
+    Entity parent = scene.createEntity("Player", "player");
+    Entity child = scene.createEntity("Weapon", "item");
 
-    scene.registry.emplace<Transform>(parent);
-    scene.registry.emplace<Transform>(child);
+    parent.ensure<Transform>();
+    child.ensure<Transform>();
 
-    Transform& parentTransform = scene.registry.get<Transform>(parent);
+    Transform& parentTransform = parent.get_mut<Transform>();
     parentTransform.position = vec3(1.0f, 2.0f, 3.0f);
     parentTransform.scale = vec3(2.0f);
 
-    Transform& childTransform = scene.registry.get<Transform>(child);
+    Transform& childTransform = child.get_mut<Transform>();
     childTransform.position = vec3(0.0f, 0.5f, -1.0f);
     childTransform.rotation =
         glm::angleAxis(glm::radians(90.0f), vec3(0.0f, 1.0f, 0.0f));
     childTransform.scale = vec3(0.5f);
-    childTransform.parent = parent;
-    parentTransform.children.push_back(child);
+    child.child_of(parent);
 
-    TransformSystem::update(scene.registry);
+    scene.updateTransforms();
 
     const auto saved = scene.saveToJson(path);
     REQUIRE(saved.has_value());
@@ -127,23 +131,23 @@ TEST_CASE("Scene JSON-Roundtrip erhaelt Hierarchie und Transforms", "[scene]") {
     const auto result = loaded.loadFromJson(path);
     REQUIRE(result.has_value());
     REQUIRE(loaded.name == "Level1");
-    REQUIRE(loaded.registry.aliveCount() == 2);
+    REQUIRE(loaded.aliveCount() == 2);
 
-    const Entity loadedParent = loaded.findByName("Player");
-    const Entity loadedChild = loaded.findByName("Weapon");
+    Entity loadedParent = loaded.findByName("Player");
+    Entity loadedChild = loaded.findByName("Weapon");
     REQUIRE(loadedParent != kNullEntity);
     REQUIRE(loadedChild != kNullEntity);
-    REQUIRE(loaded.registry.get<Tag>(loadedParent).value == "player");
+    REQUIRE(loadedParent.get<Tag>().value == "player");
 
-    const Transform& loadedParentTransform = loaded.registry.get<Transform>(loadedParent);
-    const Transform& loadedChildTransform = loaded.registry.get<Transform>(loadedChild);
+    const Transform& loadedParentTransform = loadedParent.get<Transform>();
+    const Transform& loadedChildTransform = loadedChild.get<Transform>();
     REQUIRE(loadedParentTransform.position == vec3(1.0f, 2.0f, 3.0f));
     REQUIRE(loadedParentTransform.scale == vec3(2.0f));
     REQUIRE(loadedChildTransform.position == vec3(0.0f, 0.5f, -1.0f));
     REQUIRE(loadedChildTransform.scale == vec3(0.5f));
-    REQUIRE(loadedChildTransform.parent == loadedParent);
-    REQUIRE(loadedParentTransform.children.size() == 1);
-    REQUIRE(loadedParentTransform.children[0] == loadedChild);
+    REQUIRE(loadedChild.parent() == loadedParent);
+    REQUIRE(ChildrenOf(loaded, loadedParent).size() == 1);
+    REQUIRE(ChildrenOf(loaded, loadedParent)[0] == loadedChild);
 
     const vec3 rotated = loadedChildTransform.rotation * vec3(0.0f, 0.0f, 1.0f);
     REQUIRE(rotated.x == Catch::Approx(1.0f).margin(1e-5));
@@ -173,21 +177,16 @@ TEST_CASE("Scene meldet fehlende und ungueltige Dateien", "[scene]") {
     std::filesystem::remove_all(directory);
 }
 
-TEST_CASE("Scene EntityBuilder verkettet Komponenten", "[scene][builder]") {
+TEST_CASE("Scene bietet flecs-Entity-Ketten", "[scene][flecs]") {
     Scene scene("Level");
-    const Entity entity = scene.entity("Player", "player")
-                              .add<Transform>(Transform{.position = vec3(1.0f, 2.0f, 3.0f)})
-                              .add<Name>(Name{"Player"})
-                              .get();
+    const Entity entity = scene.world.entity("Player")
+                              .set<Transform>(Transform{.position = vec3(1.0f, 2.0f, 3.0f)})
+                              .set<Tag>(Tag{"player"});
 
-    REQUIRE(scene.registry.alive(entity));
-    REQUIRE(scene.registry.get<Transform>(entity).position == vec3(1.0f, 2.0f, 3.0f));
-    REQUIRE(scene.registry.get<Name>(entity).value == "Player");
-    REQUIRE(scene.registry.get<Tag>(entity).value == "player");
-
-    // Implizite Konvertierung nach Entity.
-    const Entity converted = scene.entity("Other");
-    REQUIRE(scene.registry.alive(converted));
+    REQUIRE(entity.is_alive());
+    REQUIRE(entity.get<Transform>().position == vec3(1.0f, 2.0f, 3.0f));
+    REQUIRE(std::string(entity.name().c_str()) == "Player");
+    REQUIRE(entity.get<Tag>().value == "player");
 }
 
 TEST_CASE("Scene emittiert SceneLoaded nach dem JSON-Laden", "[scene][events]") {

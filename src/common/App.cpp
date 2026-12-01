@@ -7,7 +7,6 @@
 #include <sgl/Log.hpp>
 #include <sgl/engine/FrameGraph.hpp>
 #include <sgl/engine/InputMap.hpp>
-#include <sgl/engine/System.hpp>
 #include <sgl/scene/Scene.hpp>
 
 namespace sgl {
@@ -54,11 +53,10 @@ App::App(std::unique_ptr<Window> window, const Config& config) noexcept
     if (m_config.useScene) {
         try {
             m_scene = std::make_unique<scene::Scene>("Scene");
-            m_scheduler = std::make_unique<engine::SystemScheduler>();
             m_frameGraph = std::make_unique<engine::FrameGraph>();
             m_inputMap = std::make_unique<engine::InputMap>();
         } catch (...) {
-            SLOGE << "App: Scene/Scheduler konnte nicht angelegt werden";
+            SLOGE << "App: Scene konnte nicht angelegt werden";
             m_exitRequested = true;
         }
     }
@@ -113,8 +111,9 @@ void App::run(AppState& state) {
             while (fixedAccumulator >= fixedDelta &&
                    m_timing.fixedSteps < m_config.maxFixedStepsPerFrame) {
                 state.onFixedUpdate(*this, m_config.fixedDeltaSeconds);
-                if (m_scheduler && m_scene) {
-                    m_scheduler->fixedUpdate(*m_scene, m_config.fixedDeltaSeconds);
+                if (m_scene) {
+                    m_scene->world.run_pipeline(m_scene->fixedPipeline(),
+                                                m_config.fixedDeltaSeconds);
                 }
                 fixedAccumulator -= fixedDelta;
                 ++m_timing.fixedSteps;
@@ -131,14 +130,14 @@ void App::run(AppState& state) {
         }
 
         state.onUpdate(*this, delta);
-        if (m_scheduler && m_scene) {
-            m_scheduler->update(*m_scene, static_cast<f32>(delta));
+        if (m_scene) {
+            m_scene->world.progress(static_cast<f32>(delta));
         }
         if (m_exitRequested || m_window->isCloseRequested())
             break;
 
-        const bool sceneFrame = m_config.useScene && m_config.autoRender && m_scene &&
-                                m_scheduler && m_frameGraph;
+        const bool sceneFrame =
+            m_config.useScene && m_config.autoRender && m_scene && m_frameGraph;
         if (sceneFrame) {
             const ivec2 framebuffer = m_window->getFramebufferSize();
             m_frameGraph->setViewport(vec2(static_cast<f32>(framebuffer.x),
@@ -149,7 +148,7 @@ void App::run(AppState& state) {
         state.onRender(*this);
 
         if (sceneFrame) {
-            m_scheduler->render(*m_scene, *m_frameGraph);
+            m_scene->world.run_pipeline(m_scene->renderPipeline(), static_cast<f32>(delta));
             m_frameGraph->endFrame();
         }
         if (m_exitRequested || m_window->isCloseRequested())

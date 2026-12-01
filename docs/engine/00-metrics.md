@@ -2,8 +2,12 @@
 
 Stand: 2026-11-30
 
-- Öffentliche Header: `include/sgl/*.hpp` (inkl. `engine`/`ecs`/`scene` nach
-  Ausbau)
+> **Hinweis (2026-12):** Die ECS-/Registry-/Prefab-Metriken sind historisch.
+> Aktuell nutzt die Engine flecs v4.2; `include/sgl/ecs` existiert nicht mehr,
+> Scene-/Transform-/Prefab-Abschnitte sind überholt.
+
+- Öffentliche Header: `include/sgl/*.hpp` (inkl. `engine`/`scene`; flecs unter
+  `third_party/ecs`)
 - Renderer: `src/gl/Render2d.cpp`, `src/gl/Render3d.cpp`
 - Tests: 254 Testfälle / 9258 Assertions (Release, Stand nach API-Plan)
 - Builds: `build-cpp-final`, `build-asan`, `build-werror`, `build-shared`,

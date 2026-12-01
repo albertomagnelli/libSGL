@@ -131,7 +131,7 @@ private:
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(const int argc, char** argv) {
     u64 autoFrames = 0;
     if (argc == 3 && std::strcmp(argv[1], "--frames") == 0) {
         autoFrames = std::strtoull(argv[2], nullptr, 10);
