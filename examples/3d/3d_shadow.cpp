@@ -106,7 +106,7 @@ auto main(int argc, char** argv) -> i32 {
     settings.shadowLight.direction = vec3(0.5f, -1.0f, 0.3f);
     settings.shadowLight.color = vec3(1.0f, 0.98f, 0.95f);
     settings.shadowLight.intensity = 2.4f;
-    settings.shadows.depthBias = 0.0025f;
+    settings.shadows.depthBias = 0.05f;
     settings.shadows.normalBias = 0.03f;
     settings.shadows.pcfKernel = 5;
     settings.lightCount = 0;

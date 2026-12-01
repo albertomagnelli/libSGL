@@ -666,7 +666,7 @@ TEST_CASE("Render3d rendert mehrere Batches in einem Frame", "[gl][render3d]") {
     settings.bindlessTextures = false;
     settings.clearColor = Color{0, 0, 0, 255};
     settings.shadows.pcfKernel = 3;
-    settings.shadows.depthBias = 0.0025f;
+    settings.shadows.depthBias = 0.05f;
     settings.shadows.normalBias = 0.03f;
 
     const auto render = [&](const ShadowMode mode) {
@@ -709,6 +709,36 @@ TEST_CASE("Render3d rendert mehrere Batches in einem Frame", "[gl][render3d]") {
     const i32 darkened = darkenedPixels(without, with);
     INFO("Verdunkelte Pixel: " << darkened);
     REQUIRE(darkened > 200);
+
+    // Der Schatten muss am Wuerfel anliegen. Ein zu grosser, auf den ganzen
+    // maxDistance-Kegel bezogener Tiefen-Bias schiebt den Schatten von der
+    // Basis weg (Peter-Panning). Das Licht kommt aus (3,-2.5,0), der Schatten
+    // faellt also nach +X; (1.05, 0, 0) liegt knapp neben der Wuerfelbasis.
+    const mat4 viewProjection =
+        settings.camera.projectionMatrix(1.0f) * settings.camera.viewMatrix();
+    const vec4 clip = viewProjection * vec4(1.05f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(clip.w > 0.0f);
+    const vec2 ndc(clip.x / clip.w, clip.y / clip.w);
+    const i32 contactX = static_cast<i32>((ndc.x * 0.5f + 0.5f) * static_cast<f32>(size - 1));
+    const i32 contactY = static_cast<i32>((ndc.y * 0.5f + 0.5f) * static_cast<f32>(size - 1));
+
+    i32 contactPixels = 0;
+    i32 contactDarkened = 0;
+    for (i32 dy = -4; dy <= 4; ++dy) {
+        for (i32 dx = -4; dx <= 4; ++dx) {
+            const i32 px = contactX + dx;
+            const i32 py = contactY + dy;
+            if (px < 0 || py < 0 || px >= size || py >= size) continue;
+            ++contactPixels;
+            if (luminance(without, px, py) - luminance(with, px, py) > 40) {
+                ++contactDarkened;
+            }
+        }
+    }
+    INFO("Kontaktschatten: " << contactDarkened << " von " << contactPixels
+                             << " Pixeln um (" << contactX << ", " << contactY << ")");
+    REQUIRE(contactPixels > 40);
+    REQUIRE(contactDarkened > contactPixels / 2);
 
     // Shadow-Strength 0 blendet die Schatten komplett aus (Sonnenuntergang).
     settings.shadows.strength = 0.0f;
@@ -1150,7 +1180,7 @@ TEST_CASE("Render3d einfache Boden-Cube-Schatten-Szene", "[gl][render3d]") {
     settings.shadows.mode = ShadowMode::None;
     settings.shadowLight.direction = vec3(0.5f, -1.0f, 0.3f);
     settings.shadowLight.intensity = 2.4f;
-    settings.shadows.depthBias = 0.0025f;
+    settings.shadows.depthBias = 0.05f;
     settings.shadows.normalBias = 0.03f;
     settings.shadows.pcfKernel = 5;
     settings.lightCount = 0;

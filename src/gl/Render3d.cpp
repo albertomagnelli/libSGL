@@ -471,8 +471,15 @@ uniform sampler2DShadow uShadowMap1;
 uniform sampler2DShadow uShadowMap2;
 uniform mat4  uShadowMatrices[3];
 uniform vec4  uShadowSplits;  // x,y,z = Split-Distanzen, w = Kaskaden
-uniform vec4  uShadowParams;  // x = Depth-Bias, y = Normal-Bias, z = PCF, w = Radius
+uniform vec4  uShadowParams;  // y = Normal-Bias, z = PCF, w = Radius
+uniform vec4  uShadowBias;    // x,y,z = normierter Depth-Bias je Kaskade
 uniform float uShadowStrength;
+
+float ShadowDepthBias(const int cascade) {
+    if (cascade == 0) return uShadowBias.x;
+    if (cascade == 1) return uShadowBias.y;
+    return uShadowBias.z;
+}
 
 float Pcf(sampler2DShadow map, const vec3 coordinate, const vec2 texel) {
     const int radius = int(uShadowParams.w);
@@ -506,7 +513,7 @@ float ShadowFactor(const vec3 worldPosition, const vec3 normal) {
         return 1.0;
     }
 
-    const float depth = coordinate.z - uShadowParams.x;
+    const float depth = coordinate.z - ShadowDepthBias(cascade);
     const vec3 sampleCoordinate = vec3(coordinate.xy, depth);
 
     if (cascade == 0) return Pcf(uShadowMap0, sampleCoordinate, 1.0 / vec2(textureSize(uShadowMap0, 0)));
@@ -1919,6 +1926,7 @@ struct ShadowUniforms {
     std::array<mat4, 3> matrices{};
     vec4 splits{0.0f};
     vec4 params{0.0f};
+    vec4 depthBias{0.0f};  // normiert je Kaskade
     f32  strength{1.0f};
     u32  count{0};
 };
@@ -2081,6 +2089,7 @@ void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
     shader.setUniform("uShadowMatrices", shadow.matrices.data(), 3);
     shader.setUniform("uShadowSplits", shadow.splits);
     shader.setUniform("uShadowParams", shadow.params);
+    shader.setUniform("uShadowBias", shadow.depthBias);
     shader.setUniform("uShadowStrength", shadow.strength);
     shader.setUniform("uShadowMap0", 6);
     shader.setUniform("uShadowMap1", 7);
@@ -2117,15 +2126,42 @@ void BindPointShadowMaps(Render3dDevice& device) {
     }
 }
 
+// Groesste Tiefe entlang der Blickrichtung, in der noch Geometrie liegt.
+// Damit fittet der Schatten nur den sichtbaren Szenenausschnitt statt des
+// kompletten maxDistance-Kegels: Eine 20-Einheiten-Szene bekommt so rund
+// fuenfmal feinere Shadow-Map-Texel als mit dem 100-Einheiten-Default.
+f32 ShadowSceneDepth(const FrameData& frame, const mat4& view) {
+    f32 depth = 0.0f;
+    for (std::size_t i = 0; i < frame.instanceMatrices.size(); ++i) {
+        const u32 command = frame.instanceCommands[i];
+        if (command >= frame.boundsMin.size() || command >= frame.boundsMax.size()) continue;
+
+        const Aabb bounds = Aabb::Transform(
+            Aabb{vec3(frame.boundsMin[command]), vec3(frame.boundsMax[command])},
+            frame.instanceMatrices[i]);
+        for (const vec3& corner : bounds.corners()) {
+            depth = std::max(depth, -(view * vec4(corner, 1.0f)).z);
+        }
+    }
+    return depth;
+}
+
 void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
-                           const mat4& projection, const f32 aspect, ShadowUniforms& shadow) {
+                           const mat4& projection, const f32 aspect, const f32 sceneDepth,
+                           ShadowUniforms& shadow) {
     (void)projection;
     const u32 count = settings.shadows.mode == ShadowMode::Cascaded ? 3u : 1u;
     shadow.count = count;
 
     const f32 nearPlane = std::max(settings.camera.nearPlane, 0.01f);
+    const f32 requestedFar =
+        std::max(nearPlane + 1.0f,
+                 std::min(settings.camera.farPlane,
+                          nearPlane + std::max(settings.shadows.maxDistance, 1.0f)));
+    // Nur so weit fitten, wie tatsaechlich Geometrie liegt. Der Rand deckt
+    // Caster knapp hinter dem letzten Empfaenger ab.
     const f32 farPlane =
-        std::min(settings.camera.farPlane, nearPlane + std::max(settings.shadows.maxDistance, 1.0f));
+        std::clamp(sceneDepth * 1.05f + 0.25f, nearPlane + 1.0f, requestedFar);
 
     std::array<f32, 3> splits{farPlane, farPlane, farPlane};
     if (count == 3) {
@@ -2175,34 +2211,58 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
         for (const vec3& corner : corners) center += corner;
         center /= 8.0f;
 
+        // Kugelradius um den Frustum-Mittelpunkt fuer den Tiefenbereich. Er
+        // deckt auch Caster ab, die oben aus dem Kamera-Frustum ragen.
         f32 radius = 0.0f;
         for (const vec3& corner : corners) radius = std::max(radius, glm::length(corner - center));
 
-        // Kantenlaenge auf ein festes Raster runden, damit die Texelgroesse nur
-        // in diskreten Schritten wechselt (z. B. beim Zoom).
-        const f32 halfExtent = std::max(std::ceil(std::max(radius, 0.5f) * 4.0f) / 4.0f, 0.5f);
+        // Lichtraum-AABB der Frustum-Ecken: seitlich deutlich enger als die
+        // Kugel und damit mehr effektive Aufloesung bei gleicher Map-Groesse.
+        vec3 lightMin = vec3(lightRotation * vec4(corners[0], 1.0f));
+        vec3 lightMax = lightMin;
+        for (const vec3& corner : corners) {
+            const vec3 point(lightRotation * vec4(corner, 1.0f));
+            lightMin = glm::min(lightMin, point);
+            lightMax = glm::max(lightMax, point);
+        }
 
         const i32 resolution = static_cast<i32>(
             count == 3 ? settings.shadows.cascadeResolutions[cascade]
                        : settings.shadows.simpleResolution);
-        const f32 texel = (2.0f * halfExtent) / static_cast<f32>(std::max(resolution, 1));
+        const f32 resolutionScale = static_cast<f32>(std::max(resolution, 1));
+
+        // Quadratische Box mit etwas Rand (Off-Screen-Caster) und auf ein
+        // festes Raster gerundeter Kantenlaenge, damit die Texelgroesse nur in
+        // diskreten Schritten wechselt (z. B. beim Zoom).
+        f32 halfExtent = std::max(lightMax.x - lightMin.x, lightMax.y - lightMin.y) * 0.5f;
+        halfExtent = std::max(halfExtent * 1.05f, 0.5f);
+        halfExtent = std::ceil(halfExtent * 4.0f) / 4.0f;
+        const f32 texel = (2.0f * halfExtent) / resolutionScale;
 
         // Ortho-Zentrum in Lichtkoordinaten auf ganze Texel snappen.
-        vec3 centerLight = vec3(lightRotation * vec4(center, 1.0f));
+        vec2 centerLight = (vec2(lightMin) + vec2(lightMax)) * 0.5f;
         centerLight.x = std::floor(centerLight.x / texel) * texel;
         centerLight.y = std::floor(centerLight.y / texel) * texel;
 
         // Kugelbasierter Tiefenbereich: rotationsinvariant und damit frei von
         // springender Tiefenquantisierung.
-        const f32 depthMargin = halfExtent * 0.1f + 0.5f;
-        const f32 zNear = -(centerLight.z + halfExtent + depthMargin);
-        const f32 zFar = -(centerLight.z - halfExtent - depthMargin);
+        const vec3 centerLight3d(lightRotation * vec4(center, 1.0f));
+        const f32 depthMargin = radius * 0.1f + 0.5f;
+        const f32 zNear = -(centerLight3d.z + radius + depthMargin);
+        const f32 zFar = -(centerLight3d.z - radius - depthMargin);
 
         const mat4 lightProjection =
             glm::ortho(centerLight.x - halfExtent, centerLight.x + halfExtent,
                        centerLight.y - halfExtent, centerLight.y + halfExtent, zNear, zFar);
 
         shadow.matrices[cascade] = lightProjection * lightRotation;
+
+        // Der Bias ist in Welt-Einheiten angegeben und muss pro Kaskade auf
+        // den jeweiligen normierten Tiefenbereich umgerechnet werden.
+        const f32 depthRange = std::max(zFar - zNear, 1e-4f);
+        shadow.depthBias[cascade] =
+            std::max(settings.shadows.depthBias, 0.0f) / depthRange;
+
         previousSplit = splits[cascade];
     }
 
@@ -2213,7 +2273,7 @@ void ComputeShadowMatrices(const Render3dSettings& settings, const mat4& view,
         settings.shadows.pcf
             ? static_cast<f32>(std::max<u32>(settings.shadows.pcfKernel / 2u, 1u))
             : 0.0f;
-    shadow.params = vec4(settings.shadows.depthBias, settings.shadows.normalBias,
+    shadow.params = vec4(0.0f, settings.shadows.normalBias,
                          settings.shadows.pcf ? 1.0f : 0.0f, pcfRadius);
     shadow.strength = std::clamp(settings.shadows.strength, 0.0f, 1.0f);
 }
@@ -2704,7 +2764,8 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
 
     ShadowUniforms shadow;
     if (settings.shadows.mode != ShadowMode::None) {
-        ComputeShadowMatrices(settings, view, projection, aspect, shadow);
+        const f32 sceneDepth = ShadowSceneDepth(frame, view);
+        ComputeShadowMatrices(settings, view, projection, aspect, sceneDepth, shadow);
         for (u32 i = 0; i < shadow.count; ++i) {
             const i32 resolution = shadow.count == 1
                                        ? static_cast<i32>(settings.shadows.simpleResolution)

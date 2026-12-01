@@ -94,9 +94,15 @@ struct ShadowSettings {
     ShadowMode         mode{ShadowMode::Simple};
     u32                simpleResolution{2048};
     std::array<u32, 3> cascadeResolutions{4096, 2048, 1024};
+    // Obergrenze fuer die Schatten-Zeichenweite. Der genutzte Frustum wird
+    // pro Frame auf die sichtbare Geometrie gefittet und ist meist kleiner.
     f32                maxDistance{100.0f};
     f32                splitLambda{0.5f};
-    f32                depthBias{0.0035f};
+    // Konstanter Tiefen-Bias entlang der Lichtrichtung in Welt-Einheiten.
+    // Intern wird er pro Kaskade in den normierten Tiefenbereich der
+    // Shadow-Map umgerechnet, damit die Qualitaet unabhaengig von der
+    // Groesse des gefitteten Frustums bleibt.
+    f32                depthBias{0.05f};
     f32                normalBias{0.05f};
     // 1 = voller Schatten, 0 = Schatten komplett ausgeblendet.
     f32                strength{1.0f};
