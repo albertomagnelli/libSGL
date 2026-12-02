@@ -7,7 +7,7 @@
 namespace sgl {
 namespace {
 
-constexpr f32 kEpsilon = 1e-6f;
+constexpr auto kEpsilon = 1e-6f;
 
 // Rechenfarbe mit 0..1 je Kanal; Color selbst speichert 8 Bit.
 struct Rgba {
@@ -19,7 +19,7 @@ struct Rgba {
 
 Rgba FromColor(const Color& color) {
     const vec4 channels = color.toVec4();
-    return {channels.r, channels.g, channels.b, channels.a};
+    return {.r = channels.r, .g = channels.g, .b = channels.b, .a = channels.a};
 }
 
 u8 ToByte(const f32 value) {
@@ -28,7 +28,7 @@ u8 ToByte(const f32 value) {
 }
 
 Color ToColor(const Rgba& rgba) {
-    return Color(ToByte(rgba.r), ToByte(rgba.g), ToByte(rgba.b), ToByte(rgba.a));
+    return {ToByte(rgba.r), ToByte(rgba.g), ToByte(rgba.b), ToByte(rgba.a)};
 }
 
 // Farbton auf 0..360 normalisieren; NaN/Inf werden zu 0.
@@ -43,7 +43,7 @@ f32 WrapHue(const f32 hue) {
     return result;
 }
 
-i32 HexDigit(char character, const std::string_view text) {
+i32 HexDigit(const char character, const std::string_view text) {
     if (character >= '0' && character <= '9') {
         return character - '0';
     }
@@ -160,10 +160,10 @@ Color FromHwb(const Hwb& hwb, const u8 alpha) {
         const f32 gray = white / sum;
         return ToColor({gray, gray, gray, static_cast<f32>(alpha) / 255.0f});
     }
-    const Rgba pure = FromColor(FromHsv({hwb.h, 1.0f, 1.0f}, 255));
+    const Rgba pure = FromColor(FromHsv({.h = hwb.h, .s = 1.0f, .v = 1.0f}, 255));
     const f32 factor = 1.0f - sum;
-    return ToColor({pure.r * factor + white, pure.g * factor + white, pure.b * factor + white,
-                    static_cast<f32>(alpha) / 255.0f});
+    return ToColor({.r = pure.r * factor + white, .g = pure.g * factor + white, .b = pure.b * factor + white,
+                    .a = static_cast<f32>(alpha) / 255.0f});
 }
 
 Color FromCmyk(const Cmyk& cmyk, const u8 alpha) {
@@ -189,25 +189,25 @@ Color FromHex(const std::string_view hex) {
         const auto nibble = [&text](std::size_t index) {
             return static_cast<u8>(HexDigit(text[index], text) * 17);
         };
-        return Color(nibble(0), nibble(1), nibble(2), text.size() == 4 ? nibble(3) : 255);
+        return {nibble(0), nibble(1), nibble(2), static_cast<u8>(text.size() == 4 ? nibble(3) : 255)};
     }
-    return Color(static_cast<u8>(HexPair(text, 0)), static_cast<u8>(HexPair(text, 2)),
+    return {static_cast<u8>(HexPair(text, 0)), static_cast<u8>(HexPair(text, 2)),
                  static_cast<u8>(HexPair(text, 4)),
-                 static_cast<u8>(text.size() == 8 ? HexPair(text, 6) : 255));
+                 static_cast<u8>(text.size() == 8 ? HexPair(text, 6) : 255)};
 }
 
 Color FromGray(const f32 value, const u8 alpha) {
     const u8 gray = ToByte(value);
-    return Color(gray, gray, gray, alpha);
+    return {gray, gray, gray, alpha};
 }
 
 Color FromGray8(const u8 value) {
-    return Color(value, value, value, 255);
+    return {value, value, value, 255};
 }
 
 Color FromPackedRgba(const u32 packed) {
-    return Color(static_cast<u8>((packed >> 24) & 0xFFu), static_cast<u8>((packed >> 16) & 0xFFu),
-                 static_cast<u8>((packed >> 8) & 0xFFu), static_cast<u8>(packed & 0xFFu));
+    return {static_cast<u8>((packed >> 24) & 0xFFu), static_cast<u8>((packed >> 16) & 0xFFu),
+                 static_cast<u8>((packed >> 8) & 0xFFu), static_cast<u8>(packed & 0xFFu)};
 }
 
 Color FromVec4(const vec4& rgba) {
@@ -215,8 +215,8 @@ Color FromVec4(const vec4& rgba) {
 }
 
 Color FromLinear(const vec3& linear, const u8 alpha) {
-    return ToColor({ToSrgbChannel(linear.r), ToSrgbChannel(linear.g), ToSrgbChannel(linear.b),
-                    static_cast<f32>(alpha) / 255.0f});
+    return ToColor({.r = ToSrgbChannel(linear.r), .g = ToSrgbChannel(linear.g), .b = ToSrgbChannel(linear.b),
+                    .a = static_cast<f32>(alpha) / 255.0f});
 }
 
 // ─── Ausgeben ───────────────────────────────────────────────────────────────
@@ -233,7 +233,7 @@ Hsv ToHsv(const Color& color) {
     if (delta <= kEpsilon) {
         return hsv;
     }
-    f32 hue = 0.0f;
+    f32 hue;
     if (maximum == rgba.r) {
         hue = 60.0f * std::fmod((rgba.g - rgba.b) / delta, 6.0f);
     } else if (maximum == rgba.g) {
@@ -325,18 +325,18 @@ u8 Luminance8(const Color& color) {
 // ─── Ableitungen ────────────────────────────────────────────────────────────
 
 Color WithAlpha(const Color& color, const u8 alpha) {
-    return Color(color.r, color.g, color.b, alpha);
+    return {color.r, color.g, color.b, alpha};
 }
 
 Color Mix(const Color& from, const Color& to, const f32 t) {
     const f32 amount = std::clamp(t, 0.0f, 1.0f);
-    const auto blend = [amount](u8 first, u8 second) {
+    const auto blend = [amount](const u8 first, const u8 second) {
         const f32 value =
             static_cast<f32>(first) + (static_cast<f32>(second) - static_cast<f32>(first)) * amount;
         return static_cast<u8>(std::lround(std::clamp(value, 0.0f, 255.0f)));
     };
-    return Color(blend(from.r, to.r), blend(from.g, to.g), blend(from.b, to.b),
-                 blend(from.a, to.a));
+    return {blend(from.r, to.r), blend(from.g, to.g), blend(from.b, to.b),
+                 blend(from.a, to.a)};
 }
 
 Color Lighten(const Color& color, const f32 amount) {
@@ -366,33 +366,33 @@ Color RotateHue(const Color& color, const f32 degrees) {
 }
 
 Color Invert(const Color& color) {
-    return Color(static_cast<u8>(255 - color.r), static_cast<u8>(255 - color.g),
-                 static_cast<u8>(255 - color.b), color.a);
+    return {static_cast<u8>(255 - color.r), static_cast<u8>(255 - color.g),
+                 static_cast<u8>(255 - color.b), color.a};
 }
 
 Color ToGrayscale(const Color& color) {
     const u8 gray = Luminance8(color);
-    return Color(gray, gray, gray, color.a);
+    return {gray, gray, gray, color.a};
 }
 
 Color Premultiply(const Color& color) {
     const f32 alpha = static_cast<f32>(color.a) / 255.0f;
-    const auto scaled = [alpha](u8 channel) {
+    const auto scaled = [alpha](const u8 channel) {
         return static_cast<u8>(std::lround(static_cast<f32>(channel) * alpha));
     };
-    return Color(scaled(color.r), scaled(color.g), scaled(color.b), color.a);
+    return {scaled(color.r), scaled(color.g), scaled(color.b), color.a};
 }
 
 Color Unpremultiply(const Color& color) {
     if (color.a == 0) {
-        return Color(0, 0, 0, 0);
+        return {0, 0, 0, 0};
     }
     const f32 scale = 255.0f / static_cast<f32>(color.a);
-    const auto restore = [scale](u8 channel) {
+    const auto restore = [scale](const u8 channel) {
         return static_cast<u8>(
             std::lround(std::clamp(static_cast<f32>(channel) * scale, 0.0f, 255.0f)));
     };
-    return Color(restore(color.r), restore(color.g), restore(color.b), color.a);
+    return {restore(color.r), restore(color.g), restore(color.b), color.a};
 }
 
 // ─── Zustand ────────────────────────────────────────────────────────────────
@@ -410,7 +410,7 @@ bool IsGray(const Color& color) {
 }
 
 bool IsNearlyEqual(const Color& first, const Color& second, const u8 tolerance) {
-    const auto within = [tolerance](u8 left, u8 right) {
+    const auto within = [tolerance](const u8 left, const u8 right) {
         return std::abs(static_cast<i32>(left) - static_cast<i32>(right)) <=
                static_cast<i32>(tolerance);
     };

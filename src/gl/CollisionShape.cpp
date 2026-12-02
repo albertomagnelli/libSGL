@@ -23,21 +23,20 @@ namespace {
     const f32 c = std::cos(radians);
     const f32 s = std::sin(radians);
 
-    return vec2((value.x * c) + (value.y * s), (-value.x * s) + (value.y * c));
+    return {(value.x * c) + (value.y * s), (-value.x * s) + (value.y * c)};
   }
 
   // Trennachsentest fuer zwei Rechtecke (Ecken in der Welt)
   bool BoxesOverlap(const vec2 a[4], const vec2 b[4]) {
     for (const vec2 *box : {a, b}) {
       // Achsen des jeweiligen Rechtecks
-      const vec2 edges[2] = {box[1] - box[0], box[3] - box[0]};
 
-      for (const vec2 &edge : edges) {
+        for (const vec2 edges[2] = {box[1] - box[0], box[3] - box[0]}; const vec2 &edge : edges) {
         const vec2 axis = glm::normalize(vec2(-edge.y, edge.x));
 
         f32 minA = glm::dot(axis, a[0]);
         f32 maxA = minA;
-        for (i32 i = 1; i < 4; ++i) {
+        for (auto i = 1; i < 4; ++i) {
           const f32 projection = glm::dot(axis, a[i]);
           minA = std::min(minA, projection);
           maxA = std::max(maxA, projection);
@@ -45,7 +44,7 @@ namespace {
 
         f32 minB = glm::dot(axis, b[0]);
         f32 maxB = minB;
-        for (i32 i = 1; i < 4; ++i) {
+        for (auto i = 1; i < 4; ++i) {
           const f32 projection = glm::dot(axis, b[i]);
           minB = std::min(minB, projection);
           maxB = std::max(maxB, projection);
@@ -70,7 +69,7 @@ CollisionShape::LocalFrame::LocalFrame(const vec2 &position, const f32 rotationD
 vec2 CollisionShape::LocalFrame::toLocal(const vec2 &world) const {
   const vec2 delta = world - m_position;
 
-  return vec2((delta.x * m_cos) - (delta.y * m_sin), (delta.x * m_sin) + (delta.y * m_cos));
+  return {(delta.x * m_cos) - (delta.y * m_sin), (delta.x * m_sin) + (delta.y * m_cos)};
 }
 
 vec2 CollisionShape::LocalFrame::toWorld(const vec2 &local) const {
@@ -168,7 +167,7 @@ CollisionShape CollisionShape::FromImage(const Image &image, const u8 threshold,
     for (i32 row = 0; row < height; ++row) {
       const u8 *source = pixels + (static_cast<std::size_t>(y + row) * image.getWidth() + x);
 
-      std::copy_n(source, static_cast<std::size_t>(width), mask.begin() + (static_cast<std::size_t>(row) * width));
+      std::copy_n(source, static_cast<std::size_t>(width), mask.begin() + ((row) * width));
     }
   }
 
@@ -270,7 +269,7 @@ bool CollisionShape::hasSolidPixelIn(const CollisionShape &otherShape, const Loc
   vec2 minLocal = frame.toLocal(otherCorners[0]);
   vec2 maxLocal = minLocal;
 
-  for (i32 i = 1; i < 4; ++i) {
+  for (auto i = 1; i < 4; ++i) {
     const vec2 corner = frame.toLocal(otherCorners[i]);
 
     minLocal = glm::min(minLocal, corner);
@@ -291,9 +290,8 @@ bool CollisionShape::hasSolidPixelIn(const CollisionShape &otherShape, const Loc
 
       // Pixelmittelpunkt in lokalen Koordinaten (Ursprung = Pivot) -> Welt
       const vec2 local(static_cast<f32>(x) + 0.5f - m_pivot.x, static_cast<f32>(y) + 0.5f - m_pivot.y);
-      const vec2 world = frame.toWorld(local);
 
-      if (otherShape.containsWorldPoint(world, otherFrame)) return true;
+      if (const vec2 world = frame.toWorld(local); otherShape.containsWorldPoint(world, otherFrame)) return true;
     }
   }
 
@@ -305,9 +303,9 @@ bool CollisionShape::overlaps(const CollisionShape &other, const vec2 &position,
   if (!isValid() || !other.isValid()) return false;
 
   // 1. Umkreis: billige Abweisung
-  const f32 distance = glm::length(otherPosition - position);
 
-  if (distance > (getBoundingRadius() + other.getBoundingRadius())) return false;
+  if (const f32 distance = glm::length(otherPosition - position);
+      distance > (getBoundingRadius() + other.getBoundingRadius())) return false;
 
   // 2. gedrehte Bounding Boxes (Drehungen einmal vorberechnen)
   const LocalFrame frame(position, rotationDegrees);

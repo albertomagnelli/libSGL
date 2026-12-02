@@ -48,11 +48,11 @@ f32 AudioMixer::getEffectiveVolume(const AudioBus bus) const noexcept {
     return master * getVolume(bus);
 }
 
-void AudioMixer::apply(Sound& sound, const AudioBus bus, const f32 baseVolume) const {
+void AudioMixer::apply(const Sound& sound, const AudioBus bus, const f32 baseVolume) const {
     sound.setVolume(std::clamp(baseVolume * getEffectiveVolume(bus), 0.0f, 1.0f));
 }
 
-void AudioMixer::apply(Music& music, const AudioBus bus, const f32 baseVolume) const {
+void AudioMixer::apply(const Music& music, const AudioBus bus, const f32 baseVolume) const {
     music.setVolume(std::clamp(baseVolume * getEffectiveVolume(bus), 0.0f, 1.0f));
 }
 
@@ -85,7 +85,7 @@ bool AudioMixer::loadFromFile(const std::filesystem::path& file) {
             continue;
         }
         std::string key = line.substr(0, separator);
-        std::transform(key.begin(), key.end(), key.begin(),
+        std::ranges::transform(key, key.begin(),
                        [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const std::string value = line.substr(separator + 1);
         f32 parsed = 1.0f;
@@ -292,10 +292,10 @@ void SoundPool::setCapacity(const u32 capacity) {
 }
 
 bool SoundPool::play(Sound& sound, const u32 priority) {
-    for (Voice& voice : m_voices) {
-        if (voice.sound == &sound) {
-            voice.priority = priority;
-            voice.sequence = ++m_sequence;
+    for (auto& [actualSound, actualPriority, sequence] : m_voices) {
+        if (actualSound == &sound) {
+            actualPriority = priority;
+            sequence = ++m_sequence;
             sound.play();
             return true;
         }
@@ -305,7 +305,7 @@ bool SoundPool::play(Sound& sound, const u32 priority) {
         return false;
     }
 
-    Voice voice{&sound, priority, ++m_sequence};
+    const Voice voice{.sound = &sound, .priority = priority, .sequence = ++m_sequence};
     if (m_voices.size() < m_capacity) {
         m_voices.push_back(voice);
         sound.play();
@@ -315,8 +315,8 @@ bool SoundPool::play(Sound& sound, const u32 priority) {
     std::size_t victim = 0;
     for (std::size_t i = 1; i < m_voices.size(); ++i) {
         const Voice& candidate = m_voices[i];
-        const Voice& current = m_voices[victim];
-        if (candidate.priority < current.priority ||
+        if (const Voice& current = m_voices[victim];
+            candidate.priority < current.priority ||
             (candidate.priority == current.priority && candidate.sequence < current.sequence)) {
             victim = i;
         }
@@ -335,15 +335,13 @@ bool SoundPool::play(Sound& sound, const u32 priority) {
 }
 
 void SoundPool::update() {
-    m_voices.erase(std::remove_if(m_voices.begin(), m_voices.end(),
-                                  [](const Voice& voice) {
-                                      return voice.sound == nullptr || !voice.sound->isPlaying();
-                                  }),
-                   m_voices.end());
+    std::erase_if(m_voices, [](const Voice& voice) {
+        return voice.sound == nullptr || !voice.sound->isPlaying();
+    });
 }
 
 void SoundPool::stopAll() {
-    for (Voice& voice : m_voices) {
+    for (const Voice& voice : m_voices) {
         if (voice.sound != nullptr) {
             voice.sound->stop();
         }
@@ -410,7 +408,7 @@ SpatialMix ComputeSpatialMix(const AudioListener& listener, const AudioEmitter& 
     return mix;
 }
 
-void ApplySpatialMix(Sound& sound, const SpatialMix& mix) {
+void ApplySpatialMix(const Sound& sound, const SpatialMix& mix) {
     sound.setVolume(std::clamp(mix.volume, 0.0f, 1.0f));
     sound.setPan(std::clamp(mix.pan, -1.0f, 1.0f));
     sound.setPitch(std::clamp(mix.pitch, 0.5f, 2.0f));

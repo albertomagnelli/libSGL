@@ -45,8 +45,8 @@ public:
     [[nodiscard]] f32 getEffectiveVolume(AudioBus bus) const noexcept;
 
     // Setzt die absolute Lautstärke aus baseVolume * effektiver Bus-Lautstärke.
-    void apply(Sound& sound, AudioBus bus, f32 baseVolume = 1.0f) const;
-    void apply(Music& music, AudioBus bus, f32 baseVolume = 1.0f) const;
+    void apply(const Sound& sound, AudioBus bus, f32 baseVolume = 1.0f) const;
+    void apply(const Music& music, AudioBus bus, f32 baseVolume = 1.0f) const;
 
     void reset() noexcept;
 
@@ -166,6 +166,6 @@ struct SpatialMix {
 [[nodiscard]] SpatialMix ComputeSpatialMix(const AudioListener& listener,
                                            const AudioEmitter& emitter,
                                            const SpatialAudioSettings& settings = {});
-void ApplySpatialMix(Sound& sound, const SpatialMix& mix);
+void ApplySpatialMix(const Sound& sound, const SpatialMix& mix);
 
 } // namespace sgl
