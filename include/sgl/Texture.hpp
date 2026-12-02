@@ -175,8 +175,8 @@ public:
     // Ersetzt die Ebene 0; Format und Maße dürfen sich ändern.
     void upload(const Image& image);
     // Schreibt einen Teilbereich (Bildkoordinaten, Pixel zählen).
-    void updateRegion(const Rectangle& region, const Image& image);
-    void generateMipmaps();
+    void updateRegion(const Rectangle& region, const Image& image) const;
+    void generateMipmaps() const;
 
     // ── Parameter ändern ────────────────────────────────────────────────────
     void setWrap(TextureWrap s, TextureWrap t);
@@ -203,7 +203,7 @@ public:
     [[nodiscard]] bool isResident() const;
 
 private:
-    void applyParameters();
+    void applyParameters() const;
     void release() noexcept;
 
     GLuint m_id{0};
@@ -282,8 +282,8 @@ public:
 
     // ── Daten ────────────────────────────────────────────────────────────────
     // Ersetzt ein Gesicht (Maße und Format müssen passen).
-    void uploadFace(CubeFace face, const Image& image);
-    void generateMipmaps();
+    void uploadFace(CubeFace face, const Image& image) const;
+    void generateMipmaps() const;
     void setWrap(TextureWrap s, TextureWrap t, TextureWrap r);
     void setFilter(TextureFilter minFilter, TextureFilter magFilter, MipmapMode mipmaps);
     void setAnisotropy(f32 maxAnisotropy);
@@ -301,7 +301,7 @@ public:
     [[nodiscard]] bool isResident() const;
 
 private:
-    void applyParameters();
+    void applyParameters() const;
     void release() noexcept;
 
     GLuint m_id{0};

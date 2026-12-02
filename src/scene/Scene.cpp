@@ -15,7 +15,7 @@
 namespace sgl::scene {
 namespace {
 
-std::string EscapeJson(std::string_view text) {
+std::string EscapeJson(const std::string_view text) {
     std::string escaped;
     escaped.reserve(text.size());
     for (const char ch : text) {
@@ -136,9 +136,9 @@ Scene::Scene(std::string sceneName) : name(std::move(sceneName)) {
 
 Scene::~Scene() = default;
 
-Entity Scene::createEntity(std::string entityName, std::string tag) {
+Entity Scene::createEntity(const std::string& entityName, std::string tag) {
     const Entity entity = world.entity().set<SceneEntity>(SceneEntity{m_nextOrder++});
-    if (!entityName.empty()) entity.set_name(entityName.c_str());
+    if (!entityName.empty()) return entity.set_name(entityName.c_str());
     if (!tag.empty()) entity.set<Tag>(Tag{std::move(tag)});
     return entity;
 }
@@ -152,16 +152,15 @@ Entity Scene::duplicate(const Entity entity) {
     // clone() kopiert ChildOf mit; fÃ¼r eine eigenstÃ¤ndige Kopie lÃ¶sen wir die
     // Beziehung zum ursprÃ¼nglichen Elternknoten und bauen den Teilbaum neu auf.
     const Entity parent = entity.parent();
-    if (parent.is_valid()) copy.remove(flecs::ChildOf, parent);
+    if (parent.is_valid()) return copy.remove(flecs::ChildOf, parent);
 
     const std::string entityName = EntityName(entity);
-    if (!entityName.empty() && copy.is_alive()) copy.set_name(entityName.c_str());
+    if (!entityName.empty() && copy.is_alive()) return copy.set_name(entityName.c_str());
 
     std::vector<Entity> children;
-    entity.children([&](flecs::entity child) { children.push_back(child); });
+    entity.children([&](const flecs::entity child) { children.push_back(child); });
     for (const Entity child : children) {
-        const Entity childCopy = duplicate(child);
-        if (childCopy.is_alive()) childCopy.child_of(copy);
+        if (const Entity childCopy = duplicate(child); childCopy.is_alive()) return childCopy.child_of(copy);
     }
     return copy;
 }
@@ -204,13 +203,13 @@ Entity Scene::findByName(const std::string_view entityName) const {
 
 std::vector<Entity> Scene::findByTag(const std::string_view tag) const {
     std::vector<Entity> result;
-    world.each<Tag>([&](flecs::entity entity, Tag& component) {
+    world.each<Tag>([&](const flecs::entity entity, const Tag& component) {
         if (component.value == tag) result.push_back(entity);
     });
     return result;
 }
 
-void Scene::updateTransforms() {
+void Scene::updateTransforms() const {
     m_transformQuery.each([](Transform& transform, const Transform* parent) {
         transform.world = (parent ? parent->world : mat4(1.0f)) * transform.localMatrix();
         transform.dirty = false;
@@ -252,8 +251,7 @@ std::expected<void, std::string> Scene::saveToJson(const std::filesystem::path& 
         if (tag != nullptr && !tag->value.empty()) {
             out += ",\n      \"tag\": \"" + EscapeJson(tag->value) + "\"";
         }
-        const Entity parent = entity.parent();
-        if (parent.is_valid()) {
+        if (const Entity parent = entity.parent(); parent.is_valid()) {
             if (const auto found = indexOf.find(parent.id()); found != indexOf.end()) {
                 out += ",\n      \"parent\": " + std::to_string(found->second);
             }
@@ -314,7 +312,7 @@ std::expected<void, std::string> Scene::loadFromJson(const std::filesystem::path
 
     if (entitiesNode != nullptr) {
         entityById.reserve(static_cast<std::size_t>(entitiesNode->size()));
-        for (i32 i = 0; i < entitiesNode->size(); ++i) {
+        for (auto i = 0; i < entitiesNode->size(); ++i) {
             const detail::Json& node = entitiesNode->at(i);
             if (!node.isObject()) {
                 return std::unexpected("Scene-JSON: Entity muss ein Objekt sein");

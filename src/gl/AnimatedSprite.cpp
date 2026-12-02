@@ -22,9 +22,9 @@ namespace sgl {
 using detail::Json;
 
 namespace {
-  constexpr f32 MillisecondToSecond = 0.001f;
-  constexpr f32 MinimumDuration     = 0.001f; // 1 ms, damit nichts durch Null teilt
-  constexpr f32 DefaultDuration     = 0.1f;
+  constexpr auto MillisecondToSecond = 0.001f;
+  constexpr auto MinimumDuration     = 0.001f; // 1 ms, damit nichts durch Null teilt
+  constexpr auto DefaultDuration     = 0.1f;
 
   f32 SanitizeDuration(const f32 seconds) { return (seconds >= MinimumDuration) ? seconds : MinimumDuration; }
 
@@ -44,9 +44,8 @@ namespace {
   std::string Stem(const std::string &path) {
     const auto slash = path.find_last_of("/\\");
     const auto start = (slash == std::string::npos) ? 0 : (slash + 1);
-    const auto dot   = path.find_last_of('.');
 
-    if ((dot != std::string::npos) && (dot > start)) return path.substr(start, dot - start);
+    if (const auto dot = path.find_last_of('.'); (dot != std::string::npos) && (dot > start)) return path.substr(start, dot - start);
 
     return path.substr(start);
   }
@@ -191,18 +190,18 @@ bool AnimatedSprite::loadFromFile(const std::string &imagePath, const std::strin
     return false;
   }
 
-  const i32 fallbackWidth  = 0;
-  const i32 fallbackHeight = 0;
+  constexpr auto fallbackWidth  = 0;
+  constexpr auto fallbackHeight = 0;
 
   std::vector<AnimationFrame> frames;
   frames.reserve(static_cast<std::size_t>(framesJson->size()));
 
   if (framesJson->isArray()) {
-    for (i32 i = 0; i < framesJson->size(); ++i) {
+    for (auto i = 0; i < framesJson->size(); ++i) {
       frames.push_back(ReadFrame(framesJson->at(i), fallbackWidth, fallbackHeight));
     }
   } else if (framesJson->isObject()) {
-    for (i32 i = 0; i < framesJson->size(); ++i) {
+    for (auto i = 0; i < framesJson->size(); ++i) {
       const Json *entry = framesJson->find(framesJson->keyAt(i));
 
       if (entry == nullptr) continue;
@@ -426,7 +425,7 @@ bool AnimatedSprite::hasShape() const {
 i32 AnimatedSprite::getAnimationCount() const { return static_cast<i32>(m_animations.size()); }
 
 const std::string &AnimatedSprite::getAnimationName(const i32 index) const {
-  static const std::string empty;
+  static constexpr std::string empty;
 
   if ((index < 0) || (index >= static_cast<i32>(m_animations.size()))) return empty;
 
@@ -452,7 +451,7 @@ const Animation *AnimatedSprite::getAnimationAt(const i32 index) const {
 const Animation *AnimatedSprite::current() const { return getAnimationAt(m_animationIndex); }
 
 const std::vector<AnimatedSprite::Step> &AnimatedSprite::currentSteps() const {
-  static const std::vector<Step> empty;
+  static constexpr std::vector<Step> empty;
 
   if ((m_animationIndex < 0) || (m_animationIndex >= static_cast<i32>(m_steps.size()))) return empty;
 
@@ -620,7 +619,7 @@ void AnimatedSprite::update(const f32 deltaTime) {
 // Zustand
 // -----------------------------------------------------------------------------
 const std::string &AnimatedSprite::getCurrentAnimation() const {
-  static const std::string empty;
+  static constexpr std::string empty;
 
   const Animation *animation = current();
 

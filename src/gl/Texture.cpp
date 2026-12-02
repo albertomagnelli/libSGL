@@ -244,7 +244,7 @@ Texture2d& Texture2d::operator=(Texture2d&& other) noexcept {
 
 void Texture2d::release() noexcept {
     if (m_isResident) {
-        (void)makeNonResident();  // residenter Handle muss vor dem Löschen weg
+        (void)makeNonResident();  // residenter Handle, muss vor dem Löschen weg
     }
     m_handle = 0;
     if (m_id != 0) {
@@ -334,7 +334,7 @@ Texture2d Texture2d::FromImage(const Image& image, const TextureOptions& options
                       std::span<const u8>(image.getData(), image.getByteSize()), options);
 }
 
-void Texture2d::applyParameters() {
+void Texture2d::applyParameters() const {
     ApplyParameters2d(m_id, m_options);
 }
 
@@ -388,7 +388,7 @@ void Texture2d::upload(const Image& image) {
     }
 }
 
-void Texture2d::updateRegion(const Rectangle& region, const Image& image) {
+void Texture2d::updateRegion(const Rectangle& region, const Image& image) const {
     if (m_id == 0) {
         throw TextureError("updateRegion: Textur ist ungültig");
     }
@@ -420,7 +420,7 @@ void Texture2d::updateRegion(const Rectangle& region, const Image& image) {
     }
 }
 
-void Texture2d::generateMipmaps() {
+void Texture2d::generateMipmaps() const {
     if (m_id == 0) {
         throw TextureError("generateMipmaps: Textur ist ungültig");
     }
@@ -692,7 +692,7 @@ void CubeMap::release() noexcept {
     m_size = 0;
 }
 
-void CubeMap::applyParameters() {
+void CubeMap::applyParameters() const {
     glTextureParameteri(m_id, GL_TEXTURE_WRAP_S, WrapToGl(m_options.wrapS));
     glTextureParameteri(m_id, GL_TEXTURE_WRAP_T, WrapToGl(m_options.wrapT));
     glTextureParameteri(m_id, GL_TEXTURE_WRAP_R, WrapToGl(m_options.wrapR));
@@ -760,8 +760,8 @@ CubeMap CubeMap::FromCrossLayout(const Image& cross, const TextureOptions& optio
     const i32 height = cross.getHeight();
 
     // 4x3 (waagerecht) oder 3x4 (senkrecht)
-    i32 cell = 0;
-    bool horizontal = false;
+    i32 cell;
+    bool horizontal;
     if (width % 4 == 0 && height % 3 == 0 && width / 4 == height / 3) {
         cell = width / 4;
         horizontal = true;
@@ -826,7 +826,7 @@ CubeMap::ScopedBind::~ScopedBind() {
                       static_cast<GLuint>(m_previousTexture));
 }
 
-void CubeMap::uploadFace(CubeFace face, const Image& image) {
+void CubeMap::uploadFace(CubeFace face, const Image& image) const {
     if (m_id == 0) {
         throw TextureError("uploadFace: CubeMap ist ungültig");
     }
@@ -851,7 +851,7 @@ void CubeMap::uploadFace(CubeFace face, const Image& image) {
     }
 }
 
-void CubeMap::generateMipmaps() {
+void CubeMap::generateMipmaps() const {
     if (m_id == 0) {
         throw TextureError("generateMipmaps: CubeMap ist ungültig");
     }

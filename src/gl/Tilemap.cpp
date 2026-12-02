@@ -367,7 +367,7 @@ public:
             }
         }
 
-        std::sort(map.m_tilesets.begin(), map.m_tilesets.end(),
+        std::ranges::sort(map.m_tilesets,
                   [](const Tileset& a, const Tileset& b) { return a.firstGid < b.firstGid; });
         return map;
     }
@@ -451,7 +451,7 @@ public:
             }
         }
 
-        std::sort(map.m_tilesets.begin(), map.m_tilesets.end(),
+        std::ranges::sort(map.m_tilesets,
                   [](const Tileset& a, const Tileset& b) { return a.firstGid < b.firstGid; });
         return map;
     }

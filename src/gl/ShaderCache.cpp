@@ -17,20 +17,20 @@ std::string MakeKey(const std::filesystem::path& path, const ShaderSourceOptions
     }
 
     auto includes = options.includePaths;
-    std::sort(includes.begin(), includes.end());
+    std::ranges::sort(includes);
     for (const auto& include : includes) {
         key << "|i" << include.lexically_normal().string();
     }
 
     auto defines = options.defines;
-    std::sort(defines.begin(), defines.end());
+    std::ranges::sort(defines);
     for (const auto& [name, value] : defines) {
         key << "|d" << name << '=' << value;
     }
 
     auto bindings = options.attributeBindings;
     std::vector<std::pair<std::string, i32>> sortedBindings(bindings.begin(), bindings.end());
-    std::sort(sortedBindings.begin(), sortedBindings.end());
+    std::ranges::sort(sortedBindings);
     for (const auto& [name, location] : sortedBindings) {
         key << "|a" << name << '=' << location;
     }

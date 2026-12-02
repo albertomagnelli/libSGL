@@ -40,13 +40,13 @@ public:
     EventBus    events;
 
     // Legt eine Entity an; Name/Tag werden nur gesetzt, wenn nicht leer.
-    Entity createEntity(std::string entityName = {}, std::string tag = {});
+    Entity createEntity(const std::string& entityName = {}, std::string tag = {});
 
     // Kopiert die Entity inklusive aller Komponenten und ihres Teilbaums.
     Entity duplicate(Entity entity);
 
     // Zerstoert die Entity und alle Kinder (ChildOf: OnDeleteTarget=Delete).
-    void destroyEntity(Entity entity);
+    static void destroyEntity(Entity entity);
 
     // Entfernt alle Scene-Entities; Pipelines/Systeme bleiben erhalten.
     void clear();
@@ -57,7 +57,7 @@ public:
     [[nodiscard]] std::vector<Entity> findByTag(std::string_view tag) const;
 
     // Berechnet alle Weltmatrizen aus ChildOf + lokalen Transforms.
-    void updateTransforms();
+    void updateTransforms() const;
 
     [[nodiscard]] flecs::entity variablePipeline() const noexcept { return m_variablePipeline; }
     [[nodiscard]] flecs::entity fixedPipeline() const noexcept { return m_fixedPipeline; }
