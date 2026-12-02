@@ -228,8 +228,8 @@ void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationDegrees = 0.0f)
 // ── Text ────────────────────────────────────────────────────────────────────
 //
 // position ist die linke obere Ecke des Textblocks. Der Default-Font ist ein
-// MSDF-Atlas aus der eingebetteten TTF und wird beim ersten Window::Create
-// geladen.
+// gehinteter Bitmap-Atlas (12 px) aus der eingebetteten TTF und wird beim
+// ersten Window::Create geladen.
 
 // Opt-in: rundet Glyph-Ursprünge auf ganze Pixel. Sinnvoll fuer kleine
 // Bitmap-Schriften; SDF/MSDF bleiben standardmaessig subpixelgenau.

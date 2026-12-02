@@ -38,7 +38,7 @@ Widgets zeichnen direkt in den aktuell aktiven `Batch2d`.
 sgl::BeginBatch2d(&batch);
 
 sgl::Ui2d ui;
-// Optional: ui.setFont(&customFont); sonst wird der Default-MSDF-Font genutzt.
+// Optional: ui.setFont(&customFont); sonst wird der Default-Bitmap-Font (12 px) genutzt.
 
 ui.panel({20, 20, 320, 240});
 ui.label({36, 32, 288, 40}, "HUD-Titel");

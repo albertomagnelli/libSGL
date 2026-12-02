@@ -83,9 +83,10 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
 
     std::call_once(g_defaultFontOnce, [] {
         try {
-            g_defaultFont = Font::LoadDefaultMsdf();
+            // Kleiner, gehinteter Bitmap-Font: schnell beim Fensterstart.
+            g_defaultFont = Font::LoadDefault(12.0f);
         } catch (const std::exception& error) {
-            SLOGW << "Standard-MSDF-Font konnte nicht geladen werden: "
+            SLOGW << "Standard-Bitmap-Font konnte nicht geladen werden: "
                   << error.what();
         }
     });

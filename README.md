@@ -98,8 +98,8 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Rendering sind getrennt (`Batch2d`, `Render2d`, `BeginBatch2d`/`EndBatch2d`,
   `BeginRender2d`/`EndRender2d`); die Tiefe ergibt sich automatisch aus der
   Zeichenreihenfolge, gezeichnet wird mit `glMultiDrawElements`. Text zeichnet
-  `DrawText` als Bitmap-/SDF-/MSDF-`Font` (Default ist MSDF), auch gemischt mit
-  Formen im selben Batch. Splines:
+  `DrawText` als Bitmap-/SDF-/MSDF-`Font` (Default ist ein 12-px-Bitmap-Font),
+  auch gemischt mit Formen im selben Batch. Splines:
   `DrawBezierSpline` (kubisch, Kontrollpunkte ausserhalb der Kurve) und
   `DrawCatmullRomSpline` (alle Punkte liegen auf der Kurve), Linienstärke
   jeweils default 1.0. Texturen und Sprites kommen mit Quelle, Tint, Ursprung
@@ -296,8 +296,8 @@ Fenstermodus oder headless als PNG gerendert werden:
 Details: [`examples/font/README.md`](examples/font/README.md).
 
 Unter `examples/2d/` zeigt `sgl_example_2d_scratch` gebatchte Formen und Text im
-selben Batch. `DrawText` ohne Font nutzt den Default-MSDF-`Font`, der beim ersten
-`Window::Create` aus den eingebetteten TTF-Daten geladen wird;
+selben Batch. `DrawText` ohne Font nutzt den Default-Bitmap-`Font` (12 px), der
+beim ersten `Window::Create` aus den eingebetteten TTF-Daten geladen wird;
 `DrawText(font, ...)` zeichnet explizit einen Bitmap-, SDF- oder MSDF-`Font`.
 
 ```bash

@@ -8,20 +8,38 @@
 using namespace gl;
 using namespace sgl;
 int main() {
-
+    auto start = GetTime();
     auto result = CreateWindow(1280,720,"Font Mesh",16);
     if (!result) {
         return EXIT_FAILURE;
     }
     const auto window = std::move(result.value());
     glEnable(GL_MULTISAMPLE);
-
+    auto stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
+    start = GetTime();
     const Font   sdfFont = Font::LoadSdfFromMemory(GetDefaultFontData());
+    stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
+    start = GetTime();
     const Font   msdfFont = Font::LoadMsdfFromMemory(GetDefaultFontData());
+    stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
+    start = GetTime();
     const Font   bitmapSmall =
         Font::LoadBitmapFromMemory(GetDefaultFontData(), 15.0f);
+    stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
+    start = GetTime();
     const Font   bitmapLarge =
         Font::LoadBitmapFromMemory(GetDefaultFontData(), 85.0f);
+    stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
+
+    start = GetTime();
+    auto   font3d = Font3d::FromMemory(GetDefaultFontData());
+    stop = GetTime();
+    SLOGI << "Duration: " << stop - start << " seconds";
     Batch2d batch;
 
     BeginBatch2d(&batch);
