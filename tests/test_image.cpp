@@ -1,7 +1,9 @@
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
+#include <span>
 #include <vector>
 
 #include <sgl/Image.hpp>
@@ -133,4 +135,108 @@ TEST_CASE("ImageIO Try-Varianten runden PNG im Speicher", "[image][io]") {
     REQUIRE(loaded->getWidth() == 2);
 
     std::filesystem::remove(file);
+}
+
+// ─── Bildgenerierung ────────────────────────────────────────────────────────
+
+TEST_CASE("GenImageGradientHorizontal interpoliert variable Farbstopps",
+          "[image][gen]") {
+    Image image(5, 1, ImageFormat::Rgba);
+    const std::array<Color, 3> colors{Color{255, 0, 0, 255},
+                                      Color{0, 255, 0, 255},
+                                      Color{0, 0, 255, 255}};
+
+    const Image& returned = GenImageGradientHorizontal(image, colors);
+    REQUIRE(&returned == &image);
+    REQUIRE(image.getPixel(0, 0) == std::array<u8, 4>{255, 0, 0, 255});
+    REQUIRE(image.getPixel(2, 0) == std::array<u8, 4>{0, 255, 0, 255});
+    REQUIRE(image.getPixel(4, 0) == std::array<u8, 4>{0, 0, 255, 255});
+}
+
+TEST_CASE("GenImageGradientVertical und Radial fuellen die Endpunkte",
+          "[image][gen]") {
+    const std::array<Color, 2> colors{Color{0, 0, 0, 255},
+                                      Color{255, 255, 255, 255}};
+
+    Image vertical(1, 3, ImageFormat::Rgba);
+    GenImageGradientVertical(vertical, colors);
+    REQUIRE(vertical.getPixel(0, 0) == std::array<u8, 4>{0, 0, 0, 255});
+    REQUIRE(vertical.getPixel(0, 2) == std::array<u8, 4>{255, 255, 255, 255});
+
+    Image radial(3, 3, ImageFormat::Rgba);
+    GenImageGradientRadial(radial, colors);
+    REQUIRE(radial.getPixel(1, 1) == std::array<u8, 4>{0, 0, 0, 255});
+    REQUIRE(radial.getPixel(0, 0) == std::array<u8, 4>{255, 255, 255, 255});
+}
+
+TEST_CASE("GenImageWhiteNoise ist deterministisch und respektiert factor",
+          "[image][gen]") {
+    Image first(8, 8, ImageFormat::Gray);
+    Image second(8, 8, ImageFormat::Gray);
+    GenImageWhiteNoise(first, 1.0f, 42);
+    GenImageWhiteNoise(second, 1.0f, 42);
+    REQUIRE(std::equal(first.getData(), first.getData() + first.getByteSize(),
+                       second.getData()));
+
+    Image other(8, 8, ImageFormat::Gray);
+    GenImageWhiteNoise(other, 1.0f, 43);
+    REQUIRE_FALSE(std::equal(first.getData(),
+                             first.getData() + first.getByteSize(),
+                             other.getData()));
+
+    Image zero(4, 4, ImageFormat::Gray);
+    GenImageWhiteNoise(zero, 0.0f, 7);
+    for (i32 y = 0; y < zero.getHeight(); ++y) {
+        for (i32 x = 0; x < zero.getWidth(); ++x) {
+            REQUIRE(zero.getChannel(x, y, 0) == 0);
+        }
+    }
+}
+
+TEST_CASE("GenImagePerlinNoise ist deterministisch und variiert", "[image][gen]") {
+    Image first(32, 32, ImageFormat::Gray);
+    Image second(32, 32, ImageFormat::Gray);
+    GenImagePerlinNoise(first, 4.0f, 3, 2.0f, 0.5f, 1234);
+    GenImagePerlinNoise(second, 4.0f, 3, 2.0f, 0.5f, 1234);
+    REQUIRE(std::equal(first.getData(), first.getData() + first.getByteSize(),
+                       second.getData()));
+
+    const u8 reference = first.getChannel(0, 0, 0);
+    bool varied = false;
+    for (i32 y = 0; y < first.getHeight() && !varied; ++y) {
+        for (i32 x = 0; x < first.getWidth(); ++x) {
+            if (first.getChannel(x, y, 0) != reference) {
+                varied = true;
+                break;
+            }
+        }
+    }
+    REQUIRE(varied);
+}
+
+TEST_CASE("GenImageCellular ist deterministisch und validiert cellSize",
+          "[image][gen]") {
+    Image first(32, 32, ImageFormat::Gray);
+    Image second(32, 32, ImageFormat::Gray);
+    GenImageCellular(first, 8, 0.9f, 5);
+    GenImageCellular(second, 8, 0.9f, 5);
+    REQUIRE(std::equal(first.getData(), first.getData() + first.getByteSize(),
+                       second.getData()));
+
+    REQUIRE_THROWS_AS(GenImageCellular(first, 0), ImageError);
+}
+
+TEST_CASE("GenImage-Funktionen validieren leere Bilder und Farben", "[image][gen]") {
+    Image empty;
+    REQUIRE_THROWS_AS(GenImageWhiteNoise(empty), ImageError);
+    REQUIRE_THROWS_AS(GenImagePerlinNoise(empty), ImageError);
+    REQUIRE_THROWS_AS(GenImageCellular(empty), ImageError);
+
+    Image image(4, 4, ImageFormat::Gray);
+    REQUIRE_THROWS_AS(GenImageGradientHorizontal(image, std::span<const Color>{}),
+                      ImageError);
+    REQUIRE_THROWS_AS(GenImageGradientVertical(image, std::span<const Color>{}),
+                      ImageError);
+    REQUIRE_THROWS_AS(GenImageGradientRadial(image, std::span<const Color>{}),
+                      ImageError);
 }

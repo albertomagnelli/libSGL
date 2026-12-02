@@ -138,7 +138,7 @@ Scene::~Scene() = default;
 
 Entity Scene::createEntity(const std::string& entityName, std::string tag) {
     const Entity entity = world.entity().set<SceneEntity>(SceneEntity{m_nextOrder++});
-    if (!entityName.empty()) return entity.set_name(entityName.c_str());
+    if (!entityName.empty()) entity.set_name(entityName.c_str());
     if (!tag.empty()) entity.set<Tag>(Tag{std::move(tag)});
     return entity;
 }
@@ -152,15 +152,17 @@ Entity Scene::duplicate(const Entity entity) {
     // clone() kopiert ChildOf mit; fÃ¼r eine eigenstÃ¤ndige Kopie lÃ¶sen wir die
     // Beziehung zum ursprÃ¼nglichen Elternknoten und bauen den Teilbaum neu auf.
     const Entity parent = entity.parent();
-    if (parent.is_valid()) return copy.remove(flecs::ChildOf, parent);
+    if (parent.is_valid()) copy.remove(flecs::ChildOf, parent);
 
     const std::string entityName = EntityName(entity);
-    if (!entityName.empty() && copy.is_alive()) return copy.set_name(entityName.c_str());
+    if (!entityName.empty() && copy.is_alive()) copy.set_name(entityName.c_str());
 
     std::vector<Entity> children;
     entity.children([&](const flecs::entity child) { children.push_back(child); });
     for (const Entity child : children) {
-        if (const Entity childCopy = duplicate(child); childCopy.is_alive()) return childCopy.child_of(copy);
+        if (const Entity childCopy = duplicate(child); childCopy.is_alive()) {
+            childCopy.child_of(copy);
+        }
     }
     return copy;
 }

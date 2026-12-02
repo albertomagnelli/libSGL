@@ -18,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <utility>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -146,6 +147,118 @@ void StoreRgba(Image &image, const i32 x, const i32 y,
     texel[3] = alpha;
     break;
   }
+}
+
+// ── Zufalls-/Rausch-Helfer ──────────────────────────────────────────────────
+
+u32 HashU32(u32 value) {
+  value ^= value >> 17u;
+  value *= 0xed5ad4bbu;
+  value ^= value >> 11u;
+  value *= 0xac4c1b51u;
+  value ^= value >> 15u;
+  return value;
+}
+
+u32 HashCell(const i32 x, const i32 y, const i32 period, const u32 seed) {
+  i32 cellX = x;
+  i32 cellY = y;
+  if (period > 0) {
+    cellX = ((cellX % period) + period) % period;
+    cellY = ((cellY % period) + period) % period;
+  }
+  const u32 hash = static_cast<u32>(cellX + 4096) * 1597334677u ^
+                   static_cast<u32>(cellY + 4096) * 3812015801u;
+  return HashU32(hash ^ (seed * 2654435761u));
+}
+
+f32 Hash01(const i32 x, const i32 y, const i32 period, const u32 seed) {
+  return static_cast<f32>(HashCell(x, y, period, seed) & 0xFFFFFFu) /
+         16777216.0f;
+}
+
+std::array<f32, 2> Gradient2(const i32 x, const i32 y, const i32 period,
+                             const u32 seed) {
+  const f32 angle = Hash01(x, y, period, seed) * 6.283185307179586f;
+  return {std::cos(angle), std::sin(angle)};
+}
+
+f32 Fade(const f32 t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+
+f32 Perlin2(const f32 x, const f32 y, const i32 period, const u32 seed) {
+  const i32 cellX = static_cast<i32>(std::floor(x));
+  const i32 cellY = static_cast<i32>(std::floor(y));
+  const f32 fx = x - static_cast<f32>(cellX);
+  const f32 fy = y - static_cast<f32>(cellY);
+  const f32 u = Fade(fx);
+  const f32 v = Fade(fy);
+
+  const auto dotGradient = [period, seed](const i32 cx, const i32 cy,
+                                          const f32 dx, const f32 dy) {
+    const auto gradient = Gradient2(cx, cy, period, seed);
+    return gradient[0] * dx + gradient[1] * dy;
+  };
+
+  const f32 n00 = dotGradient(cellX, cellY, fx, fy);
+  const f32 n10 = dotGradient(cellX + 1, cellY, fx - 1.0f, fy);
+  const f32 n01 = dotGradient(cellX, cellY + 1, fx, fy - 1.0f);
+  const f32 n11 = dotGradient(cellX + 1, cellY + 1, fx - 1.0f, fy - 1.0f);
+  const f32 nx0 = n00 + (n10 - n00) * u;
+  const f32 nx1 = n01 + (n11 - n01) * u;
+  return (nx0 + (nx1 - nx0) * v) * 1.4142f;
+}
+
+// ── Farb-/Bild-Helfer ───────────────────────────────────────────────────────
+
+void RequireGenerationImage(const Image &image, const char *name) {
+  if (image.isEmpty()) {
+    throw ImageError(std::string(name) + ": Bild ist leer");
+  }
+}
+
+void RequireGradientColors(const Image &image,
+                           const std::span<const Color> colors,
+                           const char *name) {
+  RequireGenerationImage(image, name);
+  if (colors.empty()) {
+    throw ImageError(std::string(name) + ": mindestens eine Farbe noetig");
+  }
+}
+
+Color LerpColor(const Color &from, const Color &to, const f32 t) {
+  const auto mix = [t](const u8 a, const u8 b) {
+    return static_cast<u8>(
+        std::lround(static_cast<f32>(a) +
+                    (static_cast<f32>(b) - static_cast<f32>(a)) * t));
+  };
+  return Color{mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b),
+               mix(from.a, to.a)};
+}
+
+Color SampleGradient(const std::span<const Color> colors, const f32 t) {
+  if (colors.size() == 1) return colors.front();
+
+  const f32 clamped = std::clamp(t, 0.0f, 1.0f);
+  const f32 scaled = clamped * static_cast<f32>(colors.size() - 1);
+  const auto index = static_cast<std::size_t>(scaled);
+  if (index >= colors.size() - 1) return colors.back();
+
+  return LerpColor(colors[index], colors[index + 1],
+                   scaled - static_cast<f32>(index));
+}
+
+void StoreColor(Image &image, const i32 x, const i32 y, const Color &color) {
+  StoreRgba(image, x, y,
+            {static_cast<f32>(color.r) / 255.0f,
+             static_cast<f32>(color.g) / 255.0f,
+             static_cast<f32>(color.b) / 255.0f,
+             static_cast<f32>(color.a) / 255.0f},
+            false);
+}
+
+void StoreGray(Image &image, const i32 x, const i32 y, const f32 value) {
+  const f32 clamped = std::clamp(value, 0.0f, 1.0f);
+  StoreRgba(image, x, y, {clamped, clamped, clamped, 1.0f}, false);
 }
 
 // Catmull-Rom, u = Abstand in Texeln (0..2)
@@ -578,24 +691,24 @@ ImageIO::TryEncode(const Image &image, const ImageFileFormat format,
     switch (format) {
     case ImageFileFormat::Png:
       written = stbi_write_png_to_func(
-          AppendToVector, bytes.data(), prepared.getWidth(), prepared.getHeight(),
+          AppendToVector, &bytes, prepared.getWidth(), prepared.getHeight(),
           components, prepared.getData(),
           static_cast<i32>(prepared.getRowStride()));
       break;
     case ImageFileFormat::Jpeg:
       written = stbi_write_jpg_to_func(
-          AppendToVector, bytes.data(), prepared.getWidth(), prepared.getHeight(),
+          AppendToVector, &bytes, prepared.getWidth(), prepared.getHeight(),
           components, prepared.getData(),
           std::clamp(options.jpegQuality, 1, 100));
       break;
     case ImageFileFormat::Bmp:
       written =
-          stbi_write_bmp_to_func(AppendToVector, bytes.data(), prepared.getWidth(),
+          stbi_write_bmp_to_func(AppendToVector, &bytes, prepared.getWidth(),
                                  prepared.getHeight(), components, prepared.getData());
       break;
     case ImageFileFormat::Tga:
       written =
-          stbi_write_tga_to_func(AppendToVector, bytes.data(), prepared.getWidth(),
+          stbi_write_tga_to_func(AppendToVector, &bytes, prepared.getWidth(),
                                  prepared.getHeight(), components, prepared.getData());
       break;
     }
@@ -1034,6 +1147,171 @@ Image Image::scaledToFit(const i32 maxWidth, const i32 maxHeight,
 void Image::resize(const i32 newWidth, const i32 newHeight,
                    const Interpolation interpolation) {
   *this = scaled(newWidth, newHeight, interpolation);
+}
+
+// ─── Bildgenerierung ────────────────────────────────────────────────────────
+
+Image &GenImageGradientHorizontal(Image &image,
+                                  const std::span<const Color> colors) {
+  RequireGradientColors(image, colors, "GenImageGradientHorizontal");
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const auto denominator = static_cast<f32>(std::max(width - 1, 1));
+
+  for (auto y = 0; y < height; ++y) {
+    for (auto x = 0; x < width; ++x) {
+      StoreColor(image, x, y,
+                 SampleGradient(colors, static_cast<f32>(x) / denominator));
+    }
+  }
+  return image;
+}
+
+Image &GenImageGradientVertical(Image &image,
+                                const std::span<const Color> colors) {
+  RequireGradientColors(image, colors, "GenImageGradientVertical");
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const auto denominator = static_cast<f32>(std::max(height - 1, 1));
+
+  for (auto y = 0; y < height; ++y) {
+    const Color color = SampleGradient(colors, static_cast<f32>(y) / denominator);
+    for (auto x = 0; x < width; ++x) {
+      StoreColor(image, x, y, color);
+    }
+  }
+  return image;
+}
+
+Image &GenImageGradientRadial(Image &image,
+                              const std::span<const Color> colors,
+                              const f32 density) {
+  RequireGradientColors(image, colors, "GenImageGradientRadial");
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const f32 centerX = static_cast<f32>(width - 1) * 0.5f;
+  const f32 centerY = static_cast<f32>(height - 1) * 0.5f;
+  const f32 maxDistance = std::sqrt(centerX * centerX + centerY * centerY);
+  const f32 exponent = std::max(density, 0.01f);
+
+  for (auto y = 0; y < height; ++y) {
+    const f32 dy = static_cast<f32>(y) - centerY;
+    for (auto x = 0; x < width; ++x) {
+      const f32 dx = static_cast<f32>(x) - centerX;
+        auto distance = 0.0f;
+      if (maxDistance > 0.0f) {
+        distance = std::sqrt(dx * dx + dy * dy) / maxDistance;
+      }
+      distance = std::pow(std::clamp(distance, 0.0f, 1.0f), exponent);
+      StoreColor(image, x, y, SampleGradient(colors, distance));
+    }
+  }
+  return image;
+}
+
+Image &GenImageWhiteNoise(Image &image, const f32 factor, const u32 seed) {
+  RequireGenerationImage(image, "GenImageWhiteNoise");
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const f32 amplitude = std::clamp(factor, 0.0f, 1.0f);
+
+  for (auto y = 0; y < height; ++y) {
+    for (auto x = 0; x < width; ++x) {
+      StoreGray(image, x, y, Hash01(x, y, 0, seed) * amplitude);
+    }
+  }
+  return image;
+}
+
+Image &GenImagePerlinNoise(Image &image, const f32 frequency,
+                           const i32 octaves, const f32 lacunarity,
+                           const f32 gain, const u32 seed, const i32 period) {
+  RequireGenerationImage(image, "GenImagePerlinNoise");
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const f32 baseFrequency = std::max(frequency, 1e-4f);
+  const i32 octaveCount = std::max(octaves, 1);
+  const f32 lac = std::max(lacunarity, 1.0f);
+  const f32 persistence = std::clamp(gain, 0.0f, 1.0f);
+  const i32 wrap = std::max(period, 0);
+
+  auto amplitudeSum = 0.0f;
+  auto amplitude = 1.0f;
+  for (auto i = 0; i < octaveCount; ++i) {
+    amplitudeSum += amplitude;
+    amplitude *= persistence;
+  }
+  if (amplitudeSum <= 0.0f) amplitudeSum = 1.0f;
+
+  const f32 invWidth = 1.0f / static_cast<f32>(std::max(width, 1));
+  const f32 invHeight = 1.0f / static_cast<f32>(std::max(height, 1));
+
+  for (auto y = 0; y < height; ++y) {
+    for (auto x = 0; x < width; ++x) {
+          auto noise = 0.0f;
+        auto octaveAmplitude = 1.0f;
+      f32 octaveFrequency = baseFrequency;
+
+      for (auto octave = 0; octave < octaveCount; ++octave) {
+        const f32 nx =
+            (static_cast<f32>(x) + 0.5f) * invWidth * octaveFrequency;
+        const f32 ny =
+            (static_cast<f32>(y) + 0.5f) * invHeight * octaveFrequency;
+        const u32 octaveSeed =
+            seed + static_cast<u32>(octave) * 0x9E3779B9u;
+        noise += Perlin2(nx, ny, wrap, octaveSeed) * octaveAmplitude;
+        octaveAmplitude *= persistence;
+        octaveFrequency *= lac;
+      }
+
+      noise /= amplitudeSum;
+      StoreGray(image, x, y, noise * 0.5f + 0.5f);
+    }
+  }
+  return image;
+}
+
+Image &GenImageCellular(Image &image, const i32 cellSize, const f32 jitter,
+                        const u32 seed) {
+  RequireGenerationImage(image, "GenImageCellular");
+  if (cellSize <= 0) {
+    throw ImageError("GenImageCellular: cellSize muss positiv sein");
+  }
+
+  const i32 width = image.getWidth();
+  const i32 height = image.getHeight();
+  const auto cell = static_cast<f32>(cellSize);
+  const f32 randomness = std::clamp(jitter, 0.0f, 1.0f);
+
+  for (auto y = 0; y < height; ++y) {
+    const auto py = static_cast<f32>(y);
+    for (auto x = 0; x < width; ++x) {
+      const auto px = static_cast<f32>(x);
+      const auto baseX = static_cast<i32>(std::floor(px / cell));
+      const auto baseY = static_cast<i32>(std::floor(py / cell));
+      f32 minDistance = std::numeric_limits<f32>::max();
+
+      for (i32 oy = -1; oy <= 1; ++oy) {
+        for (i32 ox = -1; ox <= 1; ++ox) {
+          const i32 cx = baseX + ox;
+          const i32 cy = baseY + oy;
+          const f32 offsetX =
+              (Hash01(cx, cy, 0, seed) - 0.5f) * randomness;
+          const f32 offsetY =
+              (Hash01(cx, cy, 0, seed ^ 0x9E3779B9u) - 0.5f) * randomness;
+          const f32 featureX = (static_cast<f32>(cx) + 0.5f + offsetX) * cell;
+          const f32 featureY = (static_cast<f32>(cy) + 0.5f + offsetY) * cell;
+          const f32 dx = featureX - px;
+          const f32 dy = featureY - py;
+          minDistance = std::min(minDistance, std::sqrt(dx * dx + dy * dy));
+        }
+      }
+
+      const f32 normalized = std::clamp(minDistance / cell, 0.0f, 1.0f);
+      StoreGray(image, x, y, 1.0f - normalized);
+    }
+  }
+  return image;
 }
 
 } // namespace sgl

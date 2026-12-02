@@ -86,7 +86,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Gamepad-Mapping auf Basis der eingebetteten SDL_GameControllerDB
   (Linux evdev, Windows XInput, macOS IOKit HID)
 - Bildverarbeitung: PNG/JPG/BMP/TGA laden und speichern, Spiegeln, Drehen,
-  Skalieren, Formatkonvertierung (`sgl::Image`); Datei-I/O über `sgl::ImageIO`
+  Skalieren, Formatkonvertierung (`sgl::Image`); Datei-I/O über `sgl::ImageIO`.
+  In-Place-Generatoren: mehrstufige `GenImageGradient*`, `GenImageWhiteNoise`,
+  `GenImagePerlinNoise`, `GenImageCellular`.
 - 2D-Sprites: Textur, Atlas-Ausschnitt, Tint, Flip, Rotation und pixelgenaue
   Kollision (`sgl::Sprite`); Zeichnen gebatcht über `DrawSprite`/`DrawTexture`
   in `Render2d`; animierte Atlanten mit benannten Animationen, Tempo und

@@ -32,6 +32,8 @@
 //   * Drehen: exakte Vierteldrehungen (90/180/270, verlustfrei) oder beliebiger
 //     Winkel mit Interpolation und optional erweitertem Canvas
 //   * Skalieren mit Nearest, Linear, Bilinear (flächenkorrekt) und Bicubic
+//   * Bildgenerierung: mehrstufige Gradienten (horizontal/vertikal/radial) und
+//     White-/Perlin-/Cellular-Rauschen in ein vorhandenes Image
 //   * Filterung in prämultipliziertem Alpha, damit transparente Pixel keine
 //     dunklen Säume erzeugen
 //   * RAII: Pixelpuffer gehört dem Objekt (std::vector), Kopie = tiefe Kopie,
@@ -53,6 +55,7 @@
 //   image.flipVertically();   // direkt im Objekt
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include "Color.hpp"
 #include "Types.hpp"
 
 #include <array>
@@ -215,6 +218,25 @@ private:
     ImageFormat m_format{ImageFormat::Rgba};
     std::vector<u8> m_pixels{};
 };
+
+// ─── Bildgenerierung ────────────────────────────────────────────────────────
+//
+// Füllen ein vorhandenes Bild (Größe und Format bleiben erhalten) und geben es
+// für Verkettung zurück. Die Farbstopps werden gleichmäßig über [0,1] verteilt.
+
+Image& GenImageGradientHorizontal(Image& image, std::span<const Color> colors);
+Image& GenImageGradientVertical(Image& image, std::span<const Color> colors);
+// density > 1 verschiebt die Farben nach außen, < 1 nach innen.
+Image& GenImageGradientRadial(Image& image, std::span<const Color> colors,
+                              f32 density = 1.0f);
+
+Image& GenImageWhiteNoise(Image& image, f32 factor = 1.0f, u32 seed = 0);
+// frequency = Rauschzyklen über die Bildbreite; period > 0 kachelt die Zellen.
+Image& GenImagePerlinNoise(Image& image, f32 frequency = 4.0f, i32 octaves = 1,
+                           f32 lacunarity = 2.0f, f32 gain = 0.5f,
+                           u32 seed = 0, i32 period = 0);
+Image& GenImageCellular(Image& image, i32 cellSize = 32, f32 jitter = 0.9f,
+                        u32 seed = 0);
 
 // ─── Datei-Ein- und -Ausgabe ────────────────────────────────────────────────
 
