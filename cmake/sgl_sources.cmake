@@ -21,6 +21,8 @@ set(SGL_SOURCES
     src/gl/GpuTimer.cpp
     src/gl/PostProcess.cpp
     src/gl/Image.cpp
+    src/gl/FreeTypeFace.cpp
+    src/gl/GposKerning.c
     src/gl/Font.cpp
     src/gl/MeshFont.cpp
     src/gl/DefaultFont.cpp
@@ -63,7 +65,6 @@ set(SGL_SOURCES
     src/gl/Framebuffer.cpp
     src/gl/Sprite.cpp
     src/common/Json.cpp
-    third_party/ttf2mesh/ttf2mesh.c
     third_party/audio/miniaudio.c
     third_party/audio/stb_vorbis.c
     third_party/audio/qoa_impl.c
@@ -71,6 +72,7 @@ set(SGL_SOURCES
     third_party/model/cgltf_impl.c
     third_party/model/ufbx.c
     third_party/ecs/flecs.c
+    third_party/msdfgen/ext/import-font.cpp
     third_party/msdfgen/core/Contour.cpp
     third_party/msdfgen/core/DistanceMapping.cpp
     third_party/msdfgen/core/EdgeHolder.cpp
@@ -88,3 +90,48 @@ set(SGL_SOURCES
     third_party/msdfgen/core/msdfgen.cpp
     third_party/msdfgen/core/sdf-error-estimation.cpp
 )
+
+# FreeType (minimal: TrueType/CFF, Smooth-/Raster-Renderer, Autofit).
+set(SGL_FREETYPE_SOURCES
+    third_party/freetype/src/autofit/autofit.c
+    third_party/freetype/src/base/ftbase.c
+    third_party/freetype/src/base/ftbbox.c
+    third_party/freetype/src/base/ftbdf.c
+    third_party/freetype/src/base/ftbitmap.c
+    third_party/freetype/src/base/ftcid.c
+    third_party/freetype/src/base/ftfstype.c
+    third_party/freetype/src/base/ftgasp.c
+    third_party/freetype/src/base/ftglyph.c
+    third_party/freetype/src/base/ftgxval.c
+    third_party/freetype/src/base/ftinit.c
+    third_party/freetype/src/base/ftmm.c
+    third_party/freetype/src/base/ftotval.c
+    third_party/freetype/src/base/ftpatent.c
+    third_party/freetype/src/base/ftpfr.c
+    third_party/freetype/src/base/ftstroke.c
+    third_party/freetype/src/base/ftsynth.c
+    third_party/freetype/src/base/fttype1.c
+    third_party/freetype/src/base/ftwinfnt.c
+    third_party/freetype/src/cff/cff.c
+    third_party/freetype/src/psaux/psaux.c
+    third_party/freetype/src/pshinter/pshinter.c
+    third_party/freetype/src/psnames/psnames.c
+    third_party/freetype/src/raster/raster.c
+    third_party/freetype/src/sfnt/sfnt.c
+    third_party/freetype/src/smooth/smooth.c
+    third_party/freetype/src/truetype/truetype.c
+)
+if(WIN32)
+    list(APPEND SGL_FREETYPE_SOURCES
+        third_party/freetype/builds/windows/ftsystem.c
+        third_party/freetype/builds/windows/ftdebug.c)
+elseif(UNIX)
+    list(APPEND SGL_FREETYPE_SOURCES
+        third_party/freetype/builds/unix/ftsystem.c
+        third_party/freetype/src/base/ftdebug.c)
+else()
+    list(APPEND SGL_FREETYPE_SOURCES
+        third_party/freetype/src/base/ftsystem.c
+        third_party/freetype/src/base/ftdebug.c)
+endif()
+list(APPEND SGL_SOURCES ${SGL_FREETYPE_SOURCES})

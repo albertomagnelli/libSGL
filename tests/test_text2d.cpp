@@ -32,7 +32,7 @@ TEST_CASE("RenderSystem verarbeitet Text2d ohne Absturz", "[engine][text]") {
 
     // Ohne Default-Font (kein Fenster) wird nichts gezeichnet; mit Font
     // entstehen 2D-Kommandos.
-    if (GetDefaultFont2d() != nullptr) {
+    if (g_defaultFont.isValid()) {
         REQUIRE(system.getBatch2d().getCommandCount() > 0);
     }
 

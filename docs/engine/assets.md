@@ -27,11 +27,12 @@ Arbeitsverzeichnis bzw. den Manifest-Root aufgelöst.
   "models":  { "helmet": "models/DamagedHelmet.glb" },
   "shaders": { "pbr": "shaders/pbr.glsl" },
   "sounds":  { "click": "audio/click.wav" },
-  "fonts":   { "ui": "fonts/ui.ttf" }
+  "fonts":   { "ui": "fonts/ui.ttf" },
+  "fonts3d": { "title": "fonts/DejaVuSans.ttf" }
 }
 ```
 
-- Kategorien: `images`/`textures`, `models`, `fonts`, `fonts2d`/`font2d`,
+- Kategorien: `images`/`textures`, `models`, `fonts`,
   `fonts3d`/`font3d`, `sounds`, `shaders`.
 - IDs sind projektweit eindeutig; Duplikate liefern `ResourceErrorCode::DuplicateId`.
 - Relative Pfade werden gegen `root` aufgelöst (Default: Verzeichnis des

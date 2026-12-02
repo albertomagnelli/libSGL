@@ -701,7 +701,7 @@ engine->run(*scene);
   cmake --build build
   ctest --test-dir build -R sgl_render --output-on-failure
   ```
-  Erwartet: `sgl_render_font2d`, `sgl_render_font3d`, `sgl_render_model` grün, PNGs unter `build/headless/*.png` vorhanden, visuell wie Referenz.
+  Erwartet: `sgl_render_font3d`, `sgl_render_model` grün, PNGs unter `build/headless/*.png` vorhanden, visuell wie Referenz.
 
 - **Leveleditor:**
   ```bash

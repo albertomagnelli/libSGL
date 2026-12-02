@@ -1,64 +1,51 @@
-# sgl · MeshFont
+# MeshFont – 3D-Glyphennetze
 
-Mesh-Schriften als Dreiecksnetze – keine Texturen, kein Atlas. Die Glyphen
-kommen aus `ttf2mesh` (TrueType-Umrisse, 'glyf') und sind in EM-Einheiten
-angegeben. Die Basisklasse `MeshFontBase` bündelt Metriken, Laden und die
-Netz-Tessellierung; `Font2d`/`Font3d` sind dünne Ableitungen.
+`Font3d` erzeugt extrudierte Glyphennetze aus TrueType-/OpenType-Schriften.
+Die Konturen kommen von FreeType, die Kappen werden mit earcut trianguliert
+und die Seitenwände extrudiert.
 
-- `Font2d` – flache Glyphennetze (Dreiecke in der Ebene)
-- `Font3d` – extrudierte Glyphennetze mit Normalen (für 3D-Schrift)
+## Koordinaten
 
-## Laden
+- EM-Einheiten: `1.0` ist die Geviertbreite.
+- Grundlinie bei `y = 0`, `y` zeigt nach oben.
+- `depth` ist die Gesamttiefe; `z` läuft von `-depth/2` bis `+depth/2`.
+
+## Beispiel
 
 ```cpp
-#include <sgl/MeshFont.hpp>
+const sgl::Font3d font =
+    sgl::Font3d::FromFile("DejaVuSans.ttf");
 
-const sgl::Font2d font = sgl::Font2d::FromFile("DejaVuSans.ttf");
-const sgl::Font3d font3d = sgl::Font3d::FromFile("DejaVuSans.ttf");
+const sgl::GlyphMesh3d mesh =
+    font.glyphMesh3d('A', 0.2f, sgl::MeshQuality::High);
 ```
 
-Suchpfad für Systemschriften (`FindSystemFont()`): Umgebungsvariable
-`SGL_FONT` → übliche Systempfade → verbreitete Ersatzschriften.
-`LIBRAY_FONT` wird nur noch als veralteter Alias gelesen.
+`GlyphMesh3d` enthält:
+
+- `positions` (EM-Einheiten)
+- `normals` je Eckpunkt
+- `indices` (Dreiecke, gegen den Uhrzeigersinn)
 
 ## Metriken
 
-Alle Metriken sind in EM-Einheiten (1.0 = Geviertbreite). Für Pixel gilt:
-
 ```cpp
-f32 width   = font.measure("Hallo", 24.0f);
-f32 advance = font.advance(U'A');      // EM
-f32 kerning = font.kerning(U'V', U'A'); // EM
-u32 lines   = sgl::Font2d::LineCount("zeile 1\nzeile 2");
+const f32 ascent  = font.getAscent();   // EM
+const f32 descent = font.getDescent();  // EM
+const f32 width   = font.measure("Hallo", 20.0f);
+const f32 kern    = font.kerning('A', 'V'); // EM
 ```
 
-## Netze
+Kerning kommt aus `GPOS` (Feature `kern`) bzw. der klassischen `kern`-Tabelle.
 
-```cpp
-const sgl::GlyphMesh    flat = font.glyphMesh(U'A');
-const sgl::GlyphMesh3d solid = font3d.glyphMesh3d(U'A', 0.2f);
-```
+## Cache
 
-`GlyphMesh`/`GlyphMesh3d` liefern Positionen und Indizes (Dreiecke). Der Index
-bereich basiert auf `positions`.
+`cachedGlyphMesh3d(codepoint, depth, quality)` liefert eine stabile Referenz
+auf das gecachte Netz. `clearGlyphCache()` leert den Cache,
+`setGlyphCacheLimit()` begrenzt ihn.
 
-## Caching
+## Hinweise
 
-Renderpfade (2D-Text, 3D-Text) sind ein Hot Path: dieselbe Glyphe würde sonst
-in jedem Frame neu tesselliert. `cachedGlyphMesh()` / `cachedGlyphMesh3d()`
-liefern daher eine stabile Referenz auf ein gecachtes Netz – auch für fehlende
-Glyphen (leeres Netz). Der Cache ist begrenzt und wird bei Überschreitung
-geleert; `clearGlyphCache()`/`setGlyphCacheLimit()` steuern das explizit.
-
-```cpp
-const sgl::GlyphMesh& mesh = font.cachedGlyphMesh(U'A', sgl::MeshQuality::High);
-```
-
-Nicht-Render-Pfade (Build-Skripte, einmalige Konvertierung) können weiterhin
-`glyphMesh()` nutzen und bekommen ein frisches Netz (ohne Cache).
-
-## Fehler
-
-Ladefehler werfen `MeshFontError` mit kontextbezogener Meldung (Datei,
-Ursache). Für den Spielbetrieb sind die Convenience-Funktionen `FromFile()`
-bequem; wenn nötig, mit `try {} catch {}` umgeben.
+- Reine CFF-/OTF-Schriften werden von FreeType unterstützt.
+- `MeshQuality` steuert die Anzahl der Segmente pro Kurve.
+- Für 2D-Text werden Bitmap-/SDF-/MSDF-`Font`-Atlanten verwendet, nicht
+  `Font3d`.

@@ -98,8 +98,8 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Rendering sind getrennt (`Batch2d`, `Render2d`, `BeginBatch2d`/`EndBatch2d`,
   `BeginRender2d`/`EndRender2d`); die Tiefe ergibt sich automatisch aus der
   Zeichenreihenfolge, gezeichnet wird mit `glMultiDrawElements`. Text zeichnet
-  `DrawText` wahlweise als `Font2d`-Mesh (Default, scharf) oder als
-  Bitmap-/SDF-`Font`, auch gemischt mit Formen im selben Batch. Splines:
+  `DrawText` als Bitmap-/SDF-/MSDF-`Font` (Default ist MSDF), auch gemischt mit
+  Formen im selben Batch. Splines:
   `DrawBezierSpline` (kubisch, Kontrollpunkte ausserhalb der Kurve) und
   `DrawCatmullRomSpline` (alle Punkte liegen auf der Kurve), Linienstärke
   jeweils default 1.0. Texturen und Sprites kommen mit Quelle, Tint, Ursprung
@@ -135,11 +135,11 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Bitmap-/SDF-/MSDF-Atlas direkt aus TrueType (`Font::LoadBitmap`,
   `Font::LoadBitmapFromMemory`, `Font::LoadSdf`, `Font::LoadSdfFromMemory`,
   `Font::LoadMsdf`, `Font::LoadMsdfFromMemory`, `Font::LoadDefaultSdf`,
-  `Font::LoadDefaultMsdf`), `pixelSize` als EM-Größe wie bei `Font2d`,
+  `Font::LoadDefaultMsdf`), `pixelSize` als EM-Größe wie bei `Font3d`,
   automatischer SDF/MSDF-Spread, opt-in Pixel-Snapping und Mipmaps für
-  Bitmap-Atlanten, UTF-8, Kerning und Textvermessung (`sgl::Font`)
-- Mesh-Schriften: 2D- und 3D-Glyphennetze aus TrueType-Dateien (`sgl::Font2d`,
-  `sgl::Font3d`)
+  Bitmap-Atlanten, UTF-8, GPOS-/kern-Kerning und Textvermessung (`sgl::Font`)
+- Mesh-Schriften: extrudierte 3D-Glyphennetze aus TrueType/OpenType-Dateien
+  (`sgl::Font3d`)
 - Shader: GLSL-Programme aus Dateien/Quelltext, Includes, Stufen, Uniform-Cache,
   ScopedBind und Fehlerdiagnose (`sgl::Shader`)
 - Texturen: `sgl::Texture2d` und `sgl::CubeMap` über Direct State Access
@@ -197,9 +197,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 | OSMesa | optionales OSMesa-Backend | optional |
 | Catch2 3.7.1 | Tests | unter `third_party/catch2` vendort |
 | SDL_GameControllerDB | Gamepad-Mapping | unter `third_party/gamecontrollerdb` vendort (zlib) |
-| stb_image, stb_image_write, stb_truetype | Bild- und Schriftladen | unter `third_party/stb` vendort (Public Domain/MIT) |
+| stb_image, stb_image_write | Bildladen/-schreiben | unter `third_party/stb` vendort (Public Domain/MIT) |
+| FreeType | einzige TrueType/OpenType-Engine, Hinting, Rasterung, Outlines | unter `third_party/freetype` vendort (FTL/GPLv2), direkt in `sgl` kompiliert |
 | msdfgen 1.13.1 | MSDF-Glyphenatlas | unter `third_party/msdfgen` vendort (MIT), Core direkt in `sgl` kompiliert |
-| ttf2mesh | Mesh-Schriften | unter `third_party/ttf2mesh` vendort (MIT), direkt in `sgl` kompiliert |
+| ttf2mesh (nur GPOS-Kerning) | GPOS-/kern-Parser | nach `src/gl/GposKerning.c` extrahiert (MIT), Lizenz unter `third_party/font-kerning` |
 | miniaudio 0.11 | Audio-Backend (WAV/FLAC/MP3) | unter `third_party/audio` vendort, direkt in `sgl` kompiliert |
 | stb_vorbis 1.24 | Ogg-Vorbis für miniaudio | unter `third_party/audio` vendort (Public Domain), direkt in `sgl` kompiliert |
 | qoa.h | QOA-Decoder/Encoder | unter `third_party/audio` vendort (MIT), direkt in `sgl` kompiliert |
@@ -284,23 +285,20 @@ Die vollständige Liste und Tastenkürzel stehen in
 Der eigenständige OpenGL-Loader-Demo aus dem Minimalbeispiel liegt unter
 `examples/gl_loader/` und heißt `sgl_example_gl_loader`.
 
-Unter `examples/font/` liegen zwei Mesh-Schrift-Beispiele. Sie können im
+Unter `examples/font/` liegen die 3D-Mesh-Schrift-Beispiele. Sie können im
 Fenstermodus oder headless als PNG gerendert werden:
 
 ```bash
-./build/examples/font/sgl_example_meshfont2d
 ./build/examples/font/sgl_example_meshfont3d
-./build/examples/font/sgl_example_meshfont2d --frame /tmp/font2d.png 1280 720
 ./build/examples/font/sgl_example_meshfont3d --frame /tmp/font3d.png 1280 720
 ```
 
 Details: [`examples/font/README.md`](examples/font/README.md).
 
 Unter `examples/2d/` zeigt `sgl_example_2d_scratch` gebatchte Formen und Text im
-selben Batch. `DrawText` ohne Font nutzt den Default-`Font2d`, der beim ersten
-`Window::Create` aus den eingebetteten TTF-Daten geladen wird; `SetDefaultFont2d`
-ersetzt ihn, `DrawText(font, ...)` zeichnet explizit einen `Font2d`, einen
-Bitmap- oder einen SDF-`Font`.
+selben Batch. `DrawText` ohne Font nutzt den Default-MSDF-`Font`, der beim ersten
+`Window::Create` aus den eingebetteten TTF-Daten geladen wird;
+`DrawText(font, ...)` zeichnet explizit einen Bitmap-, SDF- oder MSDF-`Font`.
 
 ```bash
 ./build/examples/2d/sgl_example_2d_scratch

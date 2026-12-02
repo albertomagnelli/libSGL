@@ -56,10 +56,10 @@ set(SGL_DEFINITIONS "")
 set(SGL_PRIVATE_INCLUDE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/audio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/freetype/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/model"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/msdfgen"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ttf2mesh"
 )
 set(SGL_LINK_LIBS glm::glm)
 
@@ -245,7 +245,7 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(SGL_THIRD_PARTY_C_SOURCES
-    third_party/ttf2mesh/ttf2mesh.c
+    src/gl/GposKerning.c
     third_party/audio/miniaudio.c
     third_party/audio/stb_vorbis.c
     third_party/audio/qoa_impl.c
@@ -253,6 +253,7 @@ set(SGL_THIRD_PARTY_C_SOURCES
     third_party/model/cgltf_impl.c
     third_party/model/ufbx.c
     third_party/ecs/flecs.c
+    ${SGL_FREETYPE_SOURCES}
 )
 
 # flecs: schlanker Custom-Build. Die Addon-Auswahl muss fuer den C-Kern und
@@ -274,6 +275,7 @@ set(SGL_FLECS_DEFINITIONS
 # C++-Wrapper um vendorte Header (Implementierung mit Warnungen deaktiviert).
 set(SGL_THIRD_PARTY_CPP_SOURCES
     src/gl/TinyObjLoaderImpl.cpp
+    third_party/msdfgen/ext/import-font.cpp
     third_party/msdfgen/core/Contour.cpp
     third_party/msdfgen/core/DistanceMapping.cpp
     third_party/msdfgen/core/EdgeHolder.cpp
@@ -298,7 +300,7 @@ if(MSVC)
 else()
     set(SGL_THIRD_PARTY_COMPILE_OPTIONS "-w")
     if(SGL_SANITIZE)
-        # Vendorte C-Bibliotheken (z. B. ttf2mesh) haben eigene, bekannte
+        # Vendorte C-Bibliotheken (z. B. FreeType) haben eigene, bekannte
         # Alignmentschwächen; sie sollen den Sanitizer-Lauf nicht blockieren.
         list(APPEND SGL_THIRD_PARTY_COMPILE_OPTIONS "-fno-sanitize=${SGL_SANITIZE}")
     endif()
@@ -331,7 +333,7 @@ target_include_directories(sgl
     PRIVATE ${SGL_PRIVATE_INCLUDE_DIRS})
 target_include_directories(sgl SYSTEM PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/ecs>)
-target_compile_definitions(sgl PRIVATE ${SGL_DEFINITIONS} MSDFGEN_PUBLIC=)
+target_compile_definitions(sgl PRIVATE ${SGL_DEFINITIONS} MSDFGEN_PUBLIC= FT2_BUILD_LIBRARY)
 target_compile_definitions(sgl PUBLIC ${SGL_FLECS_DEFINITIONS})
 target_link_libraries(sgl PUBLIC ${SGL_LINK_LIBS})
 
@@ -383,16 +385,13 @@ endif()
 # ---------------------------------------------------------------------------
 if(SGL_BUILD_TESTS AND SGL_BUILD_EXAMPLES AND SGL_HEADLESS_RENDER_TESTS)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/headless")
-    add_test(NAME sgl_render_font2d
-             COMMAND sgl_example_meshfont2d
-                     --frame "${CMAKE_CURRENT_BINARY_DIR}/headless/font2d.png" 320 180)
     add_test(NAME sgl_render_font3d
              COMMAND sgl_example_meshfont3d
                      --frame "${CMAKE_CURRENT_BINARY_DIR}/headless/font3d.png" 320 180)
     add_test(NAME sgl_render_model
              COMMAND sgl_example_model_viewer
                      --frame "${CMAKE_CURRENT_BINARY_DIR}/headless/model.png" --time 0.5)
-    set_tests_properties(sgl_render_font2d sgl_render_font3d sgl_render_model
+    set_tests_properties(sgl_render_font3d sgl_render_model
                          PROPERTIES TIMEOUT 180)
 endif()
 

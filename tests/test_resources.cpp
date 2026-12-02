@@ -100,7 +100,7 @@ TEST_CASE("ResourceManager parst Manifeste und erkennt doppelte IDs", "[resource
             "root": "assets",
             "images": { "hero": "hero.png" },
             "models": { "level": "level.glb" },
-            "fonts2d": { "ui": "ui.ttf" },
+            "fonts3d": { "ui": "ui.ttf" },
             "sounds": { "coin": "coin.wav" }
         })";
     }

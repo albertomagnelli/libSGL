@@ -48,7 +48,6 @@ public:
         m_map = std::move(*loaded);
         m_loaded = true;
         CenterCamera();
-        m_ui.setFont(GetDefaultFont2d());
     }
 
     void onInput(App& app) override {

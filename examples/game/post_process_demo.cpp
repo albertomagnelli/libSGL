@@ -36,7 +36,6 @@ public:
 
     void onEnter(App& app) override {
         (void)app;
-        m_ui.setFont(GetDefaultFont2d());
         m_settings.camera.position = vec3(0.0f, 3.2f, 7.0f);
         m_settings.camera.target = vec3(0.0f, 0.6f, 0.0f);
         m_settings.path = RenderPath::Forward;

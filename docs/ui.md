@@ -3,8 +3,7 @@
 ## TextLayout
 
 `TextLayout` bricht Text anhand der Schriftmetriken um und berechnet die
-Positionen der einzelnen Zeilen. Es arbeitet CPU-seitig mit `Font` und
-`Font2d`.
+Positionen der einzelnen Zeilen. Es arbeitet CPU-seitig mit `Font`.
 
 ```cpp
 sgl::TextLayoutOptions options;
@@ -39,7 +38,7 @@ Widgets zeichnen direkt in den aktuell aktiven `Batch2d`.
 sgl::BeginBatch2d(&batch);
 
 sgl::Ui2d ui;
-ui.setFont(sgl::GetDefaultFont2d());
+// Optional: ui.setFont(&customFont); sonst wird der Default-MSDF-Font genutzt.
 
 ui.panel({20, 20, 320, 240});
 ui.label({36, 32, 288, 40}, "HUD-Titel");

@@ -83,14 +83,6 @@ public:
             }
         }
 
-        if (const std::filesystem::path fontPath = FindSystemFont(); !fontPath.empty()) {
-            const auto loaded = m_manager.loadFont2d(ResourceId::FromString("ui"), fontPath);
-            if (loaded) {
-                m_font = *loaded;
-            } else {
-                m_error = loaded.error().message;
-            }
-        }
     }
 
     void onInput(App& app) override {
@@ -168,17 +160,13 @@ public:
         std::array<char, 512> text{};
         std::snprintf(text.data(), text.size(),
                       "ResourceManager  |  Manifest: %zu Eintraege  |  Bilder: %zu  Modelle: %zu  "
-                      "Sounds: %zu  Fonts2d: %zu\n"
+                      "Sounds: %zu\n"
                       "Async: %s  |  Hot-Reload zuletzt: %u  |  Space = Coin, R = reloadChanged",
                       m_manifest.entries.size(), m_manager.images().size(),
                       m_manager.models().size(), m_manager.sounds().size(),
-                      m_manager.fonts2d().size(), AsyncStateText(), m_lastReloaded);
+                      AsyncStateText(), m_lastReloaded);
 
-        if (m_font) {
-            DrawText(*m_font, text.data(), vec2(40.0f, 28.0f), 18.0f, WHITE);
-        } else {
-            DrawText(text.data(), vec2(40.0f, 28.0f), 18.0f, WHITE);
-        }
+        DrawText(text.data(), vec2(40.0f, 28.0f), 18.0f, WHITE);
 
         if (!m_error.empty()) {
             DrawText(m_error, vec2(40.0f, 390.0f), 16.0f, Color{255, 120, 120, 255});
@@ -212,7 +200,6 @@ private:
     ResourceHandle<Image> m_asyncImage{};
     ResourceHandle<Model> m_model{};
     ResourceHandle<Sound> m_sound{};
-    ResourceHandle<Font2d> m_font{};
     AsyncResource<Image> m_async{};
     Texture2d m_texture{};
     Texture2d m_asyncTexture{};

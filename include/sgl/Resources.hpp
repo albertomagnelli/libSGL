@@ -352,7 +352,6 @@ enum class ResourceKind : u8 {
     Image,
     Model,
     Font,
-    Font2d,
     Font3d,
     Sound,
     Shader,
@@ -398,8 +397,6 @@ public:
     [[nodiscard]] const ResourceCache<Model>& models() const noexcept { return m_models; }
     [[nodiscard]] ResourceCache<Font>& fonts() noexcept { return m_fonts; }
     [[nodiscard]] const ResourceCache<Font>& fonts() const noexcept { return m_fonts; }
-    [[nodiscard]] ResourceCache<Font2d>& fonts2d() noexcept { return m_fonts2d; }
-    [[nodiscard]] const ResourceCache<Font2d>& fonts2d() const noexcept { return m_fonts2d; }
     [[nodiscard]] ResourceCache<Font3d>& fonts3d() noexcept { return m_fonts3d; }
     [[nodiscard]] const ResourceCache<Font3d>& fonts3d() const noexcept { return m_fonts3d; }
     [[nodiscard]] ResourceCache<Sound>& sounds() noexcept { return m_sounds; }
@@ -424,11 +421,6 @@ public:
     [[nodiscard]] std::expected<ResourceHandle<Font>, ResourceError>
     loadFont(const ResourceId id, const std::filesystem::path& path);
 
-    [[nodiscard]] std::expected<ResourceHandle<Font2d>, ResourceError>
-    loadFont2d(const std::filesystem::path& path);
-    [[nodiscard]] std::expected<ResourceHandle<Font2d>, ResourceError>
-    loadFont2d(const ResourceId id, const std::filesystem::path& path);
-
     [[nodiscard]] std::expected<ResourceHandle<Font3d>, ResourceError>
     loadFont3d(const std::filesystem::path& path);
     [[nodiscard]] std::expected<ResourceHandle<Font3d>, ResourceError>
@@ -451,7 +443,6 @@ public:
         if constexpr (std::is_same_v<T, Image>) return loadImage(path);
         else if constexpr (std::is_same_v<T, Model>) return loadModel(path);
         else if constexpr (std::is_same_v<T, Font>) return loadFont(path);
-        else if constexpr (std::is_same_v<T, Font2d>) return loadFont2d(path);
         else if constexpr (std::is_same_v<T, Font3d>) return loadFont3d(path);
         else if constexpr (std::is_same_v<T, Sound>) return loadSound(path);
         else if constexpr (std::is_same_v<T, Shader>) return loadShader(path);
@@ -464,7 +455,6 @@ public:
         if constexpr (std::is_same_v<T, Image>) return loadImage(id, path);
         else if constexpr (std::is_same_v<T, Model>) return loadModel(id, path);
         else if constexpr (std::is_same_v<T, Font>) return loadFont(id, path);
-        else if constexpr (std::is_same_v<T, Font2d>) return loadFont2d(id, path);
         else if constexpr (std::is_same_v<T, Font3d>) return loadFont3d(id, path);
         else if constexpr (std::is_same_v<T, Sound>) return loadSound(id, path);
         else if constexpr (std::is_same_v<T, Shader>) return loadShader(id, path);
@@ -479,7 +469,6 @@ private:
     ResourceCache<Image> m_images;
     ResourceCache<Model> m_models;
     ResourceCache<Font> m_fonts;
-    ResourceCache<Font2d> m_fonts2d;
     ResourceCache<Font3d> m_fonts3d;
     ResourceCache<Sound> m_sounds;
     ResourceCache<Shader> m_shaders;

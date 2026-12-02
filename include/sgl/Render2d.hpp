@@ -36,8 +36,8 @@
 #include <vector>
 
 #include "Color.hpp"
+#include "Font.hpp"
 #include "Geometry.hpp"
-#include "MeshFont.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -227,11 +227,9 @@ void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationDegrees = 0.0f)
 
 // ── Text ────────────────────────────────────────────────────────────────────
 //
-// position ist die linke obere Ecke des Textblocks. Der Default-Font2d wird
-// beim ersten Window::Create aus den eingebetteten TTF-Daten geladen.
-
-void SetDefaultFont2d(Font2d font);
-[[nodiscard]] const Font2d* GetDefaultFont2d();
+// position ist die linke obere Ecke des Textblocks. Der Default-Font ist ein
+// MSDF-Atlas aus der eingebetteten TTF und wird beim ersten Window::Create
+// geladen.
 
 // Opt-in: rundet Glyph-Ursprünge auf ganze Pixel. Sinnvoll fuer kleine
 // Bitmap-Schriften; SDF/MSDF bleiben standardmaessig subpixelgenau.
@@ -239,12 +237,6 @@ void SetTextPixelSnap(bool enabled);
 [[nodiscard]] bool IsTextPixelSnap();
 
 void DrawText(std::string_view text, vec2 position, f32 pixelSize, Color color);
-
-void DrawText(std::string_view text, vec2 position, f32 pixelSize, Color color,
-              MeshQuality quality);
-
-void DrawText(const Font2d& font, std::string_view text, vec2 position, f32 pixelSize,
-              Color color, MeshQuality quality = MeshQuality::High);
 
 void DrawText(const Font& font, std::string_view text, vec2 position, f32 pixelSize,
               Color color);

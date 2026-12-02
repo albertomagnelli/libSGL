@@ -4,7 +4,7 @@
 // sgl · TextLayout
 //
 // Mehrzeiliger Text mit Umbruch und Ausrichtung. Arbeitet CPU-seitig mit den
-// Metriken von Font (Bitmap/SDF) und Font2d (MeshFont) und ist damit auch ohne
+// Metriken von Font (Bitmap/SDF/MSDF) und ist damit auch ohne
 // OpenGL testbar.
 //
 //   TextLayoutOptions options;
@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "Font.hpp"
-#include "MeshFont.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -72,10 +71,6 @@ inline f32 LineHeightPixels(const Font& font, const f32 pixelSize) noexcept {
     const FontMetrics& metrics = font.getMetrics();
     const f32 scale = metrics.size > 0.0f ? pixelSize / metrics.size : 1.0f;
     return metrics.lineHeight * scale;
-}
-
-inline f32 LineHeightPixels(const Font2d& font, const f32 pixelSize) noexcept {
-    return font.getLineHeight() * pixelSize;
 }
 
 template <typename FontT>
@@ -200,12 +195,6 @@ TextLayoutResult LayoutTextImpl(const FontT& font, const std::string_view text, 
 } // namespace detail
 
 [[nodiscard]] inline TextLayoutResult LayoutText(const Font& font, const std::string_view text,
-                                                 const f32 pixelSize,
-                                                 const TextLayoutOptions& options = {}) {
-    return detail::LayoutTextImpl(font, text, pixelSize, options);
-}
-
-[[nodiscard]] inline TextLayoutResult LayoutText(const Font2d& font, const std::string_view text,
                                                  const f32 pixelSize,
                                                  const TextLayoutOptions& options = {}) {
     return detail::LayoutTextImpl(font, text, pixelSize, options);

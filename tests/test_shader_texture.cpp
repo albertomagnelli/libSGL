@@ -725,7 +725,7 @@ TEST_CASE("Draw ohne Batch und Rendern waehrend Collection werden ignoriert", "[
     REQUIRE(pixel[0] > 200);
 }
 
-TEST_CASE("DrawText mit Default-Font2d, Bitmap-Font und SDF", "[gl][text]") {
+TEST_CASE("DrawText mit Default-Font, Bitmap-Font und SDF", "[gl][text]") {
     if (std::getenv("DISPLAY") == nullptr) {
         SKIP("DISPLAY ist nicht gesetzt.");
     }
@@ -754,8 +754,8 @@ TEST_CASE("DrawText mit Default-Font2d, Bitmap-Font und SDF", "[gl][text]") {
         return visible;
     };
 
-    // Default-Font2d, beim Window::Create aus den eingebetteten TTF-Daten geladen.
-    REQUIRE(GetDefaultFont2d() != nullptr);
+    // Default-MSDF-Font, beim Window::Create aus den eingebetteten TTF-Daten.
+    REQUIRE(g_defaultFont.isValid());
 
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     BeginBatch2d();
@@ -808,20 +808,20 @@ TEST_CASE("DrawText mit Default-Font2d, Bitmap-Font und SDF", "[gl][text]") {
     EndRender2d();
     REQUIRE(countVisiblePixels() > 0);
 
-    // Shape, Bitmap-Text und Font2d-Text in einem Batch.
+    // Shape, Bitmap-Text und SDF/MSDF-Text in einem Batch.
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     BeginBatch2d();
     DrawRectangle(Rectangle{0.0f, 0.0f, static_cast<f32>(size.x), static_cast<f32>(size.y)},
                   Color{0, 0, 40, 255});
     DrawText(bitmap, "A", vec2(2.0f, 2.0f), 24.0f, WHITE);
-    DrawText(*GetDefaultFont2d(), "B", vec2(28.0f, 2.0f), 24.0f, YELLOW);
+    DrawText(g_defaultFont, "B", vec2(28.0f, 2.0f), 24.0f, YELLOW);
     EndBatch2d();
     BeginRender2d();
     EndRender2d();
     REQUIRE(countVisiblePixels() > 0);
 }
 
-TEST_CASE("DrawText ohne Batch und SetDefaultFont2d", "[gl][text]") {
+TEST_CASE("DrawText ohne Batch nutzt keinen Puffer", "[gl][text]") {
     if (std::getenv("DISPLAY") == nullptr) {
         SKIP("DISPLAY ist nicht gesetzt.");
     }
@@ -836,27 +836,8 @@ TEST_CASE("DrawText ohne Batch und SetDefaultFont2d", "[gl][text]") {
     DrawText("ohne Batch", vec2(0.0f, 0.0f), 16.0f, WHITE);
     REQUIRE(batch.isEmpty());
 
-    // Der eingebettete Default-Font2d ist nach Window::Create vorhanden.
-    REQUIRE(GetDefaultFont2d() != nullptr);
-
-    // Eine Systemschrift ersetzt den Default, sofern vorhanden.
-    const std::filesystem::path path = FindSystemFont();
-    if (path.empty()) {
-        SKIP("Keine Systemschrift gefunden.");
-    }
-
-    const Font2d* before = GetDefaultFont2d();
-    SetDefaultFont2d(Font2d::FromFile(path));
-
-    const Font2d* after = GetDefaultFont2d();
-    REQUIRE(after != nullptr);
-    REQUIRE(after == before);
-    REQUIRE(after->isValid());
-
-    // Ein ungueltiger Font wird abgelehnt, der Default bleibt erhalten.
-    SetDefaultFont2d(Font2d{});
-    REQUIRE(GetDefaultFont2d() == before);
-    REQUIRE(GetDefaultFont2d()->isValid());
+    // Der eingebettete Default-Font ist nach Window::Create vorhanden.
+    REQUIRE(g_defaultFont.isValid());
 }
 
 TEST_CASE("Bezier- und Catmull-Rom-Splines zeichnen", "[gl][splines]") {

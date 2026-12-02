@@ -155,7 +155,7 @@ void RenderSystem::collectSprites(scene::Scene& scene) {
 }
 
 void RenderSystem::collectText(scene::Scene& scene) {
-    const Font2d* font = GetDefaultFont2d();
+    const Font* font = g_defaultFont.isValid() ? &g_defaultFont : nullptr;
     if (font == nullptr) return;
 
     scene.world.each(

@@ -11,7 +11,6 @@ namespace {
 using ImageLoader = ResourceCache<Image>::Loader;
 using ModelLoader = ResourceCache<Model>::Loader;
 using FontLoader = ResourceCache<Font>::Loader;
-using Font2dLoader = ResourceCache<Font2d>::Loader;
 using Font3dLoader = ResourceCache<Font3d>::Loader;
 using SoundLoader = ResourceCache<Sound>::Loader;
 using ShaderLoader = ResourceCache<Shader>::Loader;
@@ -42,17 +41,6 @@ FontLoader MakeFontLoader() {
     return [](const std::filesystem::path& path) -> std::expected<Font, ResourceError> {
         try {
             return Font::Load(path);
-        } catch (const std::exception& error) {
-            return std::unexpected(
-                detail::MakeResourceError(ResourceErrorCode::LoadFailed, error.what()));
-        }
-    };
-}
-
-Font2dLoader MakeFont2dLoader() {
-    return [](const std::filesystem::path& path) -> std::expected<Font2d, ResourceError> {
-        try {
-            return Font2d::FromFile(path);
         } catch (const std::exception& error) {
             return std::unexpected(
                 detail::MakeResourceError(ResourceErrorCode::LoadFailed, error.what()));
@@ -185,7 +173,6 @@ ResourceManager::loadManifest(const std::filesystem::path& file) const {
     const std::pair<const char*, ResourceKind> categories[] = {
         {"images", ResourceKind::Image},   {"textures", ResourceKind::Image},
         {"models", ResourceKind::Model},   {"fonts", ResourceKind::Font},
-        {"fonts2d", ResourceKind::Font2d}, {"font2d", ResourceKind::Font2d},
         {"fonts3d", ResourceKind::Font3d}, {"font3d", ResourceKind::Font3d},
         {"sounds", ResourceKind::Sound},   {"shaders", ResourceKind::Shader},
     };
@@ -235,16 +222,6 @@ ResourceManager::loadFont(const ResourceId id, const std::filesystem::path& path
     return m_fonts.load(id, resolve(path), MakeFontLoader());
 }
 
-std::expected<ResourceHandle<Font2d>, ResourceError>
-ResourceManager::loadFont2d(const std::filesystem::path& path) {
-    return loadFont2d(ResourceId::FromPath(path), path);
-}
-
-std::expected<ResourceHandle<Font2d>, ResourceError>
-ResourceManager::loadFont2d(const ResourceId id, const std::filesystem::path& path) {
-    return m_fonts2d.load(id, resolve(path), MakeFont2dLoader());
-}
-
 std::expected<ResourceHandle<Font3d>, ResourceError>
 ResourceManager::loadFont3d(const std::filesystem::path& path) {
     return loadFont3d(ResourceId::FromPath(path), path);
@@ -280,7 +257,6 @@ u32 ResourceManager::reloadChanged() {
     reloaded += m_images.reloadChanged(MakeImageLoader());
     reloaded += m_models.reloadChanged(MakeModelLoader());
     reloaded += m_fonts.reloadChanged(MakeFontLoader());
-    reloaded += m_fonts2d.reloadChanged(MakeFont2dLoader());
     reloaded += m_fonts3d.reloadChanged(MakeFont3dLoader());
     reloaded += m_sounds.reloadChanged(MakeSoundLoader());
     // Shader lesen ihre Stufen selbst neu ein (Shader::reload()); auf diese

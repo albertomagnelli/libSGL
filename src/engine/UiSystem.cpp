@@ -58,8 +58,6 @@ void UiSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
                         static_cast<f32>(std::max(GetScreenHeight(), 1)));
     }
 
-    m_ui.setFont(GetDefaultFont2d());
-
     m_batch2d.clear();
     BeginBatch2d(&m_batch2d);
 

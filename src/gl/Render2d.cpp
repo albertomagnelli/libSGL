@@ -958,66 +958,6 @@ void AddText(const Font& font, const std::string_view text, const vec2 position,
     }
 }
 
-void AddText(const Font2d& font, const std::string_view text, const vec2 position,
-             const f32 pixelSize, const Color color, const MeshQuality quality) {
-    if (!font.isValid() || (pixelSize <= 0.0f)) return;
-
-    const u32 baseVertex = static_cast<u32>(VertexCount());
-    const u32 baseIndex  = static_cast<u32>(IndexCount());
-
-    f32                penX = position.x;
-    f32                baseline = position.y + (font.getAscent() * pixelSize);
-    std::optional<u32> previous;
-    bool               anyGlyph = false;
-
-    const f32 spaceAdvance =
-        font.advance(' ') > 0.0f ? font.advance(' ') * pixelSize : pixelSize * 0.25f;
-
-    for (const u32 codepoint : DecodeUtf8(text)) {
-        if (codepoint == '\n') {
-            penX = position.x;
-            baseline += font.getLineHeight() * pixelSize;
-            previous.reset();
-            continue;
-        }
-
-        if (codepoint == '\r') continue;
-
-        if (codepoint == '\t') {
-            penX += spaceAdvance * 4.0f;
-            previous.reset();
-            continue;
-        }
-
-        if (previous.has_value()) penX += font.kerning(*previous, codepoint) * pixelSize;
-
-        const GlyphMesh& mesh = font.cachedGlyphMesh(codepoint, quality);
-        if (!mesh.isEmpty()) {
-            const u32 glyphBase = static_cast<u32>(VertexCount());
-            const f32 glyphX = g_textPixelSnap ? std::round(penX) : penX;
-            const f32 glyphBaseline =
-                g_textPixelSnap ? std::round(baseline) : baseline;
-
-            for (const vec2& point : mesh.positions) {
-                AddVertex(vec2(glyphX + (point.x * pixelSize),
-                               glyphBaseline - (point.y * pixelSize)),
-                          vec2(0.0f), color, 0.0f);
-            }
-
-            for (const u32 index : mesh.indices) AddIndex(glyphBase + index);
-            anyGlyph = true;
-        }
-
-        penX += font.advance(codepoint) * pixelSize;
-        previous = codepoint;
-    }
-
-    if (anyGlyph) {
-        AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
-                   static_cast<u32>(IndexCount()) - baseIndex);
-    }
-}
-
 void AssignDepths(Batch2d& batch) {
     const std::size_t count = detail::Batch2dAccess::CommandCount(batch);
 
@@ -1361,41 +1301,13 @@ void SetTextPixelSnap(const bool enabled) { g_textPixelSnap = enabled; }
 
 bool IsTextPixelSnap() { return g_textPixelSnap; }
 
-void SetDefaultFont2d(Font2d font) {
-    if (!font.isValid()) {
-        SLOGW << "SetDefaultFont2d: Schrift ist ungueltig";
-        return;
-    }
-
-    g_defaultFont2d = std::move(font);
-}
-
-const Font2d* GetDefaultFont2d() {
-    return g_defaultFont2d.isValid() ? &g_defaultFont2d : nullptr;
-}
-
 void DrawText(const Font& font, const std::string_view text, const vec2 position,
               const f32 pixelSize, const Color color) {
     Collect([&] { AddText(font, text, position, pixelSize, color); });
 }
 
-void DrawText(const Font2d& font, const std::string_view text, const vec2 position,
-              const f32 pixelSize, const Color color, const MeshQuality quality) {
-    Collect([&] { AddText(font, text, position, pixelSize, color, quality); });
-}
-
 void DrawText(const std::string_view text, const vec2 position, const f32 pixelSize,
               const Color color) {
-    DrawText(text, position, pixelSize, color, MeshQuality::High);
-}
-
-void DrawText(const std::string_view text, const vec2 position, const f32 pixelSize,
-              const Color color, const MeshQuality quality) {
-    if (g_defaultFont2d.isValid()) {
-        DrawText(g_defaultFont2d, text, position, pixelSize, color, quality);
-        return;
-    }
-
     if (g_defaultFont.isValid()) {
         DrawText(g_defaultFont, text, position, pixelSize, color);
         return;
@@ -1403,7 +1315,7 @@ void DrawText(const std::string_view text, const vec2 position, const f32 pixelS
 
     static bool warned = false;
     if (!warned) {
-        SLOGW << "DrawText: kein Default-Font2d und kein Bitmap-Font vorhanden";
+        SLOGW << "DrawText: kein Default-Font vorhanden";
         warned = true;
     }
 }

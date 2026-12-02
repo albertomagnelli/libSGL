@@ -211,10 +211,10 @@ TEST_CASE("LoadBitmapFromMemory erzeugt einen Bitmap-Font", "[font]") {
                       FontError);
 }
 
-TEST_CASE("Atlas-Schriften nutzen dieselbe EM-Skalierung wie MeshFont",
+TEST_CASE("Atlas-Schriften nutzen dieselbe EM-Skalierung wie Font3d",
           "[font]") {
     constexpr f32 pixelSize = 15.0f;
-    const Font2d mesh = Font2d::FromMemory(GetDefaultFontData());
+    const Font3d mesh = Font3d::FromMemory(GetDefaultFontData());
     const f32 meshAscent = mesh.getAscent() * pixelSize;
 
     const Font bitmap = Font::LoadDefault();
@@ -376,6 +376,25 @@ TEST_CASE("Text-Pixel-Snapping ist opt-in", "[font]") {
     REQUIRE(IsTextPixelSnap());
     SetTextPixelSnap(false);
     REQUIRE_FALSE(IsTextPixelSnap());
+}
+
+TEST_CASE("GPOS-Kerning wird aus Systemschriften gelesen", "[font][kerning]") {
+    const std::filesystem::path path = FindSystemFont();
+    if (path.empty()) {
+        SKIP("Keine Systemschrift gefunden.");
+    }
+
+    const Font font = Font::LoadSdf(path, 32.0f);
+    bool found = false;
+    for (u32 left = U'A'; left <= U'Z' && !found; ++left) {
+        for (u32 right = U'A'; right <= U'Z'; ++right) {
+            if (font.kerning(left, right) != 0.0f) {
+                found = true;
+                break;
+            }
+        }
+    }
+    REQUIRE(found);
 }
 
 TEST_CASE("LoadDefault Kerning-Werte liegen in Atlaspixeln", "[font]") {

@@ -31,11 +31,11 @@ auto main() -> i32 {
       {520.0f, 220.0f}, {520.0f, 320.0f}, {420.0f, 320.0f},
   }};
 
-  // Eigene Font2d aus einer Systemschrift; muss bis zum Rendern des Batches
-  // am Leben bleiben.
-  Font2d customFont;
+  // Eigener MSDF-Font aus einer Systemschrift; muss bis zum Rendern des
+  // Batches am Leben bleiben.
+  Font customFont;
   if (const std::filesystem::path path = FindSystemFont(); !path.empty()) {
-    customFont = Font2d::FromFile(path);
+    customFont = Font::LoadMsdf(path, 32.0f);
   }
 
   // Prozedurale Textur fuer DrawTexture/DrawSprite. Textur und Sprite muessen
@@ -106,11 +106,11 @@ auto main() -> i32 {
     DrawSprite(sprite, vec2{700.0f, 520.0f}, -15.0f);
   }
 
-  // Text mit dem Default-Font2d (scharfes Mesh aus den eingebetteten TTF-Daten).
-  DrawText("Default-Font2d: scharfes Mesh", vec2{600.0f, 40.0f}, 28.0f, WHITE);
+  // Text mit dem Default-MSDF-Font aus den eingebetteten TTF-Daten.
+  DrawText("Default-MSDF: skalierbar", vec2{600.0f, 40.0f}, 28.0f, WHITE);
 
   if (customFont.isValid()) {
-    DrawText(customFont, "Font2d aus Systemschrift", vec2{600.0f, 600.0f}, 24.0f, YELLOW);
+    DrawText(customFont, "MSDF aus Systemschrift", vec2{600.0f, 600.0f}, 24.0f, YELLOW);
   }
 
   EndBatch2d();

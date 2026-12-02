@@ -1,85 +1,480 @@
 #include <sgl/MeshFont.hpp>
 
 #include <sgl/Font.hpp>
-
-#include <glm/geometric.hpp>
 #include <sgl/Log.hpp>
 
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <iterator>
+#include "FreeTypeFace.hpp"
 
-extern "C" {
-#include "ttf2mesh.h"
-}
+#include <glm/geometric.hpp>
+#include <mapbox/earcut.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
+#include <vector>
+
+#include <ft2build.h>
+#include FT_OUTLINE_H
 
 namespace sgl {
 namespace {
 
-// Fehlertext zu einem TTF_XXX-Code, mit Hinweis auf den häufigsten Grund.
-std::string ErrorText(const i32 code, const std::string& file) {
-    std::string reason;
-    switch (code) {
-        case TTF_ERR_NOMEM:
-            reason = "kein Speicher";
-            break;
-        case TTF_ERR_SIZE:
-            reason = "Datei ist größer als 32 MB";
-            break;
-        case TTF_ERR_OPEN:
-            reason = "Datei nicht lesbar";
-            break;
-        case TTF_ERR_VER:
-            reason = "unbekannte sfnt-Version (erwartet TrueType oder 'OTTO')";
-            break;
-        case TTF_ERR_FMT:
-            reason = "beschädigte Dateistruktur";
-            break;
-        case TTF_ERR_NOTAB:
-            reason = "keine 'glyf'-Tabelle – reine CFF-Schrift (.otf), bitte nach TTF wandeln";
-            break;
-        case TTF_ERR_CSUM:
-            reason = "Prüfsumme stimmt nicht";
-            break;
-        case TTF_ERR_UTAB:
-            reason = "nicht unterstütztes Tabellenformat";
-            break;
-        case TTF_ERR_NO_OUTLINE:
-            reason = "Zeichen ohne Umriss";
-            break;
-        default:
-            reason = "Fehler " + std::to_string(code);
-            break;
+constexpr f64 kGeometryEpsilon = 1e-9;
+
+vec2 ToEm(const FT_Vector& point, const f32 scale) {
+    return vec2(static_cast<f32>(point.x) * scale,
+                static_cast<f32>(point.y) * scale);
+}
+
+f64 SignedArea(const std::vector<vec2>& points) {
+    f64 area = 0.0;
+    const std::size_t count = points.size();
+    for (std::size_t index = 0; index < count; ++index) {
+        const vec2& a = points[index];
+        const vec2& b = points[(index + 1) % count];
+        area += static_cast<f64>(a.x) * static_cast<f64>(b.y) -
+                static_cast<f64>(b.x) * static_cast<f64>(a.y);
     }
-    return "Schrift '" + file + "' konnte nicht geladen werden: " + reason;
+    return area * 0.5;
 }
 
-std::string FamilyOf(const ttf_t* font) {
-    if (font == nullptr || font->names.family == nullptr) {
-        return {};
+struct Ring {
+    std::vector<vec2> points;
+    f64 area{0.0};
+};
+
+struct OutlineCollector {
+    std::vector<std::vector<vec2>> contours;
+    std::vector<vec2> current;
+    vec2 start{0.0f};
+    vec2 last{0.0f};
+    f32 scale{1.0f};
+    i32 segments{20};
+
+    void Flush() {
+        if (current.size() >= 3) {
+            if (glm::distance(current.front(), current.back()) < 1e-6f) {
+                current.pop_back();
+            }
+            if (current.size() >= 3) {
+                contours.push_back(std::move(current));
+            }
+        }
+        current.clear();
     }
-    return font->names.family;
+
+    void MoveTo(const FT_Vector* to) {
+        Flush();
+        last = start = ToEm(*to, scale);
+        current.push_back(last);
+    }
+
+    void LineTo(const FT_Vector* to) {
+        const vec2 point = ToEm(*to, scale);
+        if (glm::distance(point, last) > 1e-6f) {
+            current.push_back(point);
+        }
+        last = point;
+    }
+
+    void ConicTo(const FT_Vector* control, const FT_Vector* to) {
+        const vec2 c = ToEm(*control, scale);
+        const vec2 end = ToEm(*to, scale);
+        for (i32 index = 1; index <= segments; ++index) {
+            const f32 t = static_cast<f32>(index) / static_cast<f32>(segments);
+            const f32 it = 1.0f - t;
+            const vec2 point = it * it * last + 2.0f * it * t * c + t * t * end;
+            current.push_back(point);
+        }
+        last = end;
+    }
+
+    void CubicTo(const FT_Vector* control1, const FT_Vector* control2,
+                 const FT_Vector* to) {
+        const vec2 c1 = ToEm(*control1, scale);
+        const vec2 c2 = ToEm(*control2, scale);
+        const vec2 end = ToEm(*to, scale);
+        for (i32 index = 1; index <= segments; ++index) {
+            const f32 t = static_cast<f32>(index) / static_cast<f32>(segments);
+            const f32 it = 1.0f - t;
+            const vec2 point = it * it * it * last +
+                               3.0f * it * it * t * c1 +
+                               3.0f * it * t * t * c2 + t * t * t * end;
+            current.push_back(point);
+        }
+        last = end;
+    }
+};
+
+int MoveToCallback(const FT_Vector* to, void* user) {
+    static_cast<OutlineCollector*>(user)->MoveTo(to);
+    return 0;
 }
 
-f32 AdvanceOf(const ttf_t* font, const u32 codepoint) {
-    const i32 index = ttf_find_glyph(font, codepoint);
-    return index < 0 ? 0.0f : font->glyphs[index].advance;
+int LineToCallback(const FT_Vector* to, void* user) {
+    static_cast<OutlineCollector*>(user)->LineTo(to);
+    return 0;
 }
 
-f32 KerningOf(const ttf_t* font, const u32 left, const u32 right) {
-    if (font == nullptr || font->em_scale <= 0.0f) {
+int ConicToCallback(const FT_Vector* control, const FT_Vector* to, void* user) {
+    static_cast<OutlineCollector*>(user)->ConicTo(control, to);
+    return 0;
+}
+
+int CubicToCallback(const FT_Vector* control1, const FT_Vector* control2,
+                    const FT_Vector* to, void* user) {
+    static_cast<OutlineCollector*>(user)->CubicTo(control1, control2, to);
+    return 0;
+}
+
+std::vector<Ring> ExtractRings(const detail::FreeTypeFace& typeface,
+                               const u32 codepoint, const MeshQuality quality) {
+    std::vector<Ring> rings;
+    if (!typeface.isValid() || typeface.unitsPerEm() == 0) {
+        return rings;
+    }
+
+    FT_Face face = typeface.face();
+    const FT_UInt glyphIndex = typeface.glyphIndex(codepoint);
+    if (glyphIndex == 0) {
+        return rings;
+    }
+
+    if (FT_Load_Glyph(face, glyphIndex,
+                      FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                          FT_LOAD_NO_BITMAP) != 0 ||
+        face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
+        return rings;
+    }
+
+    OutlineCollector collector;
+    collector.scale = 1.0f / static_cast<f32>(typeface.unitsPerEm());
+    collector.segments = std::max<i32>(2, static_cast<i32>(quality));
+
+    FT_Outline_Funcs functions{};
+    functions.move_to = &MoveToCallback;
+    functions.line_to = &LineToCallback;
+    functions.conic_to = &ConicToCallback;
+    functions.cubic_to = &CubicToCallback;
+    functions.shift = 0;
+    functions.delta = 0;
+
+    if (FT_Outline_Decompose(&face->glyph->outline, &functions, &collector) != 0) {
+        return rings;
+    }
+    collector.Flush();
+
+    rings.reserve(collector.contours.size());
+    for (std::vector<vec2>& points : collector.contours) {
+        if (points.size() < 3) {
+            continue;
+        }
+        Ring ring;
+        ring.points = std::move(points);
+        ring.area = SignedArea(ring.points);
+        if (std::abs(ring.area) > kGeometryEpsilon) {
+            rings.push_back(std::move(ring));
+        }
+    }
+    return rings;
+}
+
+bool PointInRing(const vec2 point, const std::vector<vec2>& ring) {
+    bool inside = false;
+    const std::size_t count = ring.size();
+    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+        const vec2& a = ring[i];
+        const vec2& b = ring[j];
+        const bool crosses = ((a.y > point.y) != (b.y > point.y)) &&
+                             (point.x < (b.x - a.x) * (point.y - a.y) /
+                                                (b.y - a.y + 1e-30f) +
+                                            a.x);
+        if (crosses) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+struct Island {
+    std::size_t outer{0};
+    std::vector<std::size_t> holes;
+};
+
+std::vector<Island> GroupRings(const std::vector<Ring>& rings) {
+    std::vector<Island> islands;
+    if (rings.empty()) {
+        return islands;
+    }
+
+    f64 largest = 0.0;
+    f64 outerSign = 1.0;
+    for (const Ring& ring : rings) {
+        if (std::abs(ring.area) > largest) {
+            largest = std::abs(ring.area);
+            outerSign = ring.area >= 0.0 ? 1.0 : -1.0;
+        }
+    }
+
+    std::vector<std::size_t> outers;
+    std::vector<std::size_t> holes;
+    for (std::size_t index = 0; index < rings.size(); ++index) {
+        if ((rings[index].area >= 0.0 ? 1.0 : -1.0) == outerSign) {
+            outers.push_back(index);
+        } else {
+            holes.push_back(index);
+        }
+    }
+
+    islands.reserve(outers.size());
+    for (const std::size_t outer : outers) {
+        islands.push_back(Island{outer, {}});
+    }
+
+    for (const std::size_t hole : holes) {
+        const vec2 probe = rings[hole].points.front();
+        std::size_t best = islands.size();
+        f64 bestArea = 1e300;
+        for (std::size_t index = 0; index < islands.size(); ++index) {
+            const Ring& outer = rings[islands[index].outer];
+            if (!PointInRing(probe, outer.points)) {
+                continue;
+            }
+            const f64 area = std::abs(outer.area);
+            if (area < bestArea) {
+                bestArea = area;
+                best = index;
+            }
+        }
+        if (best < islands.size()) {
+            islands[best].holes.push_back(hole);
+        }
+    }
+
+    return islands;
+}
+
+void AddCap(GlyphMesh3d& mesh, const std::vector<Ring>& rings,
+            const Island& island, const f32 halfDepth, const bool front) {
+    std::vector<std::vector<std::array<f64, 2>>> polygon;
+    std::vector<vec2> combined;
+
+    auto append = [&](const std::vector<vec2>& ring) {
+        std::vector<std::array<f64, 2>> points;
+        points.reserve(ring.size());
+        for (const vec2& point : ring) {
+            points.push_back({static_cast<f64>(point.x),
+                              static_cast<f64>(point.y)});
+            combined.push_back(point);
+        }
+        polygon.push_back(std::move(points));
+    };
+
+    append(rings[island.outer].points);
+    for (const std::size_t hole : island.holes) {
+        append(rings[hole].points);
+    }
+
+    const std::vector<u32> triangles = mapbox::earcut<u32>(polygon);
+    const f32 z = front ? halfDepth : -halfDepth;
+    const vec3 normal = front ? vec3(0.0f, 0.0f, 1.0f) : vec3(0.0f, 0.0f, -1.0f);
+
+    for (std::size_t index = 0; index + 2 < triangles.size(); index += 3) {
+        u32 i0 = triangles[index + 0];
+        u32 i1 = triangles[index + 1];
+        u32 i2 = triangles[index + 2];
+
+        const vec2& a = combined[i0];
+        const vec2& b = combined[i1];
+        const vec2& c = combined[i2];
+        const f32 cross = (b.x - a.x) * (c.y - a.y) -
+                          (b.y - a.y) * (c.x - a.x);
+        if ((front && cross < 0.0f) || (!front && cross > 0.0f)) {
+            std::swap(i1, i2);
+        }
+
+        const u32 base = static_cast<u32>(mesh.positions.size());
+        mesh.positions.emplace_back(combined[i0].x, combined[i0].y, z);
+        mesh.positions.emplace_back(combined[i1].x, combined[i1].y, z);
+        mesh.positions.emplace_back(combined[i2].x, combined[i2].y, z);
+        mesh.normals.push_back(normal);
+        mesh.normals.push_back(normal);
+        mesh.normals.push_back(normal);
+        mesh.indices.push_back(base + 0);
+        mesh.indices.push_back(base + 1);
+        mesh.indices.push_back(base + 2);
+    }
+}
+
+void AddWalls(GlyphMesh3d& mesh, const std::vector<Ring>& rings,
+              const f32 halfDepth) {
+    for (const Ring& ring : rings) {
+        const bool ccw = ring.area >= 0.0;
+        const std::size_t count = ring.points.size();
+        for (std::size_t index = 0; index < count; ++index) {
+            const vec2& a = ring.points[index];
+            const vec2& b = ring.points[(index + 1) % count];
+            const vec2 direction = b - a;
+            const f32 length = glm::length(direction);
+            if (length < 1e-6f) {
+                continue;
+            }
+
+            vec2 normal2d;
+            if (ccw) {
+                normal2d = vec2(direction.y, -direction.x) / length;
+            } else {
+                normal2d = vec2(-direction.y, direction.x) / length;
+            }
+            const vec3 normal(normal2d.x, normal2d.y, 0.0f);
+
+            const u32 base = static_cast<u32>(mesh.positions.size());
+            mesh.positions.emplace_back(a.x, a.y, halfDepth);
+            mesh.positions.emplace_back(b.x, b.y, halfDepth);
+            mesh.positions.emplace_back(b.x, b.y, -halfDepth);
+            mesh.positions.emplace_back(a.x, a.y, -halfDepth);
+            mesh.normals.push_back(normal);
+            mesh.normals.push_back(normal);
+            mesh.normals.push_back(normal);
+            mesh.normals.push_back(normal);
+
+            if (ccw) {
+                mesh.indices.push_back(base + 0);
+                mesh.indices.push_back(base + 2);
+                mesh.indices.push_back(base + 1);
+                mesh.indices.push_back(base + 0);
+                mesh.indices.push_back(base + 3);
+                mesh.indices.push_back(base + 2);
+            } else {
+                mesh.indices.push_back(base + 0);
+                mesh.indices.push_back(base + 1);
+                mesh.indices.push_back(base + 2);
+                mesh.indices.push_back(base + 0);
+                mesh.indices.push_back(base + 2);
+                mesh.indices.push_back(base + 3);
+            }
+        }
+    }
+}
+
+GlyphMesh3d BuildGlyphMesh3d(const detail::FreeTypeFace& typeface,
+                             const u32 codepoint, const f32 depth,
+                             const MeshQuality quality) {
+    GlyphMesh3d mesh;
+    const std::vector<Ring> rings = ExtractRings(typeface, codepoint, quality);
+    if (rings.empty()) {
+        return mesh;
+    }
+
+    const f32 halfDepth = depth * 0.5f;
+    const std::vector<Island> islands = GroupRings(rings);
+    for (const Island& island : islands) {
+        AddCap(mesh, rings, island, halfDepth, true);
+        AddCap(mesh, rings, island, halfDepth, false);
+    }
+    AddWalls(mesh, rings, halfDepth);
+    return mesh;
+}
+
+f32 UnitsScale(const detail::FreeTypeFace& typeface) {
+    return typeface.unitsPerEm() > 0
+               ? 1.0f / static_cast<f32>(typeface.unitsPerEm())
+               : 0.0f;
+}
+
+}  // namespace
+
+// ─── MeshFontBase ───────────────────────────────────────────────────────────
+
+MeshFontBase::MeshFontBase(MeshFontBase&& other) noexcept = default;
+MeshFontBase& MeshFontBase::operator=(MeshFontBase&& other) noexcept = default;
+MeshFontBase::~MeshFontBase() = default;
+
+void MeshFontBase::LoadFromFile(const std::filesystem::path& file) {
+    try {
+        m_font = detail::FreeTypeFace::FromFile(file);
+    } catch (const detail::FreeTypeError& error) {
+        throw MeshFontError(error.what());
+    }
+    m_family = m_font->familyName();
+    SLOGD << "MeshFont geladen: " << m_family << " (" << m_font->glyphCount()
+          << " Glyphen)";
+}
+
+void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
+    if (data.empty()) {
+        throw MeshFontError("MeshFont: leerer Puffer");
+    }
+    try {
+        m_font = detail::FreeTypeFace::FromMemory(data);
+    } catch (const detail::FreeTypeError& error) {
+        throw MeshFontError(error.what());
+    }
+    m_family = m_font->familyName();
+}
+
+u32 MeshFontBase::getGlyphCount() const noexcept {
+    return m_font != nullptr ? m_font->glyphCount() : 0u;
+}
+
+f32 MeshFontBase::getAscent() const noexcept {
+    if (m_font == nullptr) {
         return 0.0f;
     }
-    // ttf_kern liefert Font-Einheiten, die Metriken sind schon in EM
-    return static_cast<f32>(ttf_kern(font, left, right)) * font->em_scale;
+    return static_cast<f32>(m_font->face()->ascender) * UnitsScale(*m_font);
 }
 
-// Breite der breitesten Zeile in EM-Einheiten
-f32 MeasureEm(const ttf_t* font, const std::string_view text) {
+f32 MeshFontBase::getDescent() const noexcept {
+    if (m_font == nullptr) {
+        return 0.0f;
+    }
+    return -static_cast<f32>(m_font->face()->descender) * UnitsScale(*m_font);
+}
+
+f32 MeshFontBase::getLineHeight() const noexcept {
+    if (m_font == nullptr) {
+        return 0.0f;
+    }
+    return static_cast<f32>(m_font->face()->height) * UnitsScale(*m_font);
+}
+
+bool MeshFontBase::hasGlyph(const u32 codepoint) const {
+    return m_font != nullptr && m_font->glyphIndex(codepoint) != 0;
+}
+
+f32 MeshFontBase::advance(const u32 codepoint) const {
+    if (m_font == nullptr) {
+        return 0.0f;
+    }
+    FT_Face face = m_font->face();
+    const FT_UInt glyphIndex = m_font->glyphIndex(codepoint);
+    if (glyphIndex == 0 ||
+        FT_Load_Glyph(face, glyphIndex,
+                      FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                          FT_LOAD_NO_BITMAP) != 0) {
+        return 0.0f;
+    }
+    return static_cast<f32>(face->glyph->advance.x) * UnitsScale(*m_font);
+}
+
+f32 MeshFontBase::kerning(const u32 left, const u32 right) const {
+    if (m_font == nullptr) {
+        return 0.0f;
+    }
+    return m_font->kerningUnits(left, right) * UnitsScale(*m_font);
+}
+
+f32 MeshFontBase::measure(const std::string_view text,
+                          const f32 pixelSize) const {
+    if (!isValid() || pixelSize <= 0.0f) {
+        return 0.0f;
+    }
+
     auto widest = 0.0f;
     auto current = 0.0f;
-    auto pendingKerning = false;
+    bool pendingKerning = false;
     u32 previous = 0;
 
     for (const u32 codepoint : DecodeUtf8(text)) {
@@ -90,120 +485,18 @@ f32 MeasureEm(const ttf_t* font, const std::string_view text) {
             continue;
         }
         if (codepoint == '\t') {
-            current += AdvanceOf(font, ' ') * 4.0f;
+            current += advance(' ') * 4.0f;
             pendingKerning = false;
             continue;
         }
         if (pendingKerning) {
-            current += KerningOf(font, previous, codepoint);
+            current += kerning(previous, codepoint);
         }
-        current += AdvanceOf(font, codepoint);
+        current += advance(codepoint);
         previous = codepoint;
         pendingKerning = true;
     }
-    return std::max(widest, current);
-}
-
-}  // namespace
-
-// ─── MeshFontBase ────────────────────────────────────────────────────────────
-
-MeshFontBase::MeshFontBase(MeshFontBase&& other) noexcept
-    : m_font(other.m_font), m_family(std::move(other.m_family)),
-      m_mesh2dCache(std::move(other.m_mesh2dCache)),
-      m_meshCacheLimit(other.m_meshCacheLimit) {
-    other.m_font = nullptr;
-    other.m_mesh2dCache.clear();
-}
-
-MeshFontBase& MeshFontBase::operator=(MeshFontBase&& other) noexcept {
-    if (this != &other) {
-        if (m_font != nullptr) {
-            ttf_free(m_font);
-        }
-        m_font = other.m_font;
-        m_family = std::move(other.m_family);
-        m_mesh2dCache = std::move(other.m_mesh2dCache);
-        m_meshCacheLimit = other.m_meshCacheLimit;
-        other.m_font = nullptr;
-        other.m_mesh2dCache.clear();
-    }
-    return *this;
-}
-
-void MeshFontBase::LoadFromFile(const std::filesystem::path& file) {
-    ttf_t* raw = nullptr;
-    if (const i32 result = ttf_load_from_file(file.string().c_str(), &raw, false);
-        result != TTF_DONE || raw == nullptr) {
-        throw MeshFontError(ErrorText(result, file.string()));
-    }
-    if (m_font != nullptr) {
-        ttf_free(m_font);
-    }
-    m_font = raw;
-    m_family = FamilyOf(raw);
-    clearGlyphCache();
-    SLOGD << "MeshFont geladen: " << m_family << " (" << raw->nglyphs << " Glyphen)";
-}
-
-void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
-    if (data.empty()) {
-        throw MeshFontError("MeshFont: leerer Puffer");
-    }
-    ttf_t* raw = nullptr;
-    // ttf2mesh konvertiert die Tabellen in-place. Der Aufrufer darf einen
-    // konstanten Puffer (z. B. die eingebettete Standardschrift) uebergeben,
-    // daher arbeitet der Parser auf einer eigenen Kopie.
-    const std::vector mutableData(data.begin(), data.end());
-    if (const i32 result = ttf_load_from_mem(
-            mutableData.data(), static_cast<i32>(mutableData.size()), &raw, false);
-        result != TTF_DONE || raw == nullptr) {
-        throw MeshFontError(ErrorText(result, "<Speicher>"));
-    }
-    if (m_font != nullptr) {
-        ttf_free(m_font);
-    }
-    m_font = raw;
-    m_family = FamilyOf(raw);
-    clearGlyphCache();
-}
-
-u32 MeshFontBase::getGlyphCount() const noexcept {
-    return m_font == nullptr ? 0 : static_cast<u32>(m_font->nglyphs);
-}
-
-f32 MeshFontBase::getAscent() const noexcept {
-    return m_font == nullptr ? 0.0f : m_font->hhea.ascender;
-}
-
-f32 MeshFontBase::getDescent() const noexcept {
-    return m_font == nullptr ? 0.0f : -m_font->hhea.descender;
-}
-
-f32 MeshFontBase::getLineHeight() const noexcept {
-    if (m_font == nullptr) {
-        return 0.0f;
-    }
-    return m_font->hhea.ascender - m_font->hhea.descender + m_font->hhea.lineGap;
-}
-
-bool MeshFontBase::hasGlyph(const u32 codepoint) const {
-    return m_font != nullptr && ttf_find_glyph(m_font, codepoint) >= 0;
-}
-
-f32 MeshFontBase::advance(const u32 codepoint) const {
-    return m_font == nullptr ? 0.0f : AdvanceOf(m_font, codepoint);
-}
-
-f32 MeshFontBase::kerning(const u32 left, const u32 right) const {
-    return KerningOf(m_font, left, right);
-}
-
-f32 MeshFontBase::measure(const std::string_view text, const f32 pixelSize) const {
-    if (m_font == nullptr) {
-        return 0.0f;
-    }
-    return MeasureEm(m_font, text) * pixelSize;
+    return std::max(widest, current) * pixelSize;
 }
 
 u32 MeshFontBase::LineCount(const std::string_view text) {
@@ -216,104 +509,12 @@ u32 MeshFontBase::LineCount(const std::string_view text) {
     return lines;
 }
 
-const GlyphMesh& MeshFontBase::cachedGlyphMesh(const u32 codepoint,
-                                               const MeshQuality quality) const {
-    if (getGlyphCacheSize() >= m_meshCacheLimit) {
-        clearGlyphCache();
-    }
-
-    const u32 key = (codepoint << 8) | static_cast<u32>(quality);
-    auto [entry, inserted] =
-        m_mesh2dCache.try_emplace(key, CachedMesh2d{quality, GlyphMesh{}});
-    if (inserted && (m_font != nullptr)) {
-        entry->second.mesh = BuildGlyphMesh(codepoint, quality);
-    }
-    return entry->second.mesh;
-}
-
-GlyphMesh MeshFontBase::BuildGlyphMesh(const u32 codepoint, const MeshQuality quality) const {
-    GlyphMesh result;
-    if (m_font == nullptr) {
-        return result;
-    }
-    const i32 index = ttf_find_glyph(m_font, codepoint);
-    if (index < 0) {
-        return result;
-    }
-
-    ttf_mesh_t* mesh = nullptr;
-    const i32 status = ttf_glyph2mesh(&m_font->glyphs[index], &mesh,
-                                      static_cast<u8>(quality), TTF_FEATURES_DFLT);
-    if (status == TTF_ERR_NO_OUTLINE || mesh == nullptr) {
-        ttf_free_mesh(mesh);
-        return result;  // Leerzeichen und Ähnliches: nur Vorschub
-    }
-    if (status != TTF_DONE) {
-        ttf_free_mesh(mesh);
-        throw MeshFontError("MeshFont: Netz für U+" + std::to_string(codepoint) + " fehlgeschlagen (" +
-                            std::to_string(status) + ")");
-    }
-
-    result.positions.reserve(static_cast<std::size_t>(mesh->nvert));
-    for (auto i = 0; i < mesh->nvert; ++i) {
-        result.positions.emplace_back(mesh->vert[i].x, mesh->vert[i].y);
-    }
-    result.indices.reserve(static_cast<std::size_t>(mesh->nfaces) * 3);
-    for (auto i = 0; i < mesh->nfaces; ++i) {
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v1));
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v2));
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v3));
-    }
-    ttf_free_mesh(mesh);
-    return result;
-}
-
-void MeshFontBase::clearGlyphCache() const noexcept {
-    m_mesh2dCache.clear();
-}
-
-std::size_t MeshFontBase::getGlyphCacheSize() const noexcept {
-    return m_mesh2dCache.size();
-}
-
 void MeshFontBase::setGlyphCacheLimit(const std::size_t limit) noexcept {
     m_meshCacheLimit = std::max<std::size_t>(limit, 64);
 }
 
 std::size_t MeshFontBase::getGlyphCacheLimit() const noexcept {
     return m_meshCacheLimit;
-}
-
-// ─── Font2d ─────────────────────────────────────────────────────────────────
-
-Font2d Font2d::FromFile(const std::filesystem::path& file) {
-    Font2d font;
-    font.LoadFromFile(file);
-    return font;
-}
-
-Font2d Font2d::FromMemory(const std::span<const u8> data) {
-    Font2d font;
-    font.LoadFromMemory(data);
-    return font;
-}
-
-GlyphMesh Font2d::glyphMesh(const u32 codepoint, const MeshQuality quality) const {
-    return BuildGlyphMesh(codepoint, quality);
-}
-
-bool Font2d::glyphBounds(const u32 codepoint, vec2& minimum, vec2& maximum) const {
-    if (m_font == nullptr) {
-        return false;
-    }
-    const i32 index = ttf_find_glyph(m_font, codepoint);
-    if (index < 0) {
-        return false;
-    }
-    const ttf_glyph_t* glyph = &m_font->glyphs[index];
-    minimum = vec2(glyph->xbounds[0], glyph->ybounds[0]);
-    maximum = vec2(glyph->xbounds[1], glyph->ybounds[1]);
-    return glyph->xbounds[1] > glyph->xbounds[0];
 }
 
 // ─── Font3d ─────────────────────────────────────────────────────────────────
@@ -334,73 +535,39 @@ Font3d Font3d::FromMemory(const std::span<const u8> data) {
 
 GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
                                 const MeshQuality quality) const {
-    GlyphMesh3d result;
-    if (m_font == nullptr || depth <= 0.0f) {
-        return result;
+    if (!isValid() || depth <= 0.0f) {
+        return {};
     }
-    const i32 index = ttf_find_glyph(m_font, codepoint);
-    if (index < 0) {
-        return result;
-    }
-
-    ttf_mesh3d_t* mesh = nullptr;
-    const i32 status = ttf_glyph2mesh3d(&m_font->glyphs[index], &mesh, static_cast<u8>(quality),
-                                        TTF_FEATURES_DFLT, depth);
-    if (status == TTF_ERR_NO_OUTLINE || mesh == nullptr) {
-        ttf_free_mesh3d(mesh);
-        return result;
-    }
-    if (status != TTF_DONE) {
-        ttf_free_mesh3d(mesh);
-        throw MeshFontError("Font3d: Netz für U+" + std::to_string(codepoint) + " fehlgeschlagen (" +
-                            std::to_string(status) + ")");
-    }
-
-    result.positions.reserve(static_cast<std::size_t>(mesh->nvert));
-    for (auto i = 0; i < mesh->nvert; ++i) {
-        result.positions.emplace_back(mesh->vert[i].x, mesh->vert[i].y, mesh->vert[i].z);
-    }
-    if (mesh->normals != nullptr) {
-        // ttf2mesh legt die Normalen pro Eckpunkt an (nvert Einträge), nicht
-        // pro Dreieck. Die Zuordnung erfolgt über dieselben Vertexindizes.
-        result.normals.reserve(static_cast<std::size_t>(mesh->nvert));
-        for (auto i = 0; i < mesh->nvert; ++i) {
-            // ttf2mesh liefert die Wandnormalen nicht zwingend normiert
-            vec3 normal(mesh->normals[i].x, mesh->normals[i].y, mesh->normals[i].z);
-            const f32 length = glm::length(normal);
-            result.normals.push_back(length > 1e-6f ? normal / length : vec3(0.0f, 0.0f, 1.0f));
-        }
-    }
-    result.indices.reserve(static_cast<std::size_t>(mesh->nfaces) * 3);
-    for (auto i = 0; i < mesh->nfaces; ++i) {
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v1));
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v2));
-        result.indices.push_back(static_cast<u32>(mesh->faces[i].v3));
-    }
-    ttf_free_mesh3d(mesh);
-    return result;
+    return BuildGlyphMesh3d(*m_font, codepoint, depth, quality);
 }
 
-const GlyphMesh3d& Font3d::cachedGlyphMesh3d(const u32 codepoint, const f32 depth,
+const GlyphMesh3d& Font3d::cachedGlyphMesh3d(const u32 codepoint,
+                                             const f32 depth,
                                              const MeshQuality quality) const {
-    if (m_mesh3dCache.size() >= getGlyphCacheLimit()) {
-        m_mesh3dCache.clear();
+    if (getGlyphCacheSize() >= getGlyphCacheLimit()) {
+        clearGlyphCache();
     }
 
     const auto key = std::make_tuple(codepoint, static_cast<u8>(quality), depth);
-    auto [entry, inserted] = m_mesh3dCache.try_emplace(key, CachedMesh3d{GlyphMesh3d{}});
-    if (inserted && isValid() && (depth > 0.0f)) {
+    auto [entry, inserted] =
+        m_mesh3dCache.try_emplace(key, CachedMesh3d{GlyphMesh3d{}});
+    if (inserted && isValid() && depth > 0.0f) {
         entry->second.mesh = glyphMesh3d(codepoint, depth, quality);
     }
     return entry->second.mesh;
 }
 
+void Font3d::clearGlyphCache() const noexcept {
+    m_mesh3dCache.clear();
+}
+
+std::size_t Font3d::getGlyphCacheSize() const noexcept {
+    return m_mesh3dCache.size();
+}
+
 // ─── Schriftsuche ───────────────────────────────────────────────────────────
 
-Font2d g_defaultFont2d{};
-
 std::filesystem::path FindSystemFont(const std::string& preferred) {
-    // LIBRAY_FONT ist der alte Name; SGL_FONT ist ab jetzt dokumentiert.
     static auto warnedLegacyVariable = false;
     if (!warnedLegacyVariable) {
         if (const char* legacy = std::getenv("LIBRAY_FONT");
@@ -421,8 +588,6 @@ std::filesystem::path FindSystemFont(const std::string& preferred) {
         }
     }
 
-    // Die Verzeichnisse haengen vom Betriebssystem ab. Ohne diese Liste findet
-    // z. B. 3d_scratch unter Windows keine Schrift und laesst den 3D-Text aus.
     std::vector<std::filesystem::path> directories;
 #if defined(_WIN32)
     if (const char* windowsDirectory = std::getenv("WINDIR");
@@ -431,8 +596,8 @@ std::filesystem::path FindSystemFont(const std::string& preferred) {
     }
     if (const char* localAppData = std::getenv("LOCALAPPDATA");
         localAppData != nullptr && *localAppData != '\0') {
-        directories.emplace_back(std::filesystem::path(localAppData) / "Microsoft" / "Windows" /
-                                 "Fonts");
+        directories.emplace_back(std::filesystem::path(localAppData) /
+                                 "Microsoft" / "Windows" / "Fonts");
     }
     directories.emplace_back("C:/Windows/Fonts");
 #elif defined(__APPLE__)
@@ -446,8 +611,6 @@ std::filesystem::path FindSystemFont(const std::string& preferred) {
     directories.emplace_back("/usr/local/share/fonts");
 #endif
 
-    // Der Vorgabename DejaVuSans.ttf ist unter Windows/macOS meist nicht
-    // vorhanden. Daher zusaetzlich verbreitete Ersatzschriften probieren.
     const char* const fallbacks[] = {
         "DejaVuSans.ttf",       "LiberationSans-Regular.ttf", "Arial.ttf",
         "arial.ttf",            "SegoeUI.ttf",                "segoeui.ttf",

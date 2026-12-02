@@ -8,11 +8,9 @@
 
 #include "backend/Backend.hpp"
 #include "common/Internal.hpp"
-#include "sgl/DefaultFont.hpp"
 #include "sgl/Font.hpp"
 #include "sgl/GL.hpp"
 #include "sgl/Log.hpp"
-#include "sgl/MeshFont.hpp"
 
 #if defined(_WIN32) && defined(CreateWindow)
 #  undef CreateWindow
@@ -84,16 +82,11 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
     }
 
     std::call_once(g_defaultFontOnce, [] {
-        g_defaultFont = Font::LoadDefault();
-
-        if (!g_defaultFont2d.isValid()) {
-            try {
-                g_defaultFont2d = Font2d::FromMemory(
-                    std::span<const u8>(detail::g_defaultFontData,
-                                        detail::g_defaultFontDataSize));
-            } catch (const std::exception& error) {
-                SLOGW << "Standard-Font2d konnte nicht geladen werden: " << error.what();
-            }
+        try {
+            g_defaultFont = Font::LoadDefaultMsdf();
+        } catch (const std::exception& error) {
+            SLOGW << "Standard-MSDF-Font konnte nicht geladen werden: "
+                  << error.what();
         }
     });
 

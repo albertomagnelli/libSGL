@@ -9,4 +9,4 @@ Multi-channel signed distance field generator by Viktor Chlumsky.
 
 The library is compiled into `libsgl` with `MSDFGEN_PUBLIC=` (see the
 top-level `CMakeLists.txt`). Used by `src/gl/Font.cpp` to generate MSDF atlases
-from stb_truetype outlines.
+from FreeType outlines.

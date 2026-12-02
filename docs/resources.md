@@ -2,7 +2,7 @@
 
 Zentraler, cachender Zugriff auf Assets. `ResourceManager` und
 `ResourceCache<T>` ersetzen verstreute `ImageIO::Load`, `ModelIO::Load`,
-`Font2d::FromFile` usw. durch stabile Handles und einen gemeinsamen Cache.
+`Font3d::FromFile` usw. durch stabile Handles und einen gemeinsamen Cache.
 
 ## ResourceId / ResourceHandle
 
@@ -42,7 +42,7 @@ ihre alte Ressource, bis sie freigegeben werden.
 sgl::ResourceManager manager("assets");
 const auto textureHandle = manager.loadImage("tex/player.png");
 const auto modelHandle   = manager.loadModel("models/hero.glb");
-const auto fontHandle    = manager.loadFont2d("fonts/ui.ttf");
+const auto fontHandle    = manager.loadFont3d("fonts/ui.ttf");
 const auto soundHandle   = manager.loadSound("audio/coin.wav");
 ```
 
@@ -50,8 +50,8 @@ Verfügbare Kategorien:
 
 - `images()`
 - `models()`
-- `fonts()` (Bitmap-/SDF-Font)
-- `fonts2d()` / `fonts3d()` (MeshFonts)
+- `fonts()` (Bitmap-/SDF-/MSDF-Font)
+- `fonts3d()` (3D-MeshFonts)
 - `sounds()`
 - `shaders()`
 
@@ -70,7 +70,7 @@ geladenen `Image` erzeugt.
     "models": {
         "hero": "models/hero.glb"
     },
-    "fonts2d": {
+    "fonts3d": {
         "ui": "fonts/ui.ttf"
     },
     "sounds": {
@@ -89,8 +89,8 @@ if (manifest) {
 }
 ```
 
-Unterstützte Kategorien: `images`/`textures`, `models`, `fonts`, `fonts2d`/
-`font2d`, `fonts3d`/`font3d`, `sounds`, `shaders`.
+Unterstützte Kategorien: `images`/`textures`, `models`, `fonts`,
+`fonts3d`/`font3d`, `sounds`, `shaders`.
 Doppelte IDs werden als `DuplicateId` abgewiesen.
 
 ## Asynchrones Laden

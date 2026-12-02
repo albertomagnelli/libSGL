@@ -50,8 +50,8 @@ public:
     [[nodiscard]] const UiTheme& getTheme() const noexcept { return m_theme; }
     UiTheme& getTheme() noexcept { return m_theme; }
 
-    void setFont(const Font2d* font) noexcept { m_font = font; }
-    [[nodiscard]] const Font2d* getFont() const noexcept { return m_font; }
+    void setFont(const Font* font) noexcept { m_font = font; }
+    [[nodiscard]] const Font* getFont() const noexcept { return m_font; }
 
     void panel(const Rectangle bounds) const {
         DrawRectangleRounded(bounds, m_theme.rounding, m_theme.panel);
@@ -199,7 +199,7 @@ private:
                               std::max(bounds.width - m_theme.padding * 2.0f, 0.0f),
                               std::max(bounds.height - m_theme.padding * 2.0f, 0.0f)};
 
-        const Font2d* font = m_font != nullptr ? m_font : GetDefaultFont2d();
+        const Font* font = m_font;
         if (font == nullptr) {
             DrawText(text, vec2(inner.x, inner.y), m_theme.textSize, color);
             return;
@@ -213,12 +213,12 @@ private:
 
         for (const TextLine& line : layout.lines) {
             DrawText(*font, line.text, vec2(inner.x + line.offset.x, y + line.offset.y),
-                     m_theme.textSize, color, MeshQuality::Normal);
+                     m_theme.textSize, color);
         }
     }
 
     UiTheme m_theme{};
-    const Font2d* m_font{nullptr};
+    const Font* m_font{nullptr};
     std::string m_activeId;
 };
 
