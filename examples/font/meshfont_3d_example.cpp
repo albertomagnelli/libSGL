@@ -53,7 +53,7 @@ struct Mesh {
 
 // Setzt den Text als ein Netz; Grundlinie bei y = 0, y zeigt nach oben,
 // z ist die Extrusionstiefe in Pixeln.
-Mesh BuildTextMesh(const Font3d& font, const std::vector<std::string>& lines, f32 pixelSize,
+Mesh BuildLinesTextMesh(const Font3d& font, const std::vector<std::string>& lines, f32 pixelSize,
                    f32 depthEm) {
     Mesh mesh;
     u32 glyphIndex = 0;
@@ -383,7 +383,7 @@ bool RenderFrameToFile(const std::string& file, i32 width, i32 height, f32 time)
     const f32 widestEm = std::max(font.measure(kLine1, 1.0f), font.measure(kLine2, 1.0f));
     const f32 pixelSize = 1900.0f / widestEm;
     const f32 depthEm = 0.34f;
-    Mesh textMesh = BuildTextMesh(font, {kLine1, kLine2}, pixelSize, depthEm);
+    Mesh textMesh = BuildLinesTextMesh(font, {kLine1, kLine2}, pixelSize, depthEm);
     scene.textCenter = vec3(0.0f, font.getLineHeight() * pixelSize * 0.5f, 0.0f);
     scene.textExtent = vec2(1900.0f * 0.55f, 1900.0f * 0.14f);
     scene.text = Upload(textMesh);
@@ -440,7 +440,7 @@ int main(int argc, char** argv) {
 
     const f32 widestEm = std::max(font.measure(kLine1, 1.0f), font.measure(kLine2, 1.0f));
     const f32 pixelSize = 1900.0f / widestEm;
-    scene.text = Upload(BuildTextMesh(font, {kLine1, kLine2}, pixelSize, 0.34f));
+    scene.text = Upload(BuildLinesTextMesh(font, {kLine1, kLine2}, pixelSize, 0.34f));
     scene.textCenter = vec3(0.0f, font.getLineHeight() * pixelSize * 0.5f, 0.0f);
     scene.textExtent = vec2(1900.0f * 0.55f, 1900.0f * 0.14f);
     scene.floor = Upload(BuildFloor(5200.0f, -120.0f));

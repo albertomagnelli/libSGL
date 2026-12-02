@@ -10,7 +10,8 @@
 // Öffentliche Schnittstelle dieses Headers:
 //
 //   MeshFontError, MeshQuality, GlyphMesh3d, Font3d, FindSystemFont
-//   getAscent, getDescent, getLineHeight, advance, kerning, measure, LineCount
+//   getAscent, getDescent, getLineHeight, getUnitsPerEm, advance, kerning,
+//   measure, LineCount, saveBinary
 //
 // Beispiel:
 //
@@ -35,6 +36,7 @@ namespace sgl {
 
 namespace detail {
 class FreeTypeFace;
+struct BakedMeshFont;
 }
 
 class MeshFontError : public std::runtime_error {
@@ -67,12 +69,15 @@ public:
     MeshFontBase(const MeshFontBase&) = delete;
     MeshFontBase& operator=(const MeshFontBase&) = delete;
 
-    [[nodiscard]] bool isValid() const noexcept { return m_font != nullptr; }
+    [[nodiscard]] bool isValid() const noexcept {
+        return m_font != nullptr || m_baked != nullptr;
+    }
     [[nodiscard]] u32 getGlyphCount() const noexcept;
     // Maße in EM-Einheiten
     [[nodiscard]] f32 getAscent() const noexcept;
     [[nodiscard]] f32 getDescent() const noexcept;
     [[nodiscard]] f32 getLineHeight() const noexcept;
+    [[nodiscard]] u32 getUnitsPerEm() const noexcept;
     [[nodiscard]] const std::string& getFamilyName() const noexcept { return m_family; }
 
     [[nodiscard]] bool hasGlyph(u32 codepoint) const;
@@ -96,6 +101,7 @@ protected:
     void LoadFromMemory(std::span<const u8> data);
 
     std::shared_ptr<detail::FreeTypeFace> m_font;
+    std::shared_ptr<detail::BakedMeshFont> m_baked;
     std::string m_family;
     std::size_t m_meshCacheLimit{4096};
 };
@@ -114,6 +120,15 @@ public:
 
     [[nodiscard]] static Font3d FromFile(const std::filesystem::path& file);
     [[nodiscard]] static Font3d FromMemory(std::span<const u8> data);
+
+    // Gebackene Glyphennetze als .sglfont schreiben. codepoints leer ->
+    // Standard-Teilmenge (ASCII 32..126 und Latin-1 160..255). FromFile()
+    // erkennt das Binärformat automatisch. quality/depth werden beim
+    // Generieren festgeschrieben; spätere glyphMesh3d()-Aufrufe skalieren nur
+    // noch die Z-Ausdehnung.
+    void saveBinary(const std::filesystem::path& file, f32 depth,
+                    MeshQuality quality = MeshQuality::Normal,
+                    std::span<const u32> codepoints = {}) const;
 
     // depth ist die Gesamttiefe in EM-Einheiten, z läuft von -depth/2 bis +depth/2
     [[nodiscard]] GlyphMesh3d glyphMesh3d(u32 codepoint, f32 depth,

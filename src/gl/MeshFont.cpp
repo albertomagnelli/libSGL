@@ -3,6 +3,7 @@
 #include <sgl/Font.hpp>
 #include <sgl/Log.hpp>
 
+#include "FontBinary.hpp"
 #include "FreeTypeFace.hpp"
 
 #include <glm/geometric.hpp>
@@ -12,11 +13,40 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <limits>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include <ft2build.h>
 #include FT_OUTLINE_H
+
+namespace sgl::detail {
+
+struct BakedMeshGlyph {
+    f32 advance{0.0f};
+    f32 bearingX{0.0f};
+    f32 bearingY{0.0f};
+    f32 depth{0.0f};
+    GlyphMesh3d mesh;
+};
+
+struct BakedMeshFont {
+    std::string family;
+    u32 unitsPerEm{0};
+    f32 ascent{0.0f};
+    f32 descent{0.0f};
+    f32 lineHeight{0.0f};
+    std::unordered_map<u32, BakedMeshGlyph> glyphs;
+    std::unordered_map<u64, f32> kerning;
+    std::optional<u32> fallback;
+};
+
+}  // namespace sgl::detail
 
 namespace sgl {
 namespace {
@@ -384,6 +414,197 @@ f32 UnitsScale(const detail::FreeTypeFace& typeface) {
                : 0.0f;
 }
 
+std::vector<u32> DefaultMeshCodepoints() {
+    std::vector<u32> codepoints;
+    codepoints.reserve(191);
+    for (u32 codepoint = 32; codepoint <= 126; ++codepoint) {
+        codepoints.push_back(codepoint);
+    }
+    for (u32 codepoint = 160; codepoint <= 255; ++codepoint) {
+        codepoints.push_back(codepoint);
+    }
+    return codepoints;
+}
+
+u64 MeshKerningKey(const u32 left, const u32 right) {
+    return (static_cast<u64>(left) << 32) | static_cast<u64>(right);
+}
+
+struct SerializedGlyphRecord {
+    u32 codepoint{0};
+    f32 bearingX{0.0f};
+    f32 bearingY{0.0f};
+    f32 advance{0.0f};
+};
+
+std::shared_ptr<detail::BakedMeshFont> ParseBakedMesh(
+    const std::span<const u8> bytes, const std::filesystem::path& file) {
+    detail::ByteReader input(bytes);
+    const detail::FontBinaryHeader header = detail::ReadFontHeader(input);
+
+    if (header.kind != static_cast<u32>(detail::FontBinaryKind::Mesh)) {
+        throw detail::FontBinaryError(
+            "Binärdatei ist keine Mesh-Schrift: " + file.string());
+    }
+    if (header.glyphCount == 0) {
+        throw detail::FontBinaryError("Mesh-Schrift enthält keine Glyphen: " +
+                                      file.string());
+    }
+    if (!std::isfinite(header.ascent) || !std::isfinite(header.descent) ||
+        !std::isfinite(header.lineHeight)) {
+        throw detail::FontBinaryError(
+            "Ungültige Mesh-Schriftmetriken: " + file.string());
+    }
+
+    if (header.familyBytes > input.Remaining()) {
+        throw detail::FontBinaryError(
+            "Abgeschnittener Family-Name in Mesh-Schrift: " + file.string());
+    }
+    std::vector<u8> familyBytes(header.familyBytes);
+    if (!input.Bytes(familyBytes)) {
+        throw detail::FontBinaryError(
+            "Abgeschnittener Family-Name in Mesh-Schrift: " + file.string());
+    }
+
+    if (header.glyphCount >
+        input.Remaining() / static_cast<std::size_t>(32)) {
+        throw detail::FontBinaryError(
+            "Glyphentabelle der Mesh-Schrift ist abgeschnitten: " +
+            file.string());
+    }
+
+    std::vector<SerializedGlyphRecord> records;
+    records.reserve(header.glyphCount);
+    for (u32 index = 0; index < header.glyphCount; ++index) {
+        SerializedGlyphRecord record;
+        f32 atlasX = 0.0f;
+        f32 atlasY = 0.0f;
+        f32 atlasWidth = 0.0f;
+        f32 atlasHeight = 0.0f;
+        if (!input.U32(record.codepoint) || !input.F32(atlasX) ||
+            !input.F32(atlasY) || !input.F32(atlasWidth) ||
+            !input.F32(atlasHeight) || !input.F32(record.bearingX) ||
+            !input.F32(record.bearingY) || !input.F32(record.advance) ||
+            !std::isfinite(record.bearingX) ||
+            !std::isfinite(record.bearingY) ||
+            !std::isfinite(record.advance)) {
+            throw detail::FontBinaryError(
+                "Glyphentabelle der Mesh-Schrift ist abgeschnitten: " +
+                file.string());
+        }
+        records.push_back(record);
+    }
+
+    if (header.kerningCount >
+        input.Remaining() / static_cast<std::size_t>(12)) {
+        throw detail::FontBinaryError(
+            "Kerning-Tabelle der Mesh-Schrift ist abgeschnitten: " +
+            file.string());
+    }
+
+    auto baked = std::make_shared<detail::BakedMeshFont>();
+    baked->family.assign(reinterpret_cast<const char*>(familyBytes.data()),
+                         familyBytes.size());
+    baked->unitsPerEm = header.unitsPerEm;
+    baked->ascent = header.ascent;
+    baked->descent = header.descent;
+    baked->lineHeight = header.lineHeight;
+    if (header.fallback != detail::kFontBinaryNoFallback) {
+        baked->fallback = header.fallback;
+    }
+
+    for (u32 index = 0; index < header.kerningCount; ++index) {
+        u32 left = 0;
+        u32 right = 0;
+        f32 adjustment = 0.0f;
+        if (!input.U32(left) || !input.U32(right) ||
+            !input.F32(adjustment) || !std::isfinite(adjustment)) {
+            throw detail::FontBinaryError(
+                "Kerning-Tabelle der Mesh-Schrift ist abgeschnitten: " +
+                file.string());
+        }
+        baked->kerning[MeshKerningKey(left, right)] = adjustment;
+    }
+
+    if (header.payloadBytes > input.Remaining()) {
+        throw detail::FontBinaryError("Mesh-Payload ist abgeschnitten: " +
+                                      file.string());
+    }
+    detail::ByteReader payload(
+        input.Remainder().first(header.payloadBytes));
+
+    for (const SerializedGlyphRecord& record : records) {
+        u32 codepoint = 0;
+        u32 vertexCount = 0;
+        u32 indexCount = 0;
+        f32 depth = 0.0f;
+        if (!payload.U32(codepoint) || !payload.U32(vertexCount) ||
+            !payload.U32(indexCount) || !payload.F32(depth)) {
+            throw detail::FontBinaryError(
+                "Mesh-Record ist abgeschnitten: " + file.string());
+        }
+        if (codepoint != record.codepoint) {
+            throw detail::FontBinaryError(
+                "Mesh-Record passt nicht zur Glyphentabelle: " +
+                file.string());
+        }
+        if (indexCount % 3u != 0u || !std::isfinite(depth) || depth < 0.0f) {
+            throw detail::FontBinaryError(
+                "Ungültiger Mesh-Record in Binärdatei: " + file.string());
+        }
+
+        const u64 needed = static_cast<u64>(vertexCount) * 24u +
+                           static_cast<u64>(indexCount) * 4u;
+        if (needed > payload.Remaining()) {
+            throw detail::FontBinaryError(
+                "Mesh-Daten sind abgeschnitten: " + file.string());
+        }
+
+        detail::BakedMeshGlyph glyph;
+        glyph.advance = record.advance;
+        glyph.bearingX = record.bearingX;
+        glyph.bearingY = record.bearingY;
+        glyph.depth = depth;
+        glyph.mesh.positions.resize(vertexCount);
+        glyph.mesh.normals.resize(vertexCount);
+        glyph.mesh.indices.resize(indexCount);
+
+        for (vec3& position : glyph.mesh.positions) {
+            if (!payload.F32(position.x) || !payload.F32(position.y) ||
+                !payload.F32(position.z)) {
+                throw detail::FontBinaryError(
+                    "Mesh-Positionen sind abgeschnitten: " + file.string());
+            }
+        }
+        for (vec3& normal : glyph.mesh.normals) {
+            if (!payload.F32(normal.x) || !payload.F32(normal.y) ||
+                !payload.F32(normal.z)) {
+                throw detail::FontBinaryError(
+                    "Mesh-Normalen sind abgeschnitten: " + file.string());
+            }
+        }
+        for (u32& triangleIndex : glyph.mesh.indices) {
+            if (!payload.U32(triangleIndex)) {
+                throw detail::FontBinaryError(
+                    "Mesh-Indizes sind abgeschnitten: " + file.string());
+            }
+            if (triangleIndex >= vertexCount) {
+                throw detail::FontBinaryError(
+                    "Mesh-Index liegt außerhalb der Vertexliste: " +
+                    file.string());
+            }
+        }
+
+        baked->glyphs[codepoint] = std::move(glyph);
+    }
+
+    if (baked->glyphs.empty()) {
+        throw detail::FontBinaryError("Mesh-Schrift enthält keine Glyphen: " +
+                                      file.string());
+    }
+    return baked;
+}
+
 }  // namespace
 
 // ─── MeshFontBase ───────────────────────────────────────────────────────────
@@ -393,8 +614,19 @@ MeshFontBase& MeshFontBase::operator=(MeshFontBase&& other) noexcept = default;
 MeshFontBase::~MeshFontBase() = default;
 
 void MeshFontBase::LoadFromFile(const std::filesystem::path& file) {
+    m_font.reset();
+    m_baked.reset();
     try {
+        if (detail::IsFontBinaryFile(file)) {
+            m_baked = ParseBakedMesh(detail::ReadFileBytes(file), file);
+            m_family = m_baked->family;
+            SLOGD << "Binäre MeshFont geladen: " << m_family << " ("
+                  << m_baked->glyphs.size() << " Glyphen)";
+            return;
+        }
         m_font = detail::FreeTypeFace::FromFile(file);
+    } catch (const detail::FontBinaryError& error) {
+        throw MeshFontError(error.what());
     } catch (const detail::FreeTypeError& error) {
         throw MeshFontError(error.what());
     }
@@ -407,6 +639,19 @@ void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
     if (data.empty()) {
         throw MeshFontError("MeshFont: leerer Puffer");
     }
+    m_font.reset();
+    m_baked.reset();
+    if (detail::HasFontBinaryMagic(data)) {
+        try {
+            m_baked = ParseBakedMesh(data, "<memory>");
+        } catch (const detail::FontBinaryError& error) {
+            throw MeshFontError(error.what());
+        }
+        m_family = m_baked->family;
+        SLOGD << "Binäre MeshFont geladen: " << m_family << " ("
+              << m_baked->glyphs.size() << " Glyphen)";
+        return;
+    }
     try {
         m_font = detail::FreeTypeFace::FromMemory(data);
     } catch (const detail::FreeTypeError& error) {
@@ -416,10 +661,16 @@ void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
 }
 
 u32 MeshFontBase::getGlyphCount() const noexcept {
+    if (m_baked != nullptr) {
+        return static_cast<u32>(m_baked->glyphs.size());
+    }
     return m_font != nullptr ? m_font->glyphCount() : 0u;
 }
 
 f32 MeshFontBase::getAscent() const noexcept {
+    if (m_baked != nullptr) {
+        return m_baked->ascent;
+    }
     if (m_font == nullptr) {
         return 0.0f;
     }
@@ -427,6 +678,9 @@ f32 MeshFontBase::getAscent() const noexcept {
 }
 
 f32 MeshFontBase::getDescent() const noexcept {
+    if (m_baked != nullptr) {
+        return m_baked->descent;
+    }
     if (m_font == nullptr) {
         return 0.0f;
     }
@@ -434,17 +688,34 @@ f32 MeshFontBase::getDescent() const noexcept {
 }
 
 f32 MeshFontBase::getLineHeight() const noexcept {
+    if (m_baked != nullptr) {
+        return m_baked->lineHeight;
+    }
     if (m_font == nullptr) {
         return 0.0f;
     }
     return static_cast<f32>(m_font->face()->height) * UnitsScale(*m_font);
 }
 
+u32 MeshFontBase::getUnitsPerEm() const noexcept {
+    if (m_baked != nullptr) {
+        return m_baked->unitsPerEm;
+    }
+    return m_font != nullptr ? m_font->unitsPerEm() : 0u;
+}
+
 bool MeshFontBase::hasGlyph(const u32 codepoint) const {
+    if (m_baked != nullptr) {
+        return m_baked->glyphs.contains(codepoint);
+    }
     return m_font != nullptr && m_font->glyphIndex(codepoint) != 0;
 }
 
 f32 MeshFontBase::advance(const u32 codepoint) const {
+    if (m_baked != nullptr) {
+        const auto found = m_baked->glyphs.find(codepoint);
+        return found != m_baked->glyphs.end() ? found->second.advance : 0.0f;
+    }
     if (m_font == nullptr) {
         return 0.0f;
     }
@@ -460,6 +731,10 @@ f32 MeshFontBase::advance(const u32 codepoint) const {
 }
 
 f32 MeshFontBase::kerning(const u32 left, const u32 right) const {
+    if (m_baked != nullptr) {
+        const auto found = m_baked->kerning.find(MeshKerningKey(left, right));
+        return found != m_baked->kerning.end() ? found->second : 0.0f;
+    }
     if (m_font == nullptr) {
         return 0.0f;
     }
@@ -533,10 +808,180 @@ Font3d Font3d::FromMemory(const std::span<const u8> data) {
     return font;
 }
 
+void Font3d::saveBinary(const std::filesystem::path& file, const f32 depth,
+                        const MeshQuality quality,
+                        const std::span<const u32> codepoints) const {
+    if (!isValid()) {
+        throw MeshFontError("saveBinary: Schrift ist ungültig");
+    }
+    if (depth <= 0.0f || !std::isfinite(depth)) {
+        throw MeshFontError("saveBinary: Tiefe muss positiv und endlich sein");
+    }
+
+    std::vector<u32> requested;
+    if (codepoints.empty()) {
+        requested = DefaultMeshCodepoints();
+    } else {
+        requested.assign(codepoints.begin(), codepoints.end());
+    }
+
+    struct WrittenGlyph {
+        u32 codepoint{0};
+        f32 advance{0.0f};
+        GlyphMesh3d mesh;
+    };
+
+    std::vector<WrittenGlyph> glyphs;
+    glyphs.reserve(requested.size());
+    std::unordered_set<u32> seen;
+    seen.reserve(requested.size());
+    for (const u32 codepoint : requested) {
+        if (!seen.insert(codepoint).second || !hasGlyph(codepoint)) {
+            continue;
+        }
+        WrittenGlyph glyph;
+        glyph.codepoint = codepoint;
+        glyph.advance = advance(codepoint);
+        glyph.mesh = glyphMesh3d(codepoint, depth, quality);
+        if (glyph.mesh.normals.size() != glyph.mesh.positions.size()) {
+            throw MeshFontError(
+                "saveBinary: Normale ohne zugehörige Position");
+        }
+        glyphs.push_back(std::move(glyph));
+    }
+    if (glyphs.empty()) {
+        throw MeshFontError("saveBinary: keine Glyphen ausgewählt");
+    }
+
+    std::vector<std::pair<u64, f32>> kerningPairs;
+    for (const WrittenGlyph& left : glyphs) {
+        for (const WrittenGlyph& right : glyphs) {
+            const f32 adjustment = kerning(left.codepoint, right.codepoint);
+            if (adjustment != 0.0f) {
+                kerningPairs.emplace_back(
+                    MeshKerningKey(left.codepoint, right.codepoint),
+                    adjustment);
+            }
+        }
+    }
+    std::sort(kerningPairs.begin(), kerningPairs.end(),
+              [](const auto& left, const auto& right) {
+                  return left.first < right.first;
+              });
+
+    u64 payloadBytes = 0;
+    for (const WrittenGlyph& glyph : glyphs) {
+        payloadBytes += 16ull;
+        payloadBytes +=
+            static_cast<u64>(glyph.mesh.positions.size()) * 12ull;
+        payloadBytes += static_cast<u64>(glyph.mesh.normals.size()) * 12ull;
+        payloadBytes += static_cast<u64>(glyph.mesh.indices.size()) * 4ull;
+    }
+    if (payloadBytes > std::numeric_limits<u32>::max() ||
+        glyphs.size() > std::numeric_limits<u32>::max() ||
+        kerningPairs.size() > std::numeric_limits<u32>::max() ||
+        m_family.size() > std::numeric_limits<u32>::max()) {
+        throw MeshFontError("saveBinary: Schrift ist zu groß für das Format");
+    }
+
+    detail::FontBinaryHeader header;
+    header.kind = static_cast<u32>(detail::FontBinaryKind::Mesh);
+    header.glyphCount = static_cast<u32>(glyphs.size());
+    header.kerningCount = static_cast<u32>(kerningPairs.size());
+    header.fallback = detail::kFontBinaryNoFallback;
+    header.unitsPerEm = getUnitsPerEm();
+    header.familyBytes = static_cast<u32>(m_family.size());
+    header.payloadBytes = static_cast<u32>(payloadBytes);
+    header.emSize = 1.0f;
+    header.ascent = getAscent();
+    header.descent = getDescent();
+    header.lineHeight = getLineHeight();
+    header.spread = 0.0f;
+
+    detail::ByteWriter output;
+    detail::WriteFontHeader(output, header);
+    output.String(m_family);
+    for (const WrittenGlyph& glyph : glyphs) {
+        output.U32(glyph.codepoint);
+        output.F32(0.0f);
+        output.F32(0.0f);
+        output.F32(0.0f);
+        output.F32(0.0f);
+        output.F32(0.0f);
+        output.F32(0.0f);
+        output.F32(glyph.advance);
+    }
+    for (const auto& [key, adjustment] : kerningPairs) {
+        output.U32(static_cast<u32>(key >> 32));
+        output.U32(static_cast<u32>(key & 0xFFFFFFFFu));
+        output.F32(adjustment);
+    }
+    for (const WrittenGlyph& glyph : glyphs) {
+        output.U32(glyph.codepoint);
+        output.U32(static_cast<u32>(glyph.mesh.positions.size()));
+        output.U32(static_cast<u32>(glyph.mesh.indices.size()));
+        output.F32(depth);
+        for (const vec3& position : glyph.mesh.positions) {
+            output.F32(position.x);
+            output.F32(position.y);
+            output.F32(position.z);
+        }
+        for (const vec3& normal : glyph.mesh.normals) {
+            output.F32(normal.x);
+            output.F32(normal.y);
+            output.F32(normal.z);
+        }
+        for (const u32 index : glyph.mesh.indices) {
+            output.U32(index);
+        }
+    }
+
+    if (!file.parent_path().empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(file.parent_path(), error);
+        if (error) {
+            throw MeshFontError(
+                "saveBinary: Verzeichnis konnte nicht angelegt werden: " +
+                error.message());
+        }
+    }
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    if (!stream) {
+        throw MeshFontError(
+            "saveBinary: Schriftdatei konnte nicht geschrieben werden: " +
+            file.string());
+    }
+    const std::vector<u8>& bytes = output.Data();
+    stream.write(reinterpret_cast<const char*>(bytes.data()),
+                 static_cast<std::streamsize>(bytes.size()));
+    if (!stream) {
+        throw MeshFontError(
+            "saveBinary: Schreiben der Schriftdatei fehlgeschlagen: " +
+            file.string());
+    }
+    SLOGD << "Binäre Mesh-Schrift gespeichert: " << file.string() << " ("
+          << glyphs.size() << " Glyphen, " << bytes.size() << " Bytes)";
+}
+
 GlyphMesh3d Font3d::glyphMesh3d(const u32 codepoint, const f32 depth,
                                 const MeshQuality quality) const {
     if (!isValid() || depth <= 0.0f) {
         return {};
+    }
+    if (m_baked != nullptr) {
+        const auto found = m_baked->glyphs.find(codepoint);
+        if (found == m_baked->glyphs.end()) {
+            return {};
+        }
+        GlyphMesh3d mesh = found->second.mesh;
+        const f32 bakedDepth = found->second.depth;
+        if (bakedDepth > 0.0f && depth != bakedDepth) {
+            const f32 scale = depth / bakedDepth;
+            for (vec3& position : mesh.positions) {
+                position.z *= scale;
+            }
+        }
+        return mesh;
     }
     return BuildGlyphMesh3d(*m_font, codepoint, depth, quality);
 }

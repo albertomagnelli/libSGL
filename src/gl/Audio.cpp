@@ -1070,9 +1070,10 @@ namespace {
 
     std::lock_guard lock(source->mutex);
 
-    const auto     channels  = source->channels;
-    const auto available = source->writeFrame - source->readFrame;
-    const ma_uint64 toCopy    = std::min(frameCount, available);
+    const auto      channels = source->channels;
+    const ma_uint64 available = static_cast<ma_uint64>(
+        source->writeFrame - source->readFrame);
+    const ma_uint64 toCopy = std::min(frameCount, available);
 
     auto *output = static_cast<f32 *>(framesOut);
 

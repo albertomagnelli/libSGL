@@ -137,9 +137,14 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   `Font::LoadMsdf`, `Font::LoadMsdfFromMemory`, `Font::LoadDefaultSdf`,
   `Font::LoadDefaultMsdf`), `pixelSize` als EM-Größe wie bei `Font3d`,
   automatischer SDF/MSDF-Spread, opt-in Pixel-Snapping und Mipmaps für
-  Bitmap-Atlanten, UTF-8, GPOS-/kern-Kerning und Textvermessung (`sgl::Font`)
+  Bitmap-Atlanten, UTF-8, GPOS-/kern-Kerning und Textvermessung (`sgl::Font`).
+  Das binäre `.sglfont`-Format bettet PNG bzw. Glyphennetze ein und wird von
+  `Font::Load` automatisch erkannt (`Font::saveBinary`).
 - Mesh-Schriften: extrudierte 3D-Glyphennetze aus TrueType/OpenType-Dateien
-  (`sgl::Font3d`)
+  (`sgl::Font3d`), optional als gebackene `.sglfont`-Datei
+  (`Font3d::saveBinary`, `Font3d::FromFile`). Der Generator
+  `sgl_fontgen` liegt unter `tools/fontgen`; Format und CLI stehen in
+  [docs/font-format.md](docs/font-format.md).
 - Shader: GLSL-Programme aus Dateien/Quelltext, Includes, Stufen, Uniform-Cache,
   ScopedBind und Fehlerdiagnose (`sgl::Shader`)
 - Texturen: `sgl::Texture2d` und `sgl::CubeMap` über Direct State Access
@@ -236,6 +241,7 @@ Optionen:
 -DSGL_BACKEND_OSMESA=ON
 -DSGL_BUILD_TESTS=ON
 -DSGL_BUILD_EXAMPLES=ON
+-DSGL_BUILD_TOOLS=ON          # Command-Line-Tools (sgl_fontgen)
 -DSGL_BUILD_SHARED=OFF        # sgl als Shared Library bauen
 -DSGL_INSTALL=ON              # Install-/find_package-Regeln erzeugen
 -DSGL_SANITIZE=""             # z. B. "address,undefined" (GCC/Clang)
@@ -285,15 +291,31 @@ Die vollständige Liste und Tastenkürzel stehen in
 Der eigenständige OpenGL-Loader-Demo aus dem Minimalbeispiel liegt unter
 `examples/gl_loader/` und heißt `sgl_example_gl_loader`.
 
-Unter `examples/font/` liegen die 3D-Mesh-Schrift-Beispiele. Sie können im
-Fenstermodus oder headless als PNG gerendert werden:
+Unter `examples/font/` liegen Beispiele für Bitmap-, SDF-, MSDF- und
+Mesh-Schriften aus `.sglfont`-Dateien sowie die älteren 3D-Mesh-Beispiele.
+Alle lassen sich im Fenstermodus oder headless als PNG rendern:
 
 ```bash
-./build/examples/font/sgl_example_meshfont3d
-./build/examples/font/sgl_example_meshfont3d --frame /tmp/font3d.png 1280 720
+./build/examples/font/sgl_example_bitmapfont2d
+./build/examples/font/sgl_example_sdffont2d
+./build/examples/font/sgl_example_msdffont2d
+./build/examples/font/sgl_example_meshfont3d_baked
+./build/examples/font/sgl_example_meshfont3d_baked --frame /tmp/meshfont.png
 ```
 
 Details: [`examples/font/README.md`](examples/font/README.md).
+
+Binäre Schriften lassen sich mit `sgl_fontgen` aus TTF/OTF erzeugen:
+
+```bash
+cmake --build build --target sgl_fontgen
+./build/tools/fontgen/sgl_fontgen DejaVuSans.ttf \
+    -o DejaVuSans.sglfont --mode msdf --size 32
+./build/tools/fontgen/sgl_fontgen DejaVuSans.ttf \
+    -o DejaVuMesh.sglfont --mode mesh --depth 0.1
+```
+
+Format und alle Optionen: [`docs/font-format.md`](docs/font-format.md).
 
 Unter `examples/2d/` zeigt `sgl_example_2d_scratch` gebatchte Formen und Text im
 selben Batch. `DrawText` ohne Font nutzt den Default-Bitmap-`Font` (12 px), der

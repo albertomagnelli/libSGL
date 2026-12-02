@@ -3063,10 +3063,25 @@ vec3 OrthogonalTangent(const vec3& normal) noexcept {
     return length > 1e-6f ? tangent / length : vec3(1.0f, 0.0f, 0.0f);
 }
 
+}  // namespace
+
 Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 size,
                    const f32 depth, const MeshQuality quality) {
     Mesh mesh;
     mesh.setName("Font3d text");
+
+    // Erst zählen, dann exakt reservieren. Ohne das wächst der Puffer beim
+    // Zusammensetzen großer Texte mehrfach und kopiert dabei zig Megabyte.
+    std::size_t vertexCount = 0;
+    std::size_t indexCount = 0;
+    for (const u32 codepoint : DecodeUtf8(text)) {
+        if (codepoint == '\n' || codepoint == '\r' || codepoint == '\t') continue;
+        const GlyphMesh3d& glyph = font.cachedGlyphMesh3d(codepoint, depth, quality);
+        vertexCount += glyph.positions.size();
+        indexCount += glyph.indices.size();
+    }
+    mesh.getVertices().reserve(vertexCount);
+    mesh.getIndices().reserve(indexCount);
 
     auto penX = 0.0f;
     auto baseline = 0.0f;
@@ -3116,6 +3131,8 @@ Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 si
 
     return mesh;
 }
+
+namespace {
 
 void DrawTextMesh(const Font3d& font, const std::string_view text, const mat4& transform,
                   const f32 size, const f32 depth, const Color color, const Material* material,
