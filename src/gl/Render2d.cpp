@@ -115,6 +115,7 @@ constexpr f32 kEpsilon = 1e-6f;
 
 Batch2d* g_collectingBatch = nullptr;
 bool     g_warnedNoCollection = false;
+bool     g_textPixelSnap = false;
 
 Batch2d& ActiveBatch() { return *g_collectingBatch; }
 
@@ -228,6 +229,17 @@ void main() {
         if (texel.a <= 0.0) discard;
 
         fragColor = texel * vColor;
+        return;
+    }
+
+    if (vMode > 3.1) {
+        const vec3  msd = texture(uTexture, vUv).rgb;
+        const float distance = max(min(msd.r, msd.g), min(max(msd.r, msd.g), msd.b));
+        const float smoothing = max(fwidth(distance) * 0.5, 0.001);
+        const float alpha = smoothstep(0.5 - smoothing, 0.5 + smoothing, distance);
+        if (alpha <= 0.0) discard;
+
+        fragColor = vec4(vColor.rgb, vColor.a * alpha);
         return;
     }
 
@@ -761,11 +773,12 @@ Texture2d* FontTextureFor(Render2dDevice& device, const Font& font) {
     options.wrapT    = TextureWrap::ClampToEdge;
     options.minFilter = TextureFilter::Linear;
     options.magFilter = TextureFilter::Linear;
-    options.mipmaps   = MipmapMode::None;
+    options.mipmaps   = kind == FontKind::Bitmap ? MipmapMode::Linear
+                                                 : MipmapMode::None;
     options.isSrgb    = false;
 
     try {
-        if (kind == FontKind::Sdf) {
+        if (kind != FontKind::Bitmap) {
             cached.texture = Texture2d::FromImage(atlas, options);
         } else {
             // Bitmap-Font: Deckung in den Alpha-Kanal, RGB bleibt weiss.
@@ -887,7 +900,7 @@ void AddText(const Font& font, const std::string_view text, const vec2 position,
     const f32          scale = pixelSize / metrics.size;
     const f32          atlasWidth = static_cast<f32>(atlas.getWidth());
     const f32          atlasHeight = static_cast<f32>(atlas.getHeight());
-    const f32          mode = font.isSdf() ? 3.0f : 2.0f;
+    const f32          mode = font.isMsdf() ? 3.25f : (font.isSdf() ? 3.0f : 2.0f);
 
     const u32 baseVertex = static_cast<u32>(VertexCount());
     const u32 baseIndex  = static_cast<u32>(IndexCount());
@@ -919,8 +932,12 @@ void AddText(const Font& font, const std::string_view text, const vec2 position,
 
         const Glyph* glyph = font.getGlyph(codepoint);
         if ((glyph != nullptr) && (glyph->atlas.width > 0.0f) && (glyph->atlas.height > 0.0f)) {
-            const vec2 topLeft(penX + (glyph->bearing.x * scale),
-                               baseline - (glyph->bearing.y * scale));
+            vec2 topLeft(penX + (glyph->bearing.x * scale),
+                         baseline - (glyph->bearing.y * scale));
+            if (g_textPixelSnap) {
+                topLeft.x = std::round(topLeft.x);
+                topLeft.y = std::round(topLeft.y);
+            }
             const vec2 size(glyph->atlas.width * scale, glyph->atlas.height * scale);
             const vec2 uvMin(glyph->atlas.x / atlasWidth, glyph->atlas.y / atlasHeight);
             const vec2 uvMax((glyph->atlas.x + glyph->atlas.width) / atlasWidth,
@@ -977,9 +994,13 @@ void AddText(const Font2d& font, const std::string_view text, const vec2 positio
         const GlyphMesh& mesh = font.cachedGlyphMesh(codepoint, quality);
         if (!mesh.isEmpty()) {
             const u32 glyphBase = static_cast<u32>(VertexCount());
+            const f32 glyphX = g_textPixelSnap ? std::round(penX) : penX;
+            const f32 glyphBaseline =
+                g_textPixelSnap ? std::round(baseline) : baseline;
 
             for (const vec2& point : mesh.positions) {
-                AddVertex(vec2(penX + (point.x * pixelSize), baseline - (point.y * pixelSize)),
+                AddVertex(vec2(glyphX + (point.x * pixelSize),
+                               glyphBaseline - (point.y * pixelSize)),
                           vec2(0.0f), color, 0.0f);
             }
 
@@ -1335,6 +1356,10 @@ mat3 Scaling2d(const vec2 scale) {
                 0.0f, scale.y, 0.0f,
                 0.0f, 0.0f, 1.0f);
 }
+
+void SetTextPixelSnap(const bool enabled) { g_textPixelSnap = enabled; }
+
+bool IsTextPixelSnap() { return g_textPixelSnap; }
 
 void SetDefaultFont2d(Font2d font) {
     if (!font.isValid()) {

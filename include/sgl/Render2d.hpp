@@ -233,6 +233,11 @@ void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationDegrees = 0.0f)
 void SetDefaultFont2d(Font2d font);
 [[nodiscard]] const Font2d* GetDefaultFont2d();
 
+// Opt-in: rundet Glyph-Ursprünge auf ganze Pixel. Sinnvoll fuer kleine
+// Bitmap-Schriften; SDF/MSDF bleiben standardmaessig subpixelgenau.
+void SetTextPixelSnap(bool enabled);
+[[nodiscard]] bool IsTextPixelSnap();
+
 void DrawText(std::string_view text, vec2 position, f32 pixelSize, Color color);
 
 void DrawText(std::string_view text, vec2 position, f32 pixelSize, Color color,

@@ -11,6 +11,7 @@
 #include <sgl/DefaultFont.hpp>
 #include <sgl/Font.hpp>
 #include <sgl/MeshFont.hpp>
+#include <sgl/Render2d.hpp>
 
 using namespace sgl;
 
@@ -179,6 +180,15 @@ TEST_CASE("LoadSdfFromMemory erzeugt SDF aus TrueType-Bytes", "[font]") {
                       FontError);
 }
 
+TEST_CASE("Bitmap-Atlas in 64 px passt vollstaendig", "[font]") {
+    const Font font =
+        Font::LoadBitmapFromMemory(GetDefaultFontData(), 64.0f);
+    REQUIRE(font.isValid());
+    REQUIRE(font.getKind() == FontKind::Bitmap);
+    REQUIRE(font.getGlyphs().size() > 100);
+    REQUIRE(font.hasGlyph(U'A'));
+}
+
 TEST_CASE("LoadBitmapFromMemory erzeugt einen Bitmap-Font", "[font]") {
     const std::array<u32, 3> codepoints{U'A', U'B', U'?'};
     const Font font =
@@ -209,7 +219,7 @@ TEST_CASE("Atlas-Schriften nutzen dieselbe EM-Skalierung wie MeshFont",
 
     const Font bitmap = Font::LoadDefault();
     REQUIRE(bitmap.getUnitsPerEm() == 2048u);
-    REQUIRE(bitmap.getEmSize() == Catch::Approx(64.0f));
+    REQUIRE(bitmap.getEmSize() == Catch::Approx(20.0f));
     const f32 bitmapAscent =
         bitmap.getMetrics().ascent * (pixelSize / bitmap.getEmSize());
     REQUIRE(bitmapAscent == Catch::Approx(meshAscent).epsilon(0.001));
@@ -222,6 +232,150 @@ TEST_CASE("Atlas-Schriften nutzen dieselbe EM-Skalierung wie MeshFont",
 
     REQUIRE(sdf.pixelSizeForLineHeight(pixelSize) ==
             Catch::Approx(pixelSize / (2384.0f / 2048.0f)).epsilon(0.001));
+}
+
+TEST_CASE("RecommendedSpread passt sich an emSize an", "[font]") {
+    REQUIRE(RecommendedSpread(20.0f) == Catch::Approx(2.5f));
+    REQUIRE(RecommendedSpread(32.0f) == Catch::Approx(4.0f));
+    REQUIRE(RecommendedSpread(64.0f) == Catch::Approx(8.0f));
+    REQUIRE(RecommendedSpread(256.0f) == Catch::Approx(16.0f));
+}
+
+TEST_CASE("SDF-Spread wird automatisch aus emSize gewaehlt", "[font]") {
+    const std::array<u32, 1> codepoints{U'A'};
+    const Font small =
+        Font::LoadSdfFromMemory(GetDefaultFontData(), 32.0f, 0.0f, codepoints);
+    REQUIRE(small.getSpread() == Catch::Approx(4.0f));
+
+    const Font large =
+        Font::LoadSdfFromMemory(GetDefaultFontData(), 64.0f, 0.0f, codepoints);
+    REQUIRE(large.getSpread() == Catch::Approx(8.0f));
+}
+
+TEST_CASE("LoadDefaultMsdf erzeugt einen MSDF-Font", "[font]") {
+    const std::array<u32, 3> codepoints{U'A', U'B', U'?'};
+    const Font msdf =
+        Font::LoadMsdfFromMemory(GetDefaultFontData(), 32.0f, 4.0f, codepoints);
+
+    REQUIRE(msdf.isValid());
+    REQUIRE(msdf.isMsdf());
+    REQUIRE_FALSE(msdf.isSdf());
+    REQUIRE(msdf.getKind() == FontKind::Msdf);
+    REQUIRE(msdf.getAtlas().getFormat() == ImageFormat::Rgb);
+    REQUIRE(msdf.getSpread() == Catch::Approx(4.0f));
+    REQUIRE(msdf.getGlyphs().size() == 3);
+    REQUIRE(msdf.hasGlyph(U'A'));
+
+    const Glyph* glyph = msdf.getGlyph(U'A');
+    REQUIRE(glyph != nullptr);
+    REQUIRE(glyph->atlas.width > 0.0f);
+    REQUIRE(glyph->atlas.height > 0.0f);
+
+    const Image& atlas = msdf.getAtlas();
+    bool varied = false;
+    for (i32 y = 0; y < atlas.getHeight() && !varied; ++y) {
+        for (i32 x = 0; x < atlas.getWidth(); ++x) {
+            if (atlas.getChannel(x, y, 0) != atlas.getChannel(x, y, 1)) {
+                varied = true;
+                break;
+            }
+        }
+    }
+    REQUIRE(varied);
+
+    // 'A' ist unten breiter als oben. Das prueft zugleich, dass die
+    // MSDF-Zeilen nicht vertikal gespiegelt in den Atlas kopiert wurden.
+    const auto inside = [&atlas](const i32 x, const i32 y) {
+        const f32 r = static_cast<f32>(atlas.getChannel(x, y, 0)) / 255.0f;
+        const f32 g = static_cast<f32>(atlas.getChannel(x, y, 1)) / 255.0f;
+        const f32 b = static_cast<f32>(atlas.getChannel(x, y, 2)) / 255.0f;
+        const f32 median =
+            std::max(std::min(r, g), std::min(std::max(r, g), b));
+        return median > 0.5f;
+    };
+
+    const i32 x0 = static_cast<i32>(glyph->atlas.x);
+    const i32 y0 = static_cast<i32>(glyph->atlas.y);
+    const i32 gw = static_cast<i32>(glyph->atlas.width);
+    const i32 gh = static_cast<i32>(glyph->atlas.height);
+    const auto rowInkWidth = [&](const i32 row) {
+        auto count = 0;
+        for (i32 x = 0; x < gw; ++x) {
+            if (inside(x0 + x, y0 + row)) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    i32 firstInk = -1;
+    i32 lastInk = -1;
+    for (i32 row = 0; row < gh; ++row) {
+        if (rowInkWidth(row) > 0) {
+            if (firstInk < 0) {
+                firstInk = row;
+            }
+            lastInk = row;
+        }
+    }
+    REQUIRE(firstInk >= 0);
+    REQUIRE(lastInk > firstInk);
+
+    const i32 span = lastInk - firstInk;
+    const i32 topWidth = rowInkWidth(firstInk + span / 10);
+    const i32 bottomWidth = rowInkWidth(firstInk + span * 9 / 10);
+    REQUIRE(bottomWidth > topWidth);
+}
+
+TEST_CASE("MSDF und SDF platzieren Glyphen gleich", "[font]") {
+    const std::array<u32, 1> codepoints{U'A'};
+    const Font sdf =
+        Font::LoadSdfFromMemory(GetDefaultFontData(), 32.0f, 4.0f, codepoints);
+    const Font msdf =
+        Font::LoadMsdfFromMemory(GetDefaultFontData(), 32.0f, 4.0f, codepoints);
+
+    const Glyph* sdfGlyph = sdf.getGlyph(U'A');
+    const Glyph* msdfGlyph = msdf.getGlyph(U'A');
+    REQUIRE(sdfGlyph != nullptr);
+    REQUIRE(msdfGlyph != nullptr);
+
+    REQUIRE(msdfGlyph->advance == Catch::Approx(sdfGlyph->advance));
+    REQUIRE(msdfGlyph->bearing.x ==
+            Catch::Approx(sdfGlyph->bearing.x).margin(1.5f));
+    REQUIRE(msdfGlyph->bearing.y ==
+            Catch::Approx(sdfGlyph->bearing.y).margin(1.5f));
+    REQUIRE(std::abs(msdfGlyph->atlas.width - sdfGlyph->atlas.width) <= 2.0f);
+    REQUIRE(std::abs(msdfGlyph->atlas.height - sdfGlyph->atlas.height) <= 2.0f);
+}
+
+TEST_CASE("MSDF-Font laesst sich speichern und wieder laden", "[font]") {
+    const std::array<u32, 2> codepoints{U'A', U'B'};
+    const Font msdf =
+        Font::LoadMsdfFromMemory(GetDefaultFontData(), 24.0f, 3.0f, codepoints);
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-font-msdf-test";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path file = directory / "msdf.font";
+
+    msdf.save(file);
+    const Font loaded = Font::Load(file);
+    REQUIRE(loaded.isMsdf());
+    REQUIRE(loaded.getKind() == FontKind::Msdf);
+    REQUIRE(loaded.getGlyphs().size() == msdf.getGlyphs().size());
+    REQUIRE(loaded.getSpread() == Catch::Approx(msdf.getSpread()));
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("Text-Pixel-Snapping ist opt-in", "[font]") {
+    SetTextPixelSnap(false);
+    REQUIRE_FALSE(IsTextPixelSnap());
+    SetTextPixelSnap(true);
+    REQUIRE(IsTextPixelSnap());
+    SetTextPixelSnap(false);
+    REQUIRE_FALSE(IsTextPixelSnap());
 }
 
 TEST_CASE("LoadDefault Kerning-Werte liegen in Atlaspixeln", "[font]") {

@@ -3,8 +3,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Glyphenatlas-Schriften (Bitmap und SDF). Öffentliche Schnittstelle dieses Headers:
 //
-//   FontError, Font, FromBitmap, FromSdf, load, LoadDefault, LoadSdf,
-//   LoadSdfFromMemory, LoadDefaultSdf, LoadBitmap, LoadBitmapFromMemory
+//   FontError, Font, FromBitmap, FromSdf, FromMsdf, load, LoadDefault,
+//   LoadSdf, LoadSdfFromMemory, LoadMsdf, LoadMsdfFromMemory,
+//   LoadDefaultSdf, LoadDefaultMsdf, LoadBitmap, LoadBitmapFromMemory
 //   g_defaultFont
 //   save, isValid, hasGlyph, kerning, getMissingAdvance
 //   setMetrics, addGlyph, addGlyphs, addKerning, setFallback
@@ -88,7 +89,10 @@ struct FontMetrics {
     f32 lineHeight{19.0f};  // Zeilenabstand
 };
 
-enum class FontKind { Bitmap, Sdf };
+enum class FontKind { Bitmap, Sdf, Msdf };
+
+// Empfohlener SDF/MSDF-Spread (Radius in Atlas-Pixeln) fuer eine EM-Groesse.
+[[nodiscard]] f32 RecommendedSpread(f32 emSize) noexcept;
 
 // ─── Schrift ────────────────────────────────────────────────────────────────
 
@@ -99,6 +103,7 @@ public:
     // Atlas mit Deckung (Bitmap) bzw. Distanzfeld (SDF) übernehmen.
     [[nodiscard]] static Font FromBitmap(Image atlas, FontMetrics metrics);
     [[nodiscard]] static Font FromSdf(Image atlas, FontMetrics metrics, f32 spread = 8.0f);
+    [[nodiscard]] static Font FromMsdf(Image atlas, FontMetrics metrics, f32 spread = 8.0f);
 
     // Textdatei lesen/schreiben; das Atlasbild liegt daneben und wird
     // beim Speichern mitgeschrieben (gleicher Dateiname mit .png).
@@ -106,35 +111,53 @@ public:
     // Eingebettete DejaVu-Teilmenge aus DefaultFont.cpp. Die Glyphen werden
     // beim Aufruf aus dem TrueType-Programm in einen Graustufenatlas gerastert
     // (191 Zeichen, ASCII 32..126 und Latin-1 160..255).
-    [[nodiscard]] static Font LoadDefault();
+    // emSize = 20 ist auf kleine UI-Schriften bis ca. 20 px abgestimmt.
+    [[nodiscard]] static Font LoadDefault(f32 emSize = 20.0f);
     // Erzeugt direkt aus einer TrueType-Datei einen SDF-Font. emSize ist die
-    // EM-Groesse im Atlas (Pixel), spread der Distanzradius in Atlas-Pixeln.
-    // Ist codepoints leer, wird die Standard-Teilmenge (ASCII 32..126 und
-    // Latin-1 160..255) verwendet.
+    // EM-Groesse im Atlas (Pixel). spread = 0 waehlt automatisch einen zu
+    // emSize passenden Radius (RecommendedSpread). Ist codepoints leer, wird
+    // die Standard-Teilmenge (ASCII 32..126 und Latin-1 160..255) verwendet.
     [[nodiscard]] static Font LoadSdf(const std::filesystem::path& file,
                                       f32 emSize = 64.0f,
-                                      f32 spread = 8.0f,
+                                      f32 spread = 0.0f,
                                       std::span<const u32> codepoints = {});
     // Wie LoadSdf, aber aus bereits geladenen TrueType-Bytes.
     [[nodiscard]] static Font LoadSdfFromMemory(
         std::span<const u8> trueTypeData, f32 emSize = 64.0f,
-        f32 spread = 8.0f, std::span<const u32> codepoints = {});
+        f32 spread = 0.0f, std::span<const u32> codepoints = {});
     // Wie LoadSdf, aber aus der eingebetteten DejaVu-TTF.
     [[nodiscard]] static Font LoadDefaultSdf(f32 emSize = 64.0f,
-                                             f32 spread = 8.0f);
+                                             f32 spread = 0.0f);
+    // MSDF-Pendants: scharfe Ecken, drei Distanzkanaele im RGB-Atlas.
+    // emSize = 32 ist ein guter Default fuer UI-Text; fuer sehr grosse
+    // Darstellungen explizit 48/64 uebergeben.
+    [[nodiscard]] static Font LoadMsdf(const std::filesystem::path& file,
+                                       f32 emSize = 32.0f,
+                                       f32 spread = 0.0f,
+                                       std::span<const u32> codepoints = {});
+    [[nodiscard]] static Font LoadMsdfFromMemory(
+        std::span<const u8> trueTypeData, f32 emSize = 32.0f,
+        f32 spread = 0.0f, std::span<const u32> codepoints = {});
+    [[nodiscard]] static Font LoadDefaultMsdf(f32 emSize = 32.0f,
+                                              f32 spread = 0.0f);
     // Bitmap-Font direkt aus einer TrueType-Datei bzw. aus TrueType-Bytes
-    // erzeugen. codepoints leer -> Standard-Teilmenge.
+    // erzeugen. codepoints leer -> Standard-Teilmenge; Default-emSize 20 ist
+    // fuer kleine Schriften bis ca. 20 px optimiert.
     [[nodiscard]] static Font LoadBitmap(const std::filesystem::path& file,
-                                         f32 emSize = 64.0f,
+                                         f32 emSize = 20.0f,
                                          std::span<const u32> codepoints = {});
     [[nodiscard]] static Font LoadBitmapFromMemory(
-        std::span<const u8> trueTypeData, f32 emSize = 64.0f,
+        std::span<const u8> trueTypeData, f32 emSize = 20.0f,
         std::span<const u32> codepoints = {});
     void save(const std::filesystem::path& file) const;
 
     // ── Zustand ──────────────────────────────────────────────────────────────
     [[nodiscard]] bool isValid() const noexcept;
     [[nodiscard]] bool isSdf() const noexcept { return m_kind == FontKind::Sdf; }
+    [[nodiscard]] bool isMsdf() const noexcept { return m_kind == FontKind::Msdf; }
+    [[nodiscard]] bool isDistanceField() const noexcept {
+        return m_kind != FontKind::Bitmap;
+    }
     [[nodiscard]] FontKind getKind() const noexcept { return m_kind; }
     [[nodiscard]] const Image& getAtlas() const noexcept { return m_atlas; }
     [[nodiscard]] const FontMetrics& getMetrics() const noexcept { return m_metrics; }

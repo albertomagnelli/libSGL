@@ -131,11 +131,13 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   für `Music` nach PCM gerendert (`sgl::Wave`, `sgl::Sound`, `sgl::Music`,
   `sgl::AudioStream`). `AudioStream` wird per `UpdateAudioStream`/`push` selbst
   gefüllt; Callback-Streaming (Raylib `SetAudioStreamCallback`) gibt es nicht.
-- Schriften: Bitmap-/SDF-Glyphenatlas, eingebettete DejaVu-Standardschrift,
-  Bitmap-/SDF-Atlas direkt aus TrueType (`Font::LoadBitmap`,
+- Schriften: Bitmap-/SDF-/MSDF-Glyphenatlas, eingebettete DejaVu-Standardschrift,
+  Bitmap-/SDF-/MSDF-Atlas direkt aus TrueType (`Font::LoadBitmap`,
   `Font::LoadBitmapFromMemory`, `Font::LoadSdf`, `Font::LoadSdfFromMemory`,
-  `Font::LoadDefaultSdf`), `pixelSize` als EM-Größe wie bei `Font2d`, UTF-8,
-  Kerning und Textvermessung (`sgl::Font`)
+  `Font::LoadMsdf`, `Font::LoadMsdfFromMemory`, `Font::LoadDefaultSdf`,
+  `Font::LoadDefaultMsdf`), `pixelSize` als EM-Größe wie bei `Font2d`,
+  automatischer SDF/MSDF-Spread, opt-in Pixel-Snapping und Mipmaps für
+  Bitmap-Atlanten, UTF-8, Kerning und Textvermessung (`sgl::Font`)
 - Mesh-Schriften: 2D- und 3D-Glyphennetze aus TrueType-Dateien (`sgl::Font2d`,
   `sgl::Font3d`)
 - Shader: GLSL-Programme aus Dateien/Quelltext, Includes, Stufen, Uniform-Cache,
@@ -196,6 +198,7 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 | Catch2 3.7.1 | Tests | unter `third_party/catch2` vendort |
 | SDL_GameControllerDB | Gamepad-Mapping | unter `third_party/gamecontrollerdb` vendort (zlib) |
 | stb_image, stb_image_write, stb_truetype | Bild- und Schriftladen | unter `third_party/stb` vendort (Public Domain/MIT) |
+| msdfgen 1.13.1 | MSDF-Glyphenatlas | unter `third_party/msdfgen` vendort (MIT), Core direkt in `sgl` kompiliert |
 | ttf2mesh | Mesh-Schriften | unter `third_party/ttf2mesh` vendort (MIT), direkt in `sgl` kompiliert |
 | miniaudio 0.11 | Audio-Backend (WAV/FLAC/MP3) | unter `third_party/audio` vendort, direkt in `sgl` kompiliert |
 | stb_vorbis 1.24 | Ogg-Vorbis für miniaudio | unter `third_party/audio` vendort (Public Domain), direkt in `sgl` kompiliert |

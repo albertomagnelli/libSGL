@@ -2,6 +2,7 @@
 
 #include <sgl/DefaultFont.hpp>
 
+#include <msdfgen.h>
 #include <sgl/Log.hpp>
 #include <stb_truetype.h>
 
@@ -47,6 +48,19 @@ Font Font::FromSdf(Image atlas, const FontMetrics metrics, const f32 spread) {
   font.m_kind = FontKind::Sdf;
   font.m_spread = std::max(spread, 0.5f);
   return font;
+}
+
+Font Font::FromMsdf(Image atlas, const FontMetrics metrics, const f32 spread) {
+  Font font;
+  font.m_atlas = std::move(atlas);
+  font.m_metrics = metrics;
+  font.m_kind = FontKind::Msdf;
+  font.m_spread = std::max(spread, 0.5f);
+  return font;
+}
+
+f32 RecommendedSpread(const f32 emSize) noexcept {
+  return std::clamp(emSize * 0.125f, 2.0f, 16.0f);
 }
 
 // ─── Zugriff ────────────────────────────────────────────────────────────────
@@ -207,7 +221,8 @@ void Font::save(const std::filesystem::path &file) const {
   }
   output.precision(6);
   output << "sgl-font 1\n";
-  output << "kind " << (isSdf() ? "sdf" : "bitmap") << "\n";
+  output << "kind "
+         << (isMsdf() ? "msdf" : (isSdf() ? "sdf" : "bitmap")) << "\n";
   output << "size " << m_metrics.size << "\n";
   output << "ascent " << m_metrics.ascent << "\n";
   output << "descent " << m_metrics.descent << "\n";
@@ -279,11 +294,13 @@ Font Font::Load(const std::filesystem::path &file) {
       stream >> kind;
       if (kind == "sdf") {
         font.m_kind = FontKind::Sdf;
+      } else if (kind == "msdf") {
+        font.m_kind = FontKind::Msdf;
       } else if (kind == "bitmap") {
         font.m_kind = FontKind::Bitmap;
       } else {
         ThrowFontError(file.string(), lineNumber,
-                       "kind muss 'bitmap' oder 'sdf' sein");
+                       "kind muss 'bitmap', 'sdf' oder 'msdf' sein");
       }
     } else if (keyword == "size") {
       stream >> font.m_metrics.size;
@@ -373,9 +390,11 @@ namespace {
 // Zeichnen auf die gewünschte Größe skaliert. Kleinere Größen werden dadurch
 // weich verkleinert, größere leicht unscharf – für eine Bildschirmschrift ein
 // guter Kompromiss aus Qualität und Speicherbedarf.
-constexpr auto kDefaultEmSize = 64.0f;
 constexpr auto kDefaultAtlasWidth = 1024;
 constexpr auto kDefaultAtlasPadding = 1;
+// Mehr Abstand fuer Bitmap-Atlanten mit Mipmaps, damit tiefere Mip-Level
+// nicht in die Nachbarglyphen bluten.
+constexpr auto kBitmapAtlasPadding = 4;
 constexpr auto kDefaultAtlasMaxHeight = 4096;
 
 std::vector<u32> DefaultCodepoints() {
@@ -397,6 +416,7 @@ struct RasterGlyph {
   i32 xOffset{0};
   i32 yOffset{0};
   f32 advance{0.0f};
+  i32 channels{1};
   std::vector<u8> bitmap{};
   i32 x{0};
   i32 y{0};
@@ -460,7 +480,8 @@ Font BuildSdfFont(std::span<const u8> trueTypeData, const f32 emSize,
   stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
 
   const f32 height = std::max(emSize, 1.0f);
-  const f32 sdfSpread = std::max(spread, 0.5f);
+  const f32 sdfSpread =
+      spread > 0.0f ? std::max(spread, 0.5f) : RecommendedSpread(height);
   // ScaleForMappingEmToPixels normalisiert die EM-Breite auf height (nicht
   // ascent-descender), damit pixelSize beim Zeichnen dieselbe Bedeutung hat
   // wie bei Font2d/Font3d.
@@ -649,7 +670,7 @@ Font BuildBitmapFont(std::span<const u8> trueTypeData, const f32 emSize,
   }
 
   const i32 atlasHeight = PackRasterGlyphs(
-      raster, kDefaultAtlasWidth, kDefaultAtlasPadding, kDefaultAtlasMaxHeight);
+      raster, kDefaultAtlasWidth, kBitmapAtlasPadding, kDefaultAtlasMaxHeight);
   if (atlasHeight <= 0) {
     throw FontError("LoadBitmapFromMemory: Glyphen passen nicht in den Atlas (" +
                     std::to_string(kDefaultAtlasWidth) + " px breit)");
@@ -721,11 +742,246 @@ std::vector<u8> ReadTrueTypeFile(const std::filesystem::path &file,
   return data;
 }
 
+msdfgen::Shape BuildMsdfShape(const stbtt_vertex *vertices, const int count) {
+  msdfgen::Shape shape;
+  msdfgen::Contour *contour = nullptr;
+  msdfgen::Point2 current;
+
+  for (int index = 0; index < count; ++index) {
+    const stbtt_vertex &vertex = vertices[index];
+    const msdfgen::Point2 point(vertex.x, vertex.y);
+
+    switch (vertex.type) {
+    case STBTT_vmove:
+      contour = &shape.addContour();
+      current = point;
+      break;
+    case STBTT_vline:
+      if (contour != nullptr) {
+        contour->addEdge(msdfgen::EdgeHolder(current, point));
+        current = point;
+      }
+      break;
+    case STBTT_vcurve:
+      if (contour != nullptr) {
+        contour->addEdge(msdfgen::EdgeHolder(
+            current, msdfgen::Point2(vertex.cx, vertex.cy), point));
+        current = point;
+      }
+      break;
+    case STBTT_vcubic:
+      if (contour != nullptr) {
+        contour->addEdge(msdfgen::EdgeHolder(
+            current, msdfgen::Point2(vertex.cx, vertex.cy),
+            msdfgen::Point2(vertex.cx1, vertex.cy1), point));
+        current = point;
+      }
+      break;
+    default:
+      break;
+    }
+  }
+
+  // TrueType-Konturen sind implizit geschlossen.
+  for (msdfgen::Contour &entry : shape.contours) {
+    if (entry.edges.empty()) {
+      continue;
+    }
+    const msdfgen::Point2 first = entry.edges.front()->point(0);
+    const msdfgen::Point2 last = entry.edges.back()->point(1);
+    if (first.x != last.x || first.y != last.y) {
+      entry.addEdge(msdfgen::EdgeHolder(last, first));
+    }
+  }
+
+  return shape;
+}
+
+Font BuildMsdfFont(std::span<const u8> trueTypeData, const f32 emSize,
+                   const f32 spread, std::span<const u32> codepoints) {
+  if (trueTypeData.empty()) {
+    throw FontError("LoadMsdf: leere TrueType-Daten");
+  }
+
+  stbtt_fontinfo info{};
+  const i32 offset = stbtt_GetFontOffsetForIndex(trueTypeData.data(), 0);
+  if (offset < 0 ||
+      stbtt_InitFont(&info, trueTypeData.data(), offset) == 0) {
+    throw FontError("LoadMsdf: TrueType-Daten konnten nicht gelesen werden");
+  }
+
+  auto ascent = 0;
+  auto descent = 0;
+  auto lineGap = 0;
+  stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
+
+  const f32 height = std::max(emSize, 1.0f);
+  const f32 sdfSpread =
+      spread > 0.0f ? std::max(spread, 0.5f) : RecommendedSpread(height);
+  const f32 rasterScale = stbtt_ScaleForMappingEmToPixels(&info, height);
+  if (rasterScale <= 0.0f) {
+    throw FontError("LoadMsdf: ungueltige Vertikalmetriken");
+  }
+
+  FontMetrics metrics;
+  metrics.size = height;
+  metrics.ascent = static_cast<f32>(ascent) * rasterScale;
+  metrics.descent = static_cast<f32>(-descent) * rasterScale;
+  metrics.lineHeight =
+      static_cast<f32>(ascent - descent + lineGap) * rasterScale;
+
+  std::vector<u32> defaultCodepoints;
+  std::span<const u32> charset = codepoints;
+  if (charset.empty()) {
+    defaultCodepoints = DefaultCodepoints();
+    charset = defaultCodepoints;
+  }
+
+  const i32 padding = static_cast<i32>(std::ceil(sdfSpread));
+  const double scale = static_cast<double>(rasterScale);
+
+  std::vector<RasterGlyph> raster;
+  raster.reserve(charset.size());
+
+  for (const u32 codepoint : charset) {
+    const i32 glyphIndex =
+        stbtt_FindGlyphIndex(&info, static_cast<int>(codepoint));
+    if (glyphIndex == 0) {
+      continue;
+    }
+
+    RasterGlyph entry;
+    entry.codepoint = codepoint;
+    entry.channels = 3;
+
+    auto advance = 0;
+    auto leftSideBearing = 0;
+    stbtt_GetGlyphHMetrics(&info, glyphIndex, &advance, &leftSideBearing);
+    entry.advance = static_cast<f32>(advance) * rasterScale;
+
+    stbtt_vertex *vertices = nullptr;
+    const int vertexCount =
+        stbtt_GetGlyphShape(&info, glyphIndex, &vertices);
+
+    if (vertexCount > 0) {
+      msdfgen::Shape shape = BuildMsdfShape(vertices, vertexCount);
+      shape.normalize();
+      msdfgen::edgeColoringSimple(shape, 3.0);
+
+      if (!shape.validate()) {
+        SLOGW << "MSDF: Glyphe " << codepoint
+              << " hat ungueltige Konturen und wird uebersprungen";
+      } else {
+        const msdfgen::Shape::Bounds bounds = shape.getBounds();
+        const double widthPixels = (bounds.r - bounds.l) * scale;
+        const double heightPixels = (bounds.t - bounds.b) * scale;
+        const i32 width =
+            std::max(1, static_cast<i32>(std::ceil(widthPixels)) + 2 * padding);
+        const i32 rows =
+            std::max(1, static_cast<i32>(std::ceil(heightPixels)) + 2 * padding);
+
+        msdfgen::Bitmap<float, 3> bitmap(width, rows);
+        const msdfgen::Projection projection(
+            msdfgen::Vector2(scale, scale),
+            msdfgen::Vector2(-bounds.l + padding / scale,
+                             -bounds.b + padding / scale));
+        const msdfgen::Range range(-sdfSpread / scale, sdfSpread / scale);
+        msdfgen::MSDFGeneratorConfig config;
+        msdfgen::generateMSDF(bitmap, shape, projection, range, config);
+
+        entry.width = width;
+        entry.height = rows;
+        entry.bitmap.resize(static_cast<std::size_t>(width) *
+                            static_cast<std::size_t>(rows) * 3u);
+
+        for (i32 y = 0; y < rows; ++y) {
+          const float *source = bitmap(0, rows - 1 - y);
+          for (i32 x = 0; x < width; ++x) {
+            for (i32 channel = 0; channel < 3; ++channel) {
+              const f32 value =
+                  std::clamp(source[x * 3 + channel], 0.0f, 1.0f);
+              entry.bitmap[(static_cast<std::size_t>(y) * width + x) * 3 +
+                           channel] =
+                  static_cast<u8>(std::lround(value * 255.0f));
+            }
+          }
+        }
+
+        entry.xOffset = static_cast<i32>(
+            std::lround(bounds.l * scale - static_cast<double>(padding)));
+        entry.yOffset = static_cast<i32>(
+            -std::lround(bounds.t * scale + static_cast<double>(padding)));
+      }
+    }
+
+    stbtt_FreeShape(&info, vertices);
+    raster.push_back(std::move(entry));
+  }
+
+  if (raster.empty()) {
+    throw FontError("LoadMsdf: keine Glyphen erzeugt");
+  }
+
+  const i32 atlasHeight = PackRasterGlyphs(
+      raster, kDefaultAtlasWidth, kDefaultAtlasPadding, kDefaultAtlasMaxHeight);
+  if (atlasHeight <= 0) {
+    throw FontError("LoadMsdf: Glyphen passen nicht in den Atlas (" +
+                    std::to_string(kDefaultAtlasWidth) + " px breit)");
+  }
+
+  Image atlas(kDefaultAtlasWidth, atlasHeight, ImageFormat::Rgb, 0);
+  for (const RasterGlyph &entry : raster) {
+    for (i32 row = 0; row < entry.height; ++row) {
+      const u8 *source =
+          entry.bitmap.data() +
+          static_cast<std::size_t>(row) * static_cast<std::size_t>(entry.width) *
+              static_cast<std::size_t>(entry.channels);
+      u8 *target = atlas.getScanline(entry.y + row) +
+                   static_cast<std::size_t>(entry.x) *
+                       static_cast<std::size_t>(entry.channels);
+      std::copy_n(source, static_cast<std::size_t>(entry.width) *
+                              static_cast<std::size_t>(entry.channels),
+                  target);
+    }
+  }
+
+  Font font = Font::FromMsdf(std::move(atlas), metrics, sdfSpread);
+  font.setUnitsPerEm(UnitsPerEmOf(info));
+  for (const RasterGlyph &entry : raster) {
+    Glyph glyph;
+    glyph.codepoint = entry.codepoint;
+    glyph.atlas = Rectangle{
+        static_cast<f32>(entry.x), static_cast<f32>(entry.y),
+        static_cast<f32>(entry.width), static_cast<f32>(entry.height)};
+    glyph.bearing =
+        vec2(static_cast<f32>(entry.xOffset), -static_cast<f32>(entry.yOffset));
+    glyph.advance = entry.advance;
+    font.addGlyph(glyph);
+  }
+  font.setFallback('?');
+
+  for (const u32 left : charset) {
+    for (const u32 right : charset) {
+      const f32 adjustment =
+          static_cast<f32>(stbtt_GetCodepointKernAdvance(
+              &info, static_cast<i32>(left), static_cast<i32>(right))) *
+          rasterScale;
+      if (adjustment != 0.0f) {
+        font.addKerning(left, right, adjustment);
+      }
+    }
+  }
+
+  SLOGD << "MSDF-Schrift erzeugt: " << font.getGlyphs().size() << " Glyphen, "
+        << "Atlas " << kDefaultAtlasWidth << 'x' << atlasHeight;
+  return font;
+}
+
 } // namespace
 
-Font Font::LoadDefault() {
+Font Font::LoadDefault(const f32 emSize) {
   try {
-    Font font = LoadBitmapFromMemory(GetDefaultFontData(), kDefaultEmSize,
+    Font font = LoadBitmapFromMemory(GetDefaultFontData(), emSize,
                                      DefaultCodepoints());
     SLOGD << "Standardschrift geladen: " << font.getGlyphs().size()
           << " Glyphen, Atlas " << font.getAtlas().getWidth() << 'x'
@@ -749,9 +1005,26 @@ Font Font::LoadSdfFromMemory(const std::span<const u8> trueTypeData,
   return BuildSdfFont(trueTypeData, emSize, spread, codepoints);
 }
 
+Font Font::LoadMsdf(const std::filesystem::path &file, const f32 emSize,
+                    const f32 spread, const std::span<const u32> codepoints) {
+  return BuildMsdfFont(ReadTrueTypeFile(file, "MSDF-Schrift"), emSize, spread,
+                       codepoints);
+}
+
+Font Font::LoadMsdfFromMemory(const std::span<const u8> trueTypeData,
+                              const f32 emSize, const f32 spread,
+                              const std::span<const u32> codepoints) {
+  return BuildMsdfFont(trueTypeData, emSize, spread, codepoints);
+}
+
 Font Font::LoadDefaultSdf(const f32 emSize, const f32 spread) {
   return LoadSdfFromMemory(GetDefaultFontData(), emSize, spread,
                            DefaultCodepoints());
+}
+
+Font Font::LoadDefaultMsdf(const f32 emSize, const f32 spread) {
+  return LoadMsdfFromMemory(GetDefaultFontData(), emSize, spread,
+                            DefaultCodepoints());
 }
 
 Font Font::LoadBitmap(const std::filesystem::path &file, const f32 emSize,

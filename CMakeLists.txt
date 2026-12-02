@@ -57,6 +57,7 @@ set(SGL_PRIVATE_INCLUDE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/audio"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/model"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/msdfgen"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ttf2mesh"
 )
@@ -273,6 +274,22 @@ set(SGL_FLECS_DEFINITIONS
 # C++-Wrapper um vendorte Header (Implementierung mit Warnungen deaktiviert).
 set(SGL_THIRD_PARTY_CPP_SOURCES
     src/gl/TinyObjLoaderImpl.cpp
+    third_party/msdfgen/core/Contour.cpp
+    third_party/msdfgen/core/DistanceMapping.cpp
+    third_party/msdfgen/core/EdgeHolder.cpp
+    third_party/msdfgen/core/MSDFErrorCorrection.cpp
+    third_party/msdfgen/core/Projection.cpp
+    third_party/msdfgen/core/Scanline.cpp
+    third_party/msdfgen/core/Shape.cpp
+    third_party/msdfgen/core/contour-combiners.cpp
+    third_party/msdfgen/core/convergent-curve-ordering.cpp
+    third_party/msdfgen/core/edge-coloring.cpp
+    third_party/msdfgen/core/edge-segments.cpp
+    third_party/msdfgen/core/edge-selectors.cpp
+    third_party/msdfgen/core/equation-solver.cpp
+    third_party/msdfgen/core/msdf-error-correction.cpp
+    third_party/msdfgen/core/msdfgen.cpp
+    third_party/msdfgen/core/sdf-error-estimation.cpp
 )
 
 if(MSVC)
@@ -314,7 +331,7 @@ target_include_directories(sgl
     PRIVATE ${SGL_PRIVATE_INCLUDE_DIRS})
 target_include_directories(sgl SYSTEM PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/ecs>)
-target_compile_definitions(sgl PRIVATE ${SGL_DEFINITIONS})
+target_compile_definitions(sgl PRIVATE ${SGL_DEFINITIONS} MSDFGEN_PUBLIC=)
 target_compile_definitions(sgl PUBLIC ${SGL_FLECS_DEFINITIONS})
 target_link_libraries(sgl PUBLIC ${SGL_LINK_LIBS})
 
