@@ -77,9 +77,9 @@ f32 KerningOf(const ttf_t* font, const u32 left, const u32 right) {
 
 // Breite der breitesten Zeile in EM-Einheiten
 f32 MeasureEm(const ttf_t* font, const std::string_view text) {
-    f32 widest = 0.0f;
-    f32 current = 0.0f;
-    bool pendingKerning = false;
+    auto widest = 0.0f;
+    auto current = 0.0f;
+    auto pendingKerning = false;
     u32 previous = 0;
 
     for (const u32 codepoint : DecodeUtf8(text)) {
@@ -154,9 +154,9 @@ void MeshFontBase::LoadFromMemory(const std::span<const u8> data) {
     // ttf2mesh konvertiert die Tabellen in-place. Der Aufrufer darf einen
     // konstanten Puffer (z. B. die eingebettete Standardschrift) uebergeben,
     // daher arbeitet der Parser auf einer eigenen Kopie.
-    const std::vector<u8> mutableData(data.begin(), data.end());
+    const std::vector mutableData(data.begin(), data.end());
     if (const i32 result = ttf_load_from_mem(
-            const_cast<u8*>(mutableData.data()), static_cast<int>(mutableData.size()), &raw, false);
+            mutableData.data(), static_cast<i32>(mutableData.size()), &raw, false);
         result != TTF_DONE || raw == nullptr) {
         throw MeshFontError(ErrorText(result, "<Speicher>"));
     }
@@ -400,9 +400,8 @@ const GlyphMesh3d& Font3d::cachedGlyphMesh3d(const u32 codepoint, const f32 dept
 Font2d g_defaultFont2d{};
 
 std::filesystem::path FindSystemFont(const std::string& preferred) {
-    constexpr const char* fontEnvironment = "SGL_FONT";
     // LIBRAY_FONT ist der alte Name; SGL_FONT ist ab jetzt dokumentiert.
-    static bool warnedLegacyVariable = false;
+    static auto warnedLegacyVariable = false;
     if (!warnedLegacyVariable) {
         if (const char* legacy = std::getenv("LIBRAY_FONT");
             legacy != nullptr && *legacy != '\0') {
@@ -411,7 +410,8 @@ std::filesystem::path FindSystemFont(const std::string& preferred) {
         }
     }
 
-    for (const char* variable : {fontEnvironment, "LIBRAY_FONT"}) {
+    for (constexpr auto fontEnvironment = "SGL_FONT";
+         const char* variable : {fontEnvironment, "LIBRAY_FONT"}) {
         if (const char* fromEnvironment = std::getenv(variable);
             fromEnvironment != nullptr && *fromEnvironment != '\0') {
             if (const std::filesystem::path path(fromEnvironment);

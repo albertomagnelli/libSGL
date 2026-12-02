@@ -21,7 +21,7 @@ constexpr auto kReplacementCharacter = 0xFFFDu;
 // Vorschub für Zeichen, die in der Schrift fehlen (Anteil der em-Größe)
 constexpr auto kMissingAdvanceRatio = 0.25f;
 
-[[noreturn]] void ThrowFontError(const std::string &file, i32 line,
+[[noreturn]] void ThrowFontError(const std::string &file, const i32 line,
                                  const std::string &text) {
   throw FontError(file + ":" + std::to_string(line) + ": " + text);
 }

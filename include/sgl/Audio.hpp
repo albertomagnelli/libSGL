@@ -49,7 +49,7 @@ public:
   [[nodiscard]] i32 getFrameCount() const;  // Anzahl Rahmen
   [[nodiscard]] i32 getSampleRate() const;  // Rahmen pro Sekunde
   [[nodiscard]] i32 getChannels() const;    // 1 = mono, 2 = stereo
-  [[nodiscard]] i32 getSampleSize() const;  // Bytes je Sample (immer 4 bei 32 Bit float)
+  [[nodiscard]] static i32 getSampleSize();  // Bytes je Sample (immer 4 bei 32 Bit float)
   [[nodiscard]] i32 getSampleCount() const; // Rahmen * Kanaele
 
   [[nodiscard]] f32 getDuration() const; // Sekunden
@@ -99,19 +99,19 @@ public:
   [[nodiscard]] f32         getDuration() const;
   [[nodiscard]] i32         getVoiceCount() const;
 
-  void play();
-  void stop();
-  void pause();
-  void resume();
+  void play() const;
+  void stop() const;
+  void pause() const;
+  void resume() const;
   [[nodiscard]] bool isPlaying() const;
 
-  void setVolume(f32 volume); // 1.0 = normal
+  void setVolume(f32 volume) const; // 1.0 = normal
   [[nodiscard]] f32  getVolume() const;
-  void setPitch(f32 pitch); // 1.0 = Originaltonhoehe
+  void setPitch(f32 pitch) const; // 1.0 = Originaltonhoehe
   [[nodiscard]] f32  getPitch() const;
-  void setPan(f32 pan); // -1.0 links .. 1.0 rechts
+  void setPan(f32 pan) const; // -1.0 links .. 1.0 rechts
   [[nodiscard]] f32  getPan() const;
-  void setLooping(bool looping);
+  void setLooping(bool looping) const;
   [[nodiscard]] bool isLooping() const;
 
   struct Impl; // intern (Definition in Audio.cpp)
@@ -140,25 +140,24 @@ public:
   [[nodiscard]] bool isValid() const;
   [[nodiscard]] bool isStreaming() const; // true = aus der Datei gestreamt
 
-  void play();
-  void stop();
-  void pause();
-  void resume();
+  void play() const;
+  void stop() const;
+  void pause() const;
+  void resume() const;
   [[nodiscard]] bool isPlaying() const;
   [[nodiscard]] bool isPaused() const;
-  void update(); // nicht noetig (miniaudio streamt selbst), bleibt fuer raylib-Aufrufe
 
-  void seek(f32 seconds);
+  void seek(f32 seconds) const;
   [[nodiscard]] f32  getTimeLength() const; // Sekunden
   [[nodiscard]] f32  getTimePlayed() const;
 
-  void setVolume(f32 volume);
+  void setVolume(f32 volume) const;
   [[nodiscard]] f32  getVolume() const;
-  void setPitch(f32 pitch);
+  void setPitch(f32 pitch) const;
   [[nodiscard]] f32  getPitch() const;
-  void setPan(f32 pan);
+  void setPan(f32 pan) const;
   [[nodiscard]] f32  getPan() const;
-  void setLooping(bool looping);
+  void setLooping(bool looping) const;
   [[nodiscard]] bool isLooping() const;
 
   struct Impl; // intern (Definition in Audio.cpp)
@@ -186,26 +185,26 @@ public:
   [[nodiscard]] bool isValid() const;
 
   // Rahmen (interleaved) anhaengen; gibt false zurueck, wenn der Puffer voll ist
-  bool push(const f32 *samples, i32 frameCount);
-  void clear();
+  bool push(const f32 *samples, i32 frameCount) const;
+  void clear() const;
   [[nodiscard]] i32  getQueuedFrames() const;
   [[nodiscard]] i32  getCapacityFrames() const;
   [[nodiscard]] i32  getSampleRate() const;
   [[nodiscard]] i32  getChannels() const;
 
-  void play();
-  void pause();
-  void resume();
-  void stop();
+  void play() const;
+  void pause() const;
+  void resume() const;
+  void stop() const;
   [[nodiscard]] bool isPlaying() const;
 
-  void setVolume(f32 volume);
+  void setVolume(f32 volume) const;
   [[nodiscard]] f32  getVolume() const;
-  void setPitch(f32 pitch);
+  void setPitch(f32 pitch) const;
   [[nodiscard]] f32  getPitch() const;
-  void setPan(f32 pan);
+  void setPan(f32 pan) const;
   [[nodiscard]] f32  getPan() const;
-  void setLooping(bool looping);
+  void setLooping(bool looping) const;
   [[nodiscard]] bool isLooping() const;
 
   struct Impl; // intern (Definition in Audio.cpp)
@@ -232,7 +231,7 @@ Wave WaveCopy(const Wave &wave);
 bool WaveCrop(Wave &wave, i32 initFrame, i32 finalFrame);
 bool WaveFormat(Wave &wave, i32 sampleRate, i32 sampleSize, i32 channels);
 f32 *LoadWaveSamples(const Wave &wave);
-void UnloadWaveSamples(f32 *samples);
+void UnloadWaveSamples(const f32 *samples);
 
 Sound LoadSound(std::string_view fileName);
 Sound LoadSound(std::string_view fileName, i32 voices);
@@ -241,54 +240,43 @@ Sound LoadSoundFromWave(const Wave &wave, i32 voices);
 Sound LoadSoundAlias(const Sound &source);
 bool  IsSoundValid(const Sound &sound);
 void  UnloadSound(Sound &sound);
-void  PlaySound(Sound &sound);
-void  StopSound(Sound &sound);
-void  PauseSound(Sound &sound);
-void  ResumeSound(Sound &sound);
+void  PlaySound(const Sound &sound);
+void  StopSound(const Sound &sound);
+void  PauseSound(const Sound &sound);
+void  ResumeSound(const Sound &sound);
 bool  IsSoundPlaying(const Sound &sound);
-void  SetSoundVolume(Sound &sound, f32 volume);
-void  SetSoundPitch(Sound &sound, f32 pitch);
-void  SetSoundPan(Sound &sound, f32 pan);
+void  SetSoundVolume(const Sound &sound, f32 volume);
+void  SetSoundPitch(const Sound &sound, f32 pitch);
+void  SetSoundPan(const Sound &sound, f32 pan);
 
 Music LoadMusicStream(std::string_view fileName);
 Music LoadMusicStreamFromMemory(std::string_view fileType, const u8 *data, i32 dataSize);
 bool  IsMusicValid(const Music &music);
 void  UnloadMusicStream(Music &music);
-void  PlayMusicStream(Music &music);
+void  PlayMusicStream(const Music &music);
 bool  IsMusicStreamPlaying(const Music &music);
-void  UpdateMusicStream(Music &music);
-void  StopMusicStream(Music &music);
-void  PauseMusicStream(Music &music);
-void  ResumeMusicStream(Music &music);
-void  SeekMusicStream(Music &music, f32 position);
-void  SetMusicVolume(Music &music, f32 volume);
-void  SetMusicPitch(Music &music, f32 pitch);
-void  SetMusicPan(Music &music, f32 pan);
+void  StopMusicStream(const Music &music);
+void  PauseMusicStream(const Music &music);
+void  ResumeMusicStream(const Music &music);
+void  SeekMusicStream(const Music &music, f32 position);
+void  SetMusicVolume(const Music &music, f32 volume);
+void  SetMusicPitch(const Music &music, f32 pitch);
+void  SetMusicPan(const Music &music, f32 pan);
 f32   GetMusicTimeLength(const Music &music); // Sekunden
 f32   GetMusicTimePlayed(const Music &music); // Sekunden
 
 AudioStream LoadAudioStream(u32 sampleRate, u32 sampleSize, u32 channels);
 bool        IsAudioStreamValid(const AudioStream &stream);
 void        UnloadAudioStream(AudioStream &stream);
-void        UpdateAudioStream(AudioStream &stream, const void *data, i32 frameCount);
+void        UpdateAudioStream(const AudioStream &stream, const void *data, i32 frameCount);
 bool        IsAudioStreamProcessed(const AudioStream &stream);
-void        PlayAudioStream(AudioStream &stream);
-void        PauseAudioStream(AudioStream &stream);
-void        ResumeAudioStream(AudioStream &stream);
+void        PlayAudioStream(const AudioStream &stream);
+void        PauseAudioStream(const AudioStream &stream);
+void        ResumeAudioStream(const AudioStream &stream);
 bool        IsAudioStreamPlaying(const AudioStream &stream);
-void        StopAudioStream(AudioStream &stream);
-void        SetAudioStreamVolume(AudioStream &stream, f32 volume);
-void        SetAudioStreamPitch(AudioStream &stream, f32 pitch);
-void        SetAudioStreamPan(AudioStream &stream, f32 pan);
-void        SetAudioStreamBufferSizeDefault(i32 size);
-
-// Klangverarbeitung (raylib-API): von diesem Backend nicht unterstuetzt, die
-// Funktionen melden das einmal im Log.
-using AudioCallback = void (*)(void *bufferData, u32 frames);
-void SetAudioStreamCallback(AudioStream &stream, AudioCallback callback);
-void AttachAudioStreamProcessor(AudioStream &stream, AudioCallback processor);
-void DetachAudioStreamProcessor(AudioStream &stream, AudioCallback processor);
-void AttachAudioMixedProcessor(AudioCallback processor);
-void DetachAudioMixedProcessor(AudioCallback processor);
+void        StopAudioStream(const AudioStream &stream);
+void        SetAudioStreamVolume(const AudioStream &stream, f32 volume);
+void        SetAudioStreamPitch(const AudioStream &stream, f32 pitch);
+void        SetAudioStreamPan(const AudioStream &stream, f32 pan);
 
 }  // namespace sgl

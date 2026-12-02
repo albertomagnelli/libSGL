@@ -127,7 +127,8 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - Audio: WAV/FLAC/MP3/OGG/QOA dekodieren, WAV/QOA schreiben, Effekte mit
   mehreren Stimmen, gestreamte Musik und eigene PCM-Ströme; XM-Module werden
   für `Music` nach PCM gerendert (`sgl::Wave`, `sgl::Sound`, `sgl::Music`,
-  `sgl::AudioStream`)
+  `sgl::AudioStream`). `AudioStream` wird per `UpdateAudioStream`/`push` selbst
+  gefüllt; Callback-Streaming (Raylib `SetAudioStreamCallback`) gibt es nicht.
 - Schriften: Bitmap-/SDF-Glyphenatlas, eingebettete DejaVu-Standardschrift,
   UTF-8, Kerning und Textvermessung (`sgl::Font`)
 - Mesh-Schriften: 2D- und 3D-Glyphennetze aus TrueType-Dateien (`sgl::Font2d`,

@@ -31,7 +31,7 @@ void AddTriangle(Mesh& mesh, const u32 a, const u32 b, const u32 c) {
 
 void AddQuad(Mesh& mesh, const vec3 p0, const vec3 p1, const vec3 p2, const vec3 p3,
              const vec3 normal, const vec3 tangent) {
-    const u32 base = static_cast<u32>(mesh.getVertices().size());
+    const auto base = static_cast<u32>(mesh.getVertices().size());
     AddVertex(mesh, p0, normal, vec2(0.0f, 0.0f), tangent);
     AddVertex(mesh, p1, normal, vec2(1.0f, 0.0f), tangent);
     AddVertex(mesh, p2, normal, vec2(1.0f, 1.0f), tangent);
@@ -49,7 +49,7 @@ Mesh BuildPlane() {
     Mesh mesh;
     mesh.setName("Plane");
 
-    constexpr f32 h = 0.5f;
+    constexpr auto h = 0.5f;
     AddQuad(mesh, {-h, 0.0f, -h}, {h, 0.0f, -h}, {h, 0.0f, h}, {-h, 0.0f, h},
             {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
 
@@ -60,7 +60,7 @@ Mesh BuildCube() {
     Mesh mesh;
     mesh.setName("Cube");
 
-    constexpr f32 h = 0.5f;
+    constexpr auto h = 0.5f;
 
     AddQuad(mesh, {h, -h, h}, {h, -h, -h}, {h, h, -h}, {h, h, h}, {1, 0, 0}, {0, 1, 0});
     AddQuad(mesh, {-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}, {-1, 0, 0}, {0, 1, 0});
@@ -112,7 +112,6 @@ Mesh BuildSphere(const u32 segments, const u32 rings) {
 
     const u32 safeSegments = std::max(segments, 3u);
     const u32 safeRings = std::max(rings, 2u);
-    constexpr f32 radius = 0.5f;
 
     for (u32 ring = 0; ring <= safeRings; ++ring) {
         const f32 theta = kPi * static_cast<f32>(ring) / static_cast<f32>(safeRings);
@@ -120,6 +119,7 @@ Mesh BuildSphere(const u32 segments, const u32 rings) {
         const f32 cosTheta = std::cos(theta);
 
         for (u32 segment = 0; segment <= safeSegments; ++segment) {
+            constexpr auto radius = 0.5f;
             const f32 phi = kTwoPi * static_cast<f32>(segment) / static_cast<f32>(safeSegments);
             const vec3 normal(sinTheta * std::cos(phi), cosTheta, sinTheta * std::sin(phi));
             const vec3 tangent = SafeNormalize(
@@ -153,21 +153,21 @@ Mesh BuildCone(const u32 segments) {
     mesh.setName("Cone");
 
     const u32 safeSegments = std::max(segments, 3u);
-    constexpr f32 radius = 0.5f;
-    constexpr f32 bottom = -0.5f;
-    constexpr f32 top = 0.5f;
+    constexpr auto radius = 0.5f;
+    constexpr auto bottom = -0.5f;
 
     for (u32 i = 0; i < safeSegments; ++i) {
+        constexpr auto top = 0.5f;
         const f32 phi0 = kTwoPi * static_cast<f32>(i) / static_cast<f32>(safeSegments);
         const f32 phi1 = kTwoPi * static_cast<f32>(i + 1) / static_cast<f32>(safeSegments);
         const f32 mid = (phi0 + phi1) * 0.5f;
 
         const vec3 p0(std::cos(phi0) * radius, bottom, std::sin(phi0) * radius);
         const vec3 p1(std::cos(phi1) * radius, bottom, std::sin(phi1) * radius);
-        const vec3 apex(0.0f, top, 0.0f);
+        constexpr vec3 apex(0.0f, top, 0.0f);
         const vec3 normal = SafeNormalize(vec3(std::cos(mid), radius, std::sin(mid)));
 
-        const u32 base = static_cast<u32>(mesh.getVertices().size());
+        const auto base = static_cast<u32>(mesh.getVertices().size());
         AddVertex(mesh, p0, normal, vec2(static_cast<f32>(i) / static_cast<f32>(safeSegments), 0.0f));
         AddVertex(mesh, p1, normal,
                   vec2(static_cast<f32>(i + 1) / static_cast<f32>(safeSegments), 0.0f));
@@ -196,9 +196,9 @@ Mesh BuildCylinder(const u32 segments) {
     mesh.setName("Cylinder");
 
     const u32 safeSegments = std::max(segments, 3u);
-    constexpr f32 radius = 0.5f;
-    constexpr f32 bottom = -0.5f;
-    constexpr f32 top = 0.5f;
+    constexpr auto radius = 0.5f;
+    constexpr auto bottom = -0.5f;
+    constexpr auto top = 0.5f;
 
     for (u32 i = 0; i < safeSegments; ++i) {
         const f32 phi0 = kTwoPi * static_cast<f32>(i) / static_cast<f32>(safeSegments);
@@ -244,11 +244,11 @@ Mesh BuildPyramid() {
     Mesh mesh;
     mesh.setName("Pyramid");
 
-    constexpr f32 h = 0.5f;
-    const std::array<vec3, 4> base = {
+    constexpr auto h = 0.5f;
+    constexpr std::array<vec3, 4> base = {
         vec3(-h, -h, -h), vec3(h, -h, -h), vec3(h, -h, h), vec3(-h, -h, h),
     };
-    const vec3 apex(0.0f, h, 0.0f);
+    constexpr vec3 apex(0.0f, h, 0.0f);
 
     for (u32 i = 0; i < 4; ++i) {
         const vec3 a = base[i];
@@ -257,7 +257,7 @@ Mesh BuildPyramid() {
         // ergibt (apex - a) x (b - a) die nach außen zeigende Normale.
         const vec3 normal = SafeNormalize(glm::cross(apex - a, b - a));
 
-        const u32 start = static_cast<u32>(mesh.getVertices().size());
+        const auto start = static_cast<u32>(mesh.getVertices().size());
         AddVertex(mesh, a, normal, {0.0f, 0.0f});
         AddVertex(mesh, b, normal, {1.0f, 0.0f});
         AddVertex(mesh, apex, normal, {0.5f, 1.0f});
@@ -275,8 +275,6 @@ Mesh BuildTorus(const u32 majorSegments, const u32 minorSegments) {
 
     const u32 safeMajor = std::max(majorSegments, 3u);
     const u32 safeMinor = std::max(minorSegments, 3u);
-    constexpr f32 majorRadius = 0.35f;
-    constexpr f32 minorRadius = 0.15f;
 
     // Keine doppelten Nahtvertices: die Ringe werden über Modulo verbunden.
     for (u32 i = 0; i < safeMajor; ++i) {
@@ -285,6 +283,8 @@ Mesh BuildTorus(const u32 majorSegments, const u32 minorSegments) {
         const f32 sinU = std::sin(u);
 
         for (u32 j = 0; j < safeMinor; ++j) {
+            constexpr auto minorRadius = 0.15f;
+            constexpr auto majorRadius = 0.35f;
             const f32 v = kTwoPi * static_cast<f32>(j) / static_cast<f32>(safeMinor);
             const f32 cosV = std::cos(v);
             const f32 sinV = std::sin(v);
@@ -337,11 +337,9 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
         return vec3((2.0f + cv) * cu, std::sin(qq * t), (2.0f + cv) * su) * 0.25f;
     };
 
-    constexpr f32 tubeRadius = 0.075f;
-    constexpr f32 epsilon = 0.001f;
-
     // Geschlossener Schlauch: keine doppelten Nahtvertices.
     for (u32 i = 0; i < safeSegments; ++i) {
+        constexpr auto epsilon = 0.001f;
         const f32 t = kTwoPi * static_cast<f32>(i) / static_cast<f32>(safeSegments);
         const vec3 center = curve(t);
         const vec3 tangent = SafeNormalize(curve(t + epsilon) - curve(t - epsilon));
@@ -353,6 +351,7 @@ Mesh BuildKnot(const u32 segments, const u32 tubeSegments, const u32 p, const u3
         const vec3 binormal = glm::cross(tangent, normal);
 
         for (u32 j = 0; j < safeTube; ++j) {
+            constexpr auto tubeRadius = 0.075f;
             const f32 v = kTwoPi * static_cast<f32>(j) / static_cast<f32>(safeTube);
             const vec3 ringNormal = std::cos(v) * normal + std::sin(v) * binormal;
             const vec3 position = center + ringNormal * tubeRadius;
@@ -414,7 +413,7 @@ Mesh Build(const PrimitiveKey& key) {
 }  // namespace
 
 std::size_t PrimitiveKeyHash::operator()(const PrimitiveKey& key) const noexcept {
-    std::size_t hash = static_cast<std::size_t>(key.type);
+    auto hash = static_cast<std::size_t>(key.type);
 
     const auto mix = [&hash](const u32 value) {
         hash ^= static_cast<std::size_t>(value) + 0x9e3779b9u + (hash << 6u) + (hash >> 2u);
@@ -430,8 +429,7 @@ std::size_t PrimitiveKeyHash::operator()(const PrimitiveKey& key) const noexcept
 const Mesh& GetPrimitiveMesh(const PrimitiveKey& key) {
     static std::unordered_map<PrimitiveKey, std::unique_ptr<Mesh>, PrimitiveKeyHash> cache;
 
-    const auto found = cache.find(key);
-    if (found != cache.end()) return *found->second;
+    if (const auto found = cache.find(key); found != cache.end()) return *found->second;
 
     auto mesh = std::make_unique<Mesh>(Build(key));
     Mesh& result = *mesh;

@@ -43,7 +43,7 @@ namespace {
     static std::once_flag   once;
 
     std::call_once(once, []() {
-      ma_engine_config config = ma_engine_config_init();
+        const ma_engine_config config = ma_engine_config_init();
 
       if (ma_engine_init(&config, &audio.engine) != MA_SUCCESS) {
         SLOGW << "Audio: kein Ausgabegeraet -- Wiedergabe bleibt stumm (Dekodieren geht weiter)";
@@ -157,7 +157,7 @@ namespace {
     if (ma_decoder_get_length_in_pcm_frames(&decoder, &length) != MA_SUCCESS) length = 0;
 
     std::vector<f32> buffer;
-    buffer.resize((length > 0) ? (static_cast<std::size_t>(length) * static_cast<std::size_t>(decoder.outputChannels))
+    buffer.resize((length > 0) ? (length * static_cast<std::size_t>(decoder.outputChannels))
                                : 65536);
 
     std::size_t written = 0;
@@ -175,7 +175,7 @@ namespace {
       if (ma_decoder_read_pcm_frames(&decoder, buffer.data() + written, capacityFrames, &read) != MA_SUCCESS) break;
       if (read == 0) break;
 
-      written += static_cast<std::size_t>(read) * decoder.outputChannels;
+      written += read * decoder.outputChannels;
 
       if ((length > 0) && (written >= buffer.size())) break;
     }
@@ -199,7 +199,7 @@ namespace {
     static std::mutex          mutex;
     static std::vector<std::string> reported;
 
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard lock(mutex);
 
     for (const std::string &entry : reported) {
       if (entry == message) return;
@@ -248,8 +248,8 @@ namespace {
 
   bool DecodeQoaMemoryIntoWave(const u8 *data, const std::size_t size, Wave &wave) {
     std::vector<f32> samples;
-    i32 sampleRate = 0;
-    i32 channels   = 0;
+    auto sampleRate = 0;
+    auto channels   = 0;
 
     if (!detail::DecodeQoaMemory(data, size, samples, sampleRate, channels)) return false;
 
@@ -258,8 +258,8 @@ namespace {
 
   bool DecodeXmFileIntoWave(const std::string &path, Wave &wave) {
     std::vector<f32> samples;
-    i32 sampleRate = 0;
-    i32 channels   = 0;
+    auto sampleRate = 0;
+    auto channels   = 0;
 
     if (!detail::DecodeXmFile(path, samples, sampleRate, channels)) return false;
 
@@ -268,8 +268,8 @@ namespace {
 
   bool DecodeXmMemoryIntoWave(const u8 *data, const std::size_t size, Wave &wave) {
     std::vector<f32> samples;
-    i32 sampleRate = 0;
-    i32 channels   = 0;
+    auto sampleRate = 0;
+    auto channels   = 0;
 
     if (!detail::DecodeXmMemory(data, size, samples, sampleRate, channels)) return false;
 
@@ -297,9 +297,8 @@ bool Wave::loadFromFile(const std::string &path) {
 bool Wave::loadFromMemory(const u8 *data, const std::size_t size, const std::string &extension) {
   unload();
 
-  const std::string format = NormalizeExtension(extension);
-
-  if ((format == ".qoa") || detail::IsQoaMemory(data, size)) {
+    if (const std::string format = NormalizeExtension(extension);
+        (format == ".qoa") || detail::IsQoaMemory(data, size)) {
     if (DecodeQoaMemoryIntoWave(data, size, *this)) return true;
 
     SLOGW << "Audio: QOA-Speicherinhalt ist ungueltig";
@@ -337,7 +336,7 @@ i32 Wave::getSampleRate() const { return m_sampleRate; }
 
 i32 Wave::getChannels() const { return m_channels; }
 
-i32 Wave::getSampleSize() const { return static_cast<i32>(sizeof(f32)); }
+i32 Wave::getSampleSize() { return sizeof(f32); }
 
 i32 Wave::getSampleCount() const { return static_cast<i32>(m_samples.size()); }
 
@@ -421,7 +420,7 @@ bool Wave::saveToFile(const std::string &path) const {
   const auto frames      = static_cast<u32>(getFrameCount());
   const auto channels    = static_cast<u16>(m_channels);
   const auto sampleRate  = static_cast<u32>(m_sampleRate);
-  const auto bits        = static_cast<u16>(16);
+  constexpr auto bits        = static_cast<u16>(16);
   const auto blockAlign  = static_cast<u16>(channels * (bits / 8));
   const auto byteRate    = sampleRate * blockAlign;
   const auto dataBytes   = static_cast<u32>(m_samples.size() * sizeof(i16));
@@ -591,7 +590,7 @@ bool Sound::loadFromWave(const Wave &wave, const i32 voices) {
 }
 
 void Sound::unload() {
-  AudioEngine &audio = Engine();
+    const AudioEngine &audio = Engine();
 
   if (m_impl != nullptr) {
     for (ma_sound &voice : m_impl->voices) {
@@ -617,7 +616,7 @@ f32 Sound::getDuration() const { return m_wave.getDuration(); }
 
 i32 Sound::getVoiceCount() const { return (m_impl != nullptr) ? static_cast<i32>(m_impl->voices.size()) : 0; }
 
-void Sound::play() {
+void Sound::play() const {
   if ((m_impl == nullptr) || m_impl->voices.empty()) {
     WarnOnce("Sound: Play ohne Stimme (kein Audiogeraet?)");
 
@@ -641,7 +640,7 @@ void Sound::play() {
   ma_sound_start(target);
 }
 
-void Sound::stop() {
+void Sound::stop() const {
   if (m_impl == nullptr) return;
 
   for (ma_sound &voice : m_impl->voices) {
@@ -652,7 +651,7 @@ void Sound::stop() {
   m_impl->paused = false;
 }
 
-void Sound::pause() {
+void Sound::pause() const {
   if (m_impl == nullptr) return;
 
   for (ma_sound &voice : m_impl->voices) ma_sound_stop(&voice); // Cursor bleibt stehen
@@ -660,7 +659,7 @@ void Sound::pause() {
   m_impl->paused = true;
 }
 
-void Sound::resume() {
+void Sound::resume() const {
   if (m_impl == nullptr) return;
 
   for (ma_sound &voice : m_impl->voices) ma_sound_start(&voice);
@@ -678,7 +677,7 @@ bool Sound::isPlaying() const {
   return false;
 }
 
-void Sound::setVolume(const f32 volume) {
+void Sound::setVolume(const f32 volume) const {
   if (m_impl == nullptr) return;
 
   m_impl->volume = std::clamp(volume, 0.0f, 4.0f);
@@ -687,7 +686,7 @@ void Sound::setVolume(const f32 volume) {
 
 f32 Sound::getVolume() const { return (m_impl != nullptr) ? m_impl->volume : 0.0f; }
 
-void Sound::setPitch(const f32 pitch) {
+void Sound::setPitch(const f32 pitch) const {
   if (m_impl == nullptr) return;
 
   m_impl->pitch = std::clamp(pitch, 0.01f, 8.0f);
@@ -696,7 +695,7 @@ void Sound::setPitch(const f32 pitch) {
 
 f32 Sound::getPitch() const { return (m_impl != nullptr) ? m_impl->pitch : 1.0f; }
 
-void Sound::setPan(const f32 pan) {
+void Sound::setPan(const f32 pan) const {
   if (m_impl == nullptr) return;
 
   m_impl->pan = std::clamp(pan, -1.0f, 1.0f);
@@ -705,7 +704,7 @@ void Sound::setPan(const f32 pan) {
 
 f32 Sound::getPan() const { return (m_impl != nullptr) ? m_impl->pan : 0.0f; }
 
-void Sound::setLooping(const bool looping) {
+void Sound::setLooping(const bool looping) const {
   if (m_impl == nullptr) return;
 
   m_impl->looping = looping;
@@ -803,11 +802,10 @@ bool Music::loadFromFile(const std::string &path) {
     return false;
   }
 
-  const std::string extension = FileExtension(path);
-
   // QOA und XM werden vollständig nach PCM dekodiert. Das hält Wiedergabe,
   // Seek und Looping identisch zu den übrigen Music-Formaten.
-  if ((extension == ".qoa") || (extension == ".xm")) {
+  if (const std::string extension = FileExtension(path);
+      (extension == ".qoa") || (extension == ".xm")) {
     Wave decoded;
 
     const bool isQoa = extension == ".qoa";
@@ -824,9 +822,8 @@ bool Music::loadFromFile(const std::string &path) {
     return InitBuffer(*m_impl, std::move(decoded));
   }
 
-  constexpr auto flags = MA_SOUND_FLAG_STREAM;
-
-  if (ma_sound_init_from_file(&audio.engine, path.c_str(), flags, nullptr, nullptr, &m_impl->sound) != MA_SUCCESS) {
+  if (constexpr auto flags = MA_SOUND_FLAG_STREAM;
+      ma_sound_init_from_file(&audio.engine, path.c_str(), flags, nullptr, nullptr, &m_impl->sound) != MA_SUCCESS) {
     SLOGW << "Music: \"" << path << "\" nicht ladbar (unterstuetzt: WAV, FLAC, MP3, OGG, QOA, XM)";
 
     return false;
@@ -933,7 +930,7 @@ bool Music::isValid() const { return (m_impl != nullptr) && m_impl->soundReady; 
 
 bool Music::isStreaming() const { return (m_impl != nullptr) && m_impl->streaming; }
 
-void Music::play() {
+void Music::play() const {
   if (!isValid()) return;
 
   m_impl->paused = false;
@@ -942,7 +939,7 @@ void Music::play() {
   ma_sound_start(&m_impl->sound);
 }
 
-void Music::stop() {
+void Music::stop() const {
   if (!isValid()) return;
 
   ma_sound_stop(&m_impl->sound);
@@ -951,7 +948,7 @@ void Music::stop() {
   m_impl->paused = false;
 }
 
-void Music::pause() {
+void Music::pause() const {
   if (!isValid()) return;
 
   ma_sound_stop(&m_impl->sound); // Cursor bleibt
@@ -959,7 +956,7 @@ void Music::pause() {
   m_impl->paused = true;
 }
 
-void Music::resume() {
+void Music::resume() const {
   if (!isValid()) return;
 
   ma_sound_start(&m_impl->sound);
@@ -971,11 +968,7 @@ bool Music::isPlaying() const { return isValid() && (ma_sound_is_playing(&m_impl
 
 bool Music::isPaused() const { return (m_impl != nullptr) && m_impl->paused; }
 
-void Music::update() {
-  // miniaudio streamt im Audiothread -- hier gibt es nichts nachzufuellen
-}
-
-void Music::seek(const f32 seconds) {
+void Music::seek(const f32 seconds) const {
   if (!isValid()) return;
 
   ma_sound_seek_to_second(&m_impl->sound, std::max(0.0f, seconds));
@@ -984,7 +977,7 @@ void Music::seek(const f32 seconds) {
 f32 Music::getTimeLength() const {
   if (!isValid()) return 0.0f;
 
-  float length = 0.0f;
+  auto length = 0.0f;
 
   ma_sound_get_length_in_seconds(&m_impl->sound, &length);
 
@@ -994,14 +987,14 @@ f32 Music::getTimeLength() const {
 f32 Music::getTimePlayed() const {
   if (!isValid()) return 0.0f;
 
-  float cursor = 0.0f;
+  auto cursor = 0.0f;
 
   ma_sound_get_cursor_in_seconds(&m_impl->sound, &cursor);
 
   return cursor;
 }
 
-void Music::setVolume(const f32 volume) {
+void Music::setVolume(const f32 volume) const {
   if (!isValid()) return;
 
   m_impl->volume = std::max(0.0f, volume);
@@ -1012,7 +1005,7 @@ f32 Music::getVolume() const { return (m_impl != nullptr) ? m_impl->volume : 0.0
 
 f32 Music::getPitch() const { return (m_impl != nullptr) ? m_impl->pitch : 1.0f; }
 
-void Music::setPitch(const f32 pitch) {
+void Music::setPitch(const f32 pitch) const {
   if (!isValid()) return;
 
   m_impl->pitch = std::clamp(pitch, 0.01f, 8.0f);
@@ -1021,14 +1014,14 @@ void Music::setPitch(const f32 pitch) {
 
 f32 Music::getPan() const { return (m_impl != nullptr) ? m_impl->pan : 0.0f; }
 
-void Music::setPan(const f32 pan) {
+void Music::setPan(const f32 pan) const {
   if (!isValid()) return;
 
   m_impl->pan = std::clamp(pan, -1.0f, 1.0f);
   ma_sound_set_pan(&m_impl->sound, m_impl->pan);
 }
 
-void Music::setLooping(const bool looping) {
+void Music::setLooping(const bool looping) const {
   if (!isValid()) return;
 
   m_impl->looping = looping;
@@ -1066,7 +1059,7 @@ struct AudioStream::Impl {
 
 namespace {
   AudioStream::Impl::Source *SourceOf(ma_data_source *dataSource) {
-    return reinterpret_cast<AudioStream::Impl::Source *>(dataSource);
+    return static_cast<AudioStream::Impl::Source *>(dataSource);
   }
 
   ma_result SourceRead(ma_data_source *dataSource, void *framesOut, const ma_uint64 frameCount,
@@ -1075,10 +1068,10 @@ namespace {
 
     if ((source == nullptr) || (framesOut == nullptr)) return MA_INVALID_ARGS;
 
-    std::lock_guard<std::mutex> lock(source->mutex);
+    std::lock_guard lock(source->mutex);
 
     const auto     channels  = source->channels;
-    const ma_uint64 available = static_cast<ma_uint64>(source->writeFrame - source->readFrame);
+    const auto available = source->writeFrame - source->readFrame;
     const ma_uint64 toCopy    = std::min(frameCount, available);
 
     auto *output = static_cast<f32 *>(framesOut);
@@ -1092,7 +1085,7 @@ namespace {
     // Rest mit Stille fuellen: der Strom laeuft weiter, auch wenn nichts nachkommt
     if (toCopy < frameCount) {
       std::memset(output + (static_cast<std::size_t>(toCopy) * channels), 0,
-                  static_cast<std::size_t>((frameCount - toCopy) * channels) * sizeof(f32));
+                  (frameCount - toCopy) * channels * sizeof(f32));
     }
 
     source->readFrame += toCopy;
@@ -1107,7 +1100,7 @@ namespace {
 
   ma_result SourceGetDataFormat(ma_data_source *dataSource, ma_format *format, ma_uint32 *channels,
                                 ma_uint32 *sampleRate, ma_channel *, size_t) {
-    auto *source = SourceOf(dataSource);
+    const auto *source = SourceOf(dataSource);
 
     if (source == nullptr) return MA_INVALID_ARGS;
 
@@ -1123,7 +1116,7 @@ namespace {
 
     if ((source == nullptr) || (cursor == nullptr)) return MA_INVALID_ARGS;
 
-    std::lock_guard<std::mutex> lock(source->mutex);
+    std::lock_guard lock(source->mutex);
 
     *cursor = source->consumedFrames;
 
@@ -1136,8 +1129,8 @@ namespace {
     return MA_NOT_IMPLEMENTED;
   }
 
-  ma_data_source_vtable g_streamSourceVtable = {SourceRead, SourceSeek, SourceGetDataFormat, SourceGetCursor,
-                                                SourceGetLength, nullptr, 0};
+  ma_data_source_vtable g_streamSourceVtable = {.onRead = SourceRead, .onSeek = SourceSeek, .onGetDataFormat = SourceGetDataFormat, .onGetCursor = SourceGetCursor,
+                                                .onGetLength = SourceGetLength, .onSetLooping = nullptr, .flags = 0};
 } // namespace
 
 AudioStream::AudioStream() : m_impl(std::make_unique<Impl>()) {}
@@ -1168,7 +1161,7 @@ bool AudioStream::load(const u32 sampleRate, const u32 channels, const u32 buffe
   m_impl->source.capacityFrames = bufferFrames;
   m_impl->source.ring.assign(static_cast<std::size_t>(bufferFrames) * channels, 0.0f);
 
-  ma_data_source_config baseConfig = ma_data_source_config_init();
+  ma_data_source_config baseConfig;
 
   baseConfig.vtable = &g_streamSourceVtable;
 
@@ -1202,7 +1195,7 @@ bool AudioStream::load(const u32 sampleRate, const u32 channels, const u32 buffe
 }
 
 void AudioStream::unload() {
-  AudioEngine &audio = Engine();
+    const AudioEngine &audio = Engine();
 
   if (m_impl != nullptr) {
     if (m_impl->soundReady && audio.ready) ma_sound_uninit(&m_impl->sound);
@@ -1215,19 +1208,18 @@ void AudioStream::unload() {
 
 bool AudioStream::isValid() const { return (m_impl != nullptr) && (m_impl->source.capacityFrames > 0); }
 
-bool AudioStream::push(const f32 *samples, const i32 frameCount) {
+bool AudioStream::push(const f32 *samples, const i32 frameCount) const {
   if (!isValid() || (samples == nullptr) || (frameCount <= 0)) return false;
 
   auto &source = m_impl->source;
 
   std::lock_guard<std::mutex> lock(source.mutex);
 
-  const auto free = source.capacityFrames - (source.writeFrame - source.readFrame);
+  if (const auto free = source.capacityFrames - (source.writeFrame - source.readFrame);
+      static_cast<std::uint64_t>(frameCount) > free) return false; // Puffer voll
 
-  if (static_cast<std::uint64_t>(frameCount) > free) return false; // Puffer voll
-
-  for (i32 frame = 0; frame < frameCount; ++frame) {
-    const auto target = static_cast<std::size_t>((source.writeFrame + frame) % source.capacityFrames) * source.channels;
+  for (auto frame = 0; frame < frameCount; ++frame) {
+    const auto target = (source.writeFrame + frame) % source.capacityFrames * source.channels;
 
     for (u32 channel = 0; channel < source.channels; ++channel) {
       source.ring[target + channel] = samples[(static_cast<std::size_t>(frame) * source.channels) + channel];
@@ -1239,10 +1231,10 @@ bool AudioStream::push(const f32 *samples, const i32 frameCount) {
   return true;
 }
 
-void AudioStream::clear() {
+void AudioStream::clear() const {
   if (!isValid()) return;
 
-  std::lock_guard<std::mutex> lock(m_impl->source.mutex);
+  std::lock_guard lock(m_impl->source.mutex);
 
   m_impl->source.readFrame  = 0;
   m_impl->source.writeFrame = 0;
@@ -1251,7 +1243,7 @@ void AudioStream::clear() {
 i32 AudioStream::getQueuedFrames() const {
   if (!isValid()) return 0;
 
-  std::lock_guard<std::mutex> lock(m_impl->source.mutex);
+  std::lock_guard lock(m_impl->source.mutex);
 
   return static_cast<i32>(m_impl->source.writeFrame - m_impl->source.readFrame);
 }
@@ -1262,25 +1254,25 @@ i32 AudioStream::getSampleRate() const { return isValid() ? static_cast<i32>(m_i
 
 i32 AudioStream::getChannels() const { return isValid() ? static_cast<i32>(m_impl->source.channels) : 0; }
 
-void AudioStream::play() {
+void AudioStream::play() const {
   if (!isValid() || !m_impl->soundReady) return;
 
   ma_sound_start(&m_impl->sound);
 }
 
-void AudioStream::pause() {
+void AudioStream::pause() const {
   if (!isValid() || !m_impl->soundReady) return;
 
   ma_sound_stop(&m_impl->sound);
 }
 
-void AudioStream::resume() {
+void AudioStream::resume() const {
   if (!isValid() || !m_impl->soundReady) return;
 
   ma_sound_start(&m_impl->sound);
 }
 
-void AudioStream::stop() {
+void AudioStream::stop() const {
   if (!isValid() || !m_impl->soundReady) return;
 
   ma_sound_stop(&m_impl->sound);
@@ -1289,22 +1281,22 @@ void AudioStream::stop() {
 
 bool AudioStream::isPlaying() const { return isValid() && m_impl->soundReady && (ma_sound_is_playing(&m_impl->sound) != MA_FALSE); }
 
-void AudioStream::setVolume(const f32 volume) {
+void AudioStream::setVolume(const f32 volume) const {
   m_impl->volume = std::max(0.0f, volume);
   if (isValid() && m_impl->soundReady) ma_sound_set_volume(&m_impl->sound, m_impl->volume);
 }
 
-void AudioStream::setPitch(const f32 pitch) {
+void AudioStream::setPitch(const f32 pitch) const {
   m_impl->pitch = std::clamp(pitch, 0.01f, 8.0f);
   if (isValid() && m_impl->soundReady) ma_sound_set_pitch(&m_impl->sound, m_impl->pitch);
 }
 
-void AudioStream::setPan(const f32 pan) {
+void AudioStream::setPan(const f32 pan) const {
   m_impl->pan = std::clamp(pan, -1.0f, 1.0f);
   if (isValid() && m_impl->soundReady) ma_sound_set_pan(&m_impl->sound, m_impl->pan);
 }
 
-void AudioStream::setLooping(const bool looping) {
+void AudioStream::setLooping(const bool looping) const {
   m_impl->looping = looping;
   if (isValid() && m_impl->soundReady) ma_sound_set_looping(&m_impl->sound, looping ? MA_TRUE : MA_FALSE);
 }
@@ -1394,7 +1386,7 @@ f32 *LoadWaveSamples(const Wave &wave) {
   return copy;
 }
 
-void UnloadWaveSamples(f32 *samples) { delete[] samples; }
+void UnloadWaveSamples(const f32 *samples) { delete[] samples; }
 
 Sound LoadSound(const std::string_view fileName) {
   Sound sound;
@@ -1437,21 +1429,21 @@ bool IsSoundValid(const Sound &sound) { return sound.isValid(); }
 
 void UnloadSound(Sound &sound) { sound.unload(); }
 
-void PlaySound(Sound &sound) { sound.play(); }
+void PlaySound(const Sound &sound) { sound.play(); }
 
-void StopSound(Sound &sound) { sound.stop(); }
+void StopSound(const Sound &sound) { sound.stop(); }
 
-void PauseSound(Sound &sound) { sound.pause(); }
+void PauseSound(const Sound &sound) { sound.pause(); }
 
-void ResumeSound(Sound &sound) { sound.resume(); }
+void ResumeSound(const Sound &sound) { sound.resume(); }
 
 bool IsSoundPlaying(const Sound &sound) { return sound.isPlaying(); }
 
-void SetSoundVolume(Sound &sound, const f32 volume) { sound.setVolume(volume); }
+void SetSoundVolume(const Sound &sound, const f32 volume) { sound.setVolume(volume); }
 
-void SetSoundPitch(Sound &sound, const f32 pitch) { sound.setPitch(pitch); }
+void SetSoundPitch(const Sound &sound, const f32 pitch) { sound.setPitch(pitch); }
 
-void SetSoundPan(Sound &sound, const f32 pan) { sound.setPan(pan); }
+void SetSoundPan(const Sound &sound, const f32 pan) { sound.setPan(pan); }
 
 Music LoadMusicStream(const std::string_view fileName) {
   Music music;
@@ -1474,25 +1466,23 @@ bool IsMusicValid(const Music &music) { return music.isValid(); }
 
 void UnloadMusicStream(Music &music) { music.unload(); }
 
-void PlayMusicStream(Music &music) { music.play(); }
+void PlayMusicStream(const Music &music) { music.play(); }
 
 bool IsMusicStreamPlaying(const Music &music) { return music.isPlaying(); }
 
-void UpdateMusicStream(Music &music) { music.update(); }
+void StopMusicStream(const Music &music) { music.stop(); }
 
-void StopMusicStream(Music &music) { music.stop(); }
+void PauseMusicStream(const Music &music) { music.pause(); }
 
-void PauseMusicStream(Music &music) { music.pause(); }
+void ResumeMusicStream(const Music &music) { music.resume(); }
 
-void ResumeMusicStream(Music &music) { music.resume(); }
+void SeekMusicStream(const Music &music, const f32 position) { music.seek(position); }
 
-void SeekMusicStream(Music &music, const f32 position) { music.seek(position); }
+void SetMusicVolume(const Music &music, const f32 volume) { music.setVolume(volume); }
 
-void SetMusicVolume(Music &music, const f32 volume) { music.setVolume(volume); }
+void SetMusicPitch(const Music &music, const f32 pitch) { music.setPitch(pitch); }
 
-void SetMusicPitch(Music &music, const f32 pitch) { music.setPitch(pitch); }
-
-void SetMusicPan(Music &music, const f32 pan) { music.setPan(pan); }
+void SetMusicPan(const Music &music, const f32 pan) { music.setPan(pan); }
 
 f32 GetMusicTimeLength(const Music &music) { return music.getTimeLength(); }
 
@@ -1516,7 +1506,7 @@ bool IsAudioStreamValid(const AudioStream &stream) { return stream.isValid(); }
 
 void UnloadAudioStream(AudioStream &stream) { stream.unload(); }
 
-void UpdateAudioStream(AudioStream &stream, const void *data, const i32 frameCount) {
+void UpdateAudioStream(const AudioStream &stream, const void *data, const i32 frameCount) {
   if ((data == nullptr) || (frameCount <= 0)) return;
 
   stream.push(static_cast<const f32 *>(data), frameCount);
@@ -1526,46 +1516,20 @@ bool IsAudioStreamProcessed(const AudioStream &stream) {
   return stream.isValid() && (stream.getQueuedFrames() == 0);
 }
 
-void PlayAudioStream(AudioStream &stream) { stream.play(); }
+void PlayAudioStream(const AudioStream &stream) { stream.play(); }
 
-void PauseAudioStream(AudioStream &stream) { stream.pause(); }
+void PauseAudioStream(const AudioStream &stream) { stream.pause(); }
 
-void ResumeAudioStream(AudioStream &stream) { stream.resume(); }
+void ResumeAudioStream(const AudioStream &stream) { stream.resume(); }
 
 bool IsAudioStreamPlaying(const AudioStream &stream) { return stream.isPlaying(); }
 
-void StopAudioStream(AudioStream &stream) { stream.stop(); }
+void StopAudioStream(const AudioStream &stream) { stream.stop(); }
 
-void SetAudioStreamVolume(AudioStream &stream, const f32 volume) { stream.setVolume(volume); }
+void SetAudioStreamVolume(const AudioStream &stream, const f32 volume) { stream.setVolume(volume); }
 
-void SetAudioStreamPitch(AudioStream &stream, const f32 pitch) { stream.setPitch(pitch); }
+void SetAudioStreamPitch(const AudioStream &stream, const f32 pitch) { stream.setPitch(pitch); }
 
-void SetAudioStreamPan(AudioStream &stream, const f32 pan) { stream.setPan(pan); }
-
-void SetAudioStreamBufferSizeDefault(const i32 size) { (void)size; }
-
-void SetAudioStreamCallback(AudioStream &stream, AudioCallback callback) {
-  (void)stream;
-  (void)callback;
-  WarnOnce("Audio: SetAudioStreamCallback wird von diesem Backend nicht unterstuetzt (Puffer selbst fuellen)");
-}
-
-void AttachAudioStreamProcessor(AudioStream &stream, AudioCallback processor) {
-  (void)stream;
-  (void)processor;
-  WarnOnce("Audio: AttachAudioStreamProcessor wird von diesem Backend nicht unterstuetzt");
-}
-
-void DetachAudioStreamProcessor(AudioStream &stream, AudioCallback processor) {
-  (void)stream;
-  (void)processor;
-}
-
-void AttachAudioMixedProcessor(AudioCallback processor) {
-  (void)processor;
-  WarnOnce("Audio: AttachAudioMixedProcessor wird von diesem Backend nicht unterstuetzt");
-}
-
-void DetachAudioMixedProcessor(AudioCallback processor) { (void)processor; }
+void SetAudioStreamPan(const AudioStream &stream, const f32 pan) { stream.setPan(pan); }
 
 }  // namespace sgl

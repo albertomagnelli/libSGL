@@ -33,7 +33,7 @@ namespace sgl::detail {
 
 namespace {
 
-constexpr f32 kPcmScale = 32768.0f;
+constexpr auto kPcmScale = 32768.0f;
 
 bool ReadFileBytes(const std::string& path, std::vector<u8>& bytes) {
   bytes.clear();

@@ -64,9 +64,6 @@ int main(int argc, char** argv) {
         audiodemo::SleepSeconds(0.25f);
         elapsed += 0.25f;
 
-        // miniaudio streamt selbst; Update() bleibt fuer API-Paritaet aufrufbar.
-        music.update();
-
         if ((static_cast<i32>(elapsed * 4.0f) % 4) == 0) {
             SLOGI << "Wiedergabe: " << audiodemo::FormatTime(music.getTimePlayed()) << " / "
                   << audiodemo::FormatTime(music.getTimeLength());
