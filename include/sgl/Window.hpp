@@ -279,6 +279,8 @@ public:
     void                setSize(ivec2 size) const;
     [[nodiscard]] ivec2 getPosition() const;
     void                setPosition(ivec2 position) const;
+    // Zentriert das Fenster im Arbeitsbereich des aktuellen Monitors.
+    void                center() const;
     [[nodiscard]] ivec2 getFramebufferSize() const;
     [[nodiscard]] ivec4 getFrameSize() const;
     [[nodiscard]] vec2  getContentScale() const;

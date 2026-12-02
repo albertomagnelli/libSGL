@@ -3,7 +3,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Glyphenatlas-Schriften (Bitmap und SDF). Öffentliche Schnittstelle dieses Headers:
 //
-//   FontError, Font, FromBitmap, FromSdf, load, LoadDefault
+//   FontError, Font, FromBitmap, FromSdf, load, LoadDefault, LoadSdf,
+//   LoadSdfFromMemory, LoadDefaultSdf, LoadBitmap, LoadBitmapFromMemory
 //   g_defaultFont
 //   save, isValid, hasGlyph, kerning, getMissingAdvance
 //   setMetrics, addGlyph, addGlyphs, addKerning, setFallback
@@ -106,6 +107,29 @@ public:
     // beim Aufruf aus dem TrueType-Programm in einen Graustufenatlas gerastert
     // (191 Zeichen, ASCII 32..126 und Latin-1 160..255).
     [[nodiscard]] static Font LoadDefault();
+    // Erzeugt direkt aus einer TrueType-Datei einen SDF-Font. emSize ist die
+    // EM-Groesse im Atlas (Pixel), spread der Distanzradius in Atlas-Pixeln.
+    // Ist codepoints leer, wird die Standard-Teilmenge (ASCII 32..126 und
+    // Latin-1 160..255) verwendet.
+    [[nodiscard]] static Font LoadSdf(const std::filesystem::path& file,
+                                      f32 emSize = 64.0f,
+                                      f32 spread = 8.0f,
+                                      std::span<const u32> codepoints = {});
+    // Wie LoadSdf, aber aus bereits geladenen TrueType-Bytes.
+    [[nodiscard]] static Font LoadSdfFromMemory(
+        std::span<const u8> trueTypeData, f32 emSize = 64.0f,
+        f32 spread = 8.0f, std::span<const u32> codepoints = {});
+    // Wie LoadSdf, aber aus der eingebetteten DejaVu-TTF.
+    [[nodiscard]] static Font LoadDefaultSdf(f32 emSize = 64.0f,
+                                             f32 spread = 8.0f);
+    // Bitmap-Font direkt aus einer TrueType-Datei bzw. aus TrueType-Bytes
+    // erzeugen. codepoints leer -> Standard-Teilmenge.
+    [[nodiscard]] static Font LoadBitmap(const std::filesystem::path& file,
+                                         f32 emSize = 64.0f,
+                                         std::span<const u32> codepoints = {});
+    [[nodiscard]] static Font LoadBitmapFromMemory(
+        std::span<const u8> trueTypeData, f32 emSize = 64.0f,
+        std::span<const u32> codepoints = {});
     void save(const std::filesystem::path& file) const;
 
     // ── Zustand ──────────────────────────────────────────────────────────────
@@ -115,6 +139,17 @@ public:
     [[nodiscard]] const Image& getAtlas() const noexcept { return m_atlas; }
     [[nodiscard]] const FontMetrics& getMetrics() const noexcept { return m_metrics; }
     [[nodiscard]] f32 getSpread() const noexcept { return m_spread; }
+    // EM-Groesse in Atlas-Einheiten (identisch zu getMetrics().size).
+    [[nodiscard]] f32 getEmSize() const noexcept { return m_metrics.size; }
+    // TrueType-Einheiten pro EM der Quelle; 0, wenn unbekannt.
+    [[nodiscard]] u32 getUnitsPerEm() const noexcept { return m_unitsPerEm; }
+    void setUnitsPerEm(u32 unitsPerEm) noexcept { m_unitsPerEm = unitsPerEm; }
+    // (Ascent + Descent) / EM, z. B. 1.164 bei DejaVu Sans.
+    [[nodiscard]] f32 getLineHeightRatio() const noexcept;
+    // EM-Pixelgroesse, deren Ascent+Descent der gewuenschten Zeilenhoehe
+    // entspricht. Nuetzlich, um alte "Ascent+Descent = pixelSize"-Werte
+    // auf die EM-basierte Skalierung umzurechnen.
+    [[nodiscard]] f32 pixelSizeForLineHeight(f32 lineHeightPixels) const noexcept;
     [[nodiscard]] const std::vector<Glyph>& getGlyphs() const noexcept { return m_glyphs; }
 
     // nullptr, wenn der Codepoint nicht vorhanden ist
@@ -151,6 +186,7 @@ private:
     FontMetrics m_metrics{};
     FontKind m_kind{FontKind::Bitmap};
     f32 m_spread{8.0f};
+    u32 m_unitsPerEm{0};
     std::vector<Glyph> m_glyphs{};
     std::unordered_map<u32, std::size_t> m_glyphIndex{};
     std::unordered_map<u64, f32> m_kerning{};

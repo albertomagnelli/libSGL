@@ -1,5 +1,6 @@
 set(SGL_2d_EXAMPLES
         2d_scratch
+        2d_font_mesh
 )
 
 foreach(example IN LISTS SGL_2d_EXAMPLES)

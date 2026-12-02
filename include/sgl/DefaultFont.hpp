@@ -1,4 +1,8 @@
 #pragma once
+#include "Types.hpp"
+
+#include <span>
+#include <vector>
 
 // sgl -- eingebettete Standardschrift (DejaVu Sans, Teilmenge)
 //
@@ -18,3 +22,6 @@ extern const unsigned int g_defaultFontDataSize;
 constexpr unsigned int DefaultFontGlyphCount = 191;
 
 } // namespace sgl::detail
+namespace sgl {
+std::span<const u8> GetDefaultFontData();
+}

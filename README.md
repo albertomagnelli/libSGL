@@ -132,7 +132,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   `sgl::AudioStream`). `AudioStream` wird per `UpdateAudioStream`/`push` selbst
   gefüllt; Callback-Streaming (Raylib `SetAudioStreamCallback`) gibt es nicht.
 - Schriften: Bitmap-/SDF-Glyphenatlas, eingebettete DejaVu-Standardschrift,
-  UTF-8, Kerning und Textvermessung (`sgl::Font`)
+  Bitmap-/SDF-Atlas direkt aus TrueType (`Font::LoadBitmap`,
+  `Font::LoadBitmapFromMemory`, `Font::LoadSdf`, `Font::LoadSdfFromMemory`,
+  `Font::LoadDefaultSdf`), `pixelSize` als EM-Größe wie bei `Font2d`, UTF-8,
+  Kerning und Textvermessung (`sgl::Font`)
 - Mesh-Schriften: 2D- und 3D-Glyphennetze aus TrueType-Dateien (`sgl::Font2d`,
   `sgl::Font3d`)
 - Shader: GLSL-Programme aus Dateien/Quelltext, Includes, Stufen, Uniform-Cache,

@@ -58,6 +58,11 @@ std::expected<std::unique_ptr<Window>, Error> Window::Create(const WindowHints& 
     auto window = std::unique_ptr<Window>(new Window(std::move(windowBackend)));
     window->m_title = hints.title;
 
+    // Beim Erzeugen mittig auf dem aktuellen Monitor platzieren.
+    if (!hints.maximized) {
+        window->center();
+    }
+
     if (window->isFocused()) {
         g_actualWindow = window.get();
     }
@@ -167,6 +172,25 @@ ivec2 Window::getPosition() const {
 
 void Window::setPosition(const ivec2 position) const {
     m_backend->setPosition(position);
+}
+
+void Window::center() const {
+    // Aktuellen Monitor nehmen, sonst den primaeren.
+    const std::optional<Monitor> current = getMonitor();
+    const Monitor monitor = current ? *current : GetPrimaryMonitor();
+    if (!monitor.isValid()) return;
+
+    // Arbeitsbereich (ohne Taskbar/Leiste); Fallback: voller Videomodus.
+    Monitor::Workarea area = monitor.getWorkarea();
+    if (area.size.x <= 0 || area.size.y <= 0) {
+        area.position = monitor.getPosition();
+        area.size = monitor.getVideoMode().size;
+    }
+    if (area.size.x <= 0 || area.size.y <= 0) return;
+
+    const ivec2 size = getSize();
+    setPosition({area.position.x + (area.size.x - size.x) / 2,
+                 area.position.y + (area.size.y - size.y) / 2});
 }
 
 ivec2 Window::getFramebufferSize() const {

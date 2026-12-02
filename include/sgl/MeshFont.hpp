@@ -77,7 +77,7 @@ public:
 };
 
 // Punktzahl entlang des Umrisses; wirkt nur auf gekrümmte Konturen.
-enum class MeshQuality : u8 { Low = 10, Normal = 20, High = 50 };
+enum class MeshQuality : u8 { Low = 10, Normal = 20, High = 150 };
 
 // ─── Netze ──────────────────────────────────────────────────────────────────
 
