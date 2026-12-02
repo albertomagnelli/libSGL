@@ -157,15 +157,15 @@ private:
 // Kopiert Farbe (und wahlweise Tiefe/Stencil) von src nach dst.
 // Bei mehreren Anhängen werden alle vorhandenen kopiert.
 // filter: GL_NEAREST oder GL_LINEAR; für Tiefe/Stencil nur GL_NEAREST.
-void BlitFramebuffer(const Framebuffer& src, Framebuffer& dst, bool isColor = true,
+void BlitFramebuffer(const Framebuffer& src, const Framebuffer& dst, bool isColor = true,
                      bool isDepth = false, GLenum filter = GL_NEAREST);
-void BlitFramebuffer(const Framebuffer& src, const Rectangle& srcRect, Framebuffer& dst,
+void BlitFramebuffer(const Framebuffer& src, const Rectangle& srcRect, const Framebuffer& dst,
                      const Rectangle& dstRect, bool isColor = true, bool isDepth = false,
                      GLenum filter = GL_NEAREST);
 
 // Löst ein mehrfach abgetastetes Ziel in ein einfach abgetastetes auf
 // (Farbe, und Tiefe, wenn beide Seiten Tiefe haben).
-void ResolveFramebuffer(const Framebuffer& src, Framebuffer& dst);
+void ResolveFramebuffer(const Framebuffer& src, const Framebuffer& dst);
 
 // Prüft, ob src und dst für einen Blit zusammenpassen, ohne zu werfen.
 [[nodiscard]] bool CanBlitFramebuffer(const Framebuffer& src, const Framebuffer& dst);

@@ -323,7 +323,7 @@ bool Noise::create(const NoiseConfig& config) {
     glTextureParameteri(m_texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTextureParameteri(m_texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
-    const GLenum wrap = m_config.isTileable ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+    const GLint wrap = m_config.isTileable ? GL_REPEAT : GL_CLAMP_TO_EDGE;
     glTextureParameteri(m_texture, GL_TEXTURE_WRAP_S, wrap);
     glTextureParameteri(m_texture, GL_TEXTURE_WRAP_T, wrap);
     glTextureParameteri(m_texture, GL_TEXTURE_WRAP_R, wrap);
@@ -492,7 +492,7 @@ Image Noise::toImage() const {
     const i32 rows = (m_config.dimension == 1) ? 1 : m_config.height * layers;
     const i32 width = (m_config.dimension == 1) ? m_config.width : m_config.width;
 
-    std::vector<f32> texels(static_cast<std::size_t>(width) * static_cast<std::size_t>(rows) * 4u, 0.0f);
+    std::vector texels(static_cast<std::size_t>(width) * static_cast<std::size_t>(rows) * 4u, 0.0f);
 
     if (m_config.dimension == 1) {
         glGetTextureImage(m_texture, 0, GL_RGBA, GL_FLOAT,

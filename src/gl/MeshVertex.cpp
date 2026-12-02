@@ -10,7 +10,7 @@ u32 MeshVertex::getInfluenceCount() const noexcept {
   u32 count = 0;
 
   for (u32 i = 0; i < kMaxBoneInfluences; ++i) {
-    if (m_boneWeights[i] > 0.0f) ++count;
+    if (m_boneWeights[static_cast<i32>(i)] > 0.0f) ++count;
   }
 
   return count;
@@ -19,8 +19,8 @@ u32 MeshVertex::getInfluenceCount() const noexcept {
 bool MeshVertex::setBoneInfluence(const u32 slot, const u32 boneId, const f32 weight) {
   if (slot >= kMaxBoneInfluences) return false;
 
-  m_boneIds[slot]     = boneId;
-  m_boneWeights[slot] = std::max(0.0f, weight);
+  m_boneIds[static_cast<i32>(slot)]     = boneId;
+  m_boneWeights[static_cast<i32>(slot)] = std::max(0.0f, weight);
 
   return true;
 }

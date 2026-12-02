@@ -36,15 +36,19 @@ public:
     RingBuffer& operator=(const RingBuffer&) = delete;
 
     [[nodiscard]] Slot& acquire(const std::size_t required) {
-        Slot& slot = m_slots[m_next];
+        const std::size_t index = m_next;
+        Slot& slot = m_slots[index];
         m_next = (m_next + 1) % m_slots.size();
+
+        // Slot-Index bleibt stabil, damit Render2d die passende VAO waehlen kann.
+        slot.index = index;
 
         Wait(slot);
         EnsureCapacity(slot, required);
         return slot;
     }
 
-    void release(Slot& slot) {
+    static void release(Slot& slot) {
         if (slot.fence != nullptr) {
             glDeleteSync(slot.fence);
             slot.fence = nullptr;
@@ -52,7 +56,7 @@ public:
         slot.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     }
 
-    static void write(Slot& slot, const void* data, const std::size_t size) {
+    static void write(const Slot& slot, const void* data, const std::size_t size) {
         if (size == 0 || slot.buffer == 0) return;
 
         if (slot.mapped != nullptr) {
@@ -63,7 +67,7 @@ public:
         }
     }
 
-    static void zero(Slot& slot, const std::size_t size) {
+    static void zero(const Slot& slot, const std::size_t size) {
         if (size == 0 || slot.buffer == 0) return;
 
         if (slot.mapped != nullptr) {

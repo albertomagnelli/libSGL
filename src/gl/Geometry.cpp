@@ -10,7 +10,8 @@ namespace sgl {
 
 // ─── Grunddaten ─────────────────────────────────────────────────────────────
 
-Rectangle::Rectangle(f32 positionX, f32 positionY, f32 rectangleWidth, f32 rectangleHeight)
+Rectangle::Rectangle(const f32 positionX, const f32 positionY, const f32 rectangleWidth,
+                     const f32 rectangleHeight)
     : x(positionX), y(positionY), width(rectangleWidth), height(rectangleHeight) {}
 
 vec2 Rectangle::getPosition() const {

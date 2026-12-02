@@ -301,7 +301,7 @@ std::string_view ToString(const Interpolation interpolation) {
   return "unbekannt";
 }
 
-std::string_view ToString(ImageFileFormat format) {
+std::string_view ToString(const ImageFileFormat format) {
   switch (format) {
   case ImageFileFormat::Png:
     return "png";
@@ -315,7 +315,7 @@ std::string_view ToString(ImageFileFormat format) {
   return "unbekannt";
 }
 
-std::string_view FileExtension(ImageFileFormat format) {
+std::string_view FileExtension(const ImageFileFormat format) {
   switch (format) {
   case ImageFileFormat::Png:
     return "png";
@@ -515,7 +515,7 @@ ImageIO::TryLoad(const std::filesystem::path &file, const LoadOptions &options) 
     return std::unexpected(
         ImageError("Bilddatei ist leer: " + file.string()));
   }
-  return ImageIO::TryLoadFromMemory(bytes, options);
+  return TryLoadFromMemory(bytes, options);
 }
 
 std::expected<Image, ImageError> ImageIO::TryLoadFromMemory(
@@ -563,13 +563,13 @@ std::expected<Image, ImageError> ImageIO::TryLoadFromMemory(
 }
 
 std::expected<std::vector<u8>, ImageError>
-ImageIO::TryEncode(const Image &source, const ImageFileFormat format,
+ImageIO::TryEncode(const Image &image, const ImageFileFormat format,
                    const SaveOptions &options) {
   try {
-    if (source.isEmpty()) {
+    if (image.isEmpty()) {
       return std::unexpected(ImageError("Encode: Bild ist leer"));
     }
-    const Image prepared = PrepareForEncoding(source, format);
+    const Image prepared = PrepareForEncoding(image, format);
     const i32 components = prepared.getChannelCount();
     std::vector<u8> bytes;
     bytes.reserve(prepared.getByteSize() / 2 + 64);
@@ -578,24 +578,24 @@ ImageIO::TryEncode(const Image &source, const ImageFileFormat format,
     switch (format) {
     case ImageFileFormat::Png:
       written = stbi_write_png_to_func(
-          AppendToVector, &bytes, prepared.getWidth(), prepared.getHeight(),
+          AppendToVector, bytes.data(), prepared.getWidth(), prepared.getHeight(),
           components, prepared.getData(),
           static_cast<i32>(prepared.getRowStride()));
       break;
     case ImageFileFormat::Jpeg:
       written = stbi_write_jpg_to_func(
-          AppendToVector, &bytes, prepared.getWidth(), prepared.getHeight(),
+          AppendToVector, bytes.data(), prepared.getWidth(), prepared.getHeight(),
           components, prepared.getData(),
           std::clamp(options.jpegQuality, 1, 100));
       break;
     case ImageFileFormat::Bmp:
       written =
-          stbi_write_bmp_to_func(AppendToVector, &bytes, prepared.getWidth(),
+          stbi_write_bmp_to_func(AppendToVector, bytes.data(), prepared.getWidth(),
                                  prepared.getHeight(), components, prepared.getData());
       break;
     case ImageFileFormat::Tga:
       written =
-          stbi_write_tga_to_func(AppendToVector, &bytes, prepared.getWidth(),
+          stbi_write_tga_to_func(AppendToVector, bytes.data(), prepared.getWidth(),
                                  prepared.getHeight(), components, prepared.getData());
       break;
     }
@@ -657,37 +657,36 @@ ImageIO::TrySave(const Image &image, const std::filesystem::path &file,
 
 Image ImageIO::Load(const std::filesystem::path &file,
                     const LoadOptions &options) {
-  auto result = ImageIO::TryLoad(file, options);
+  auto result = TryLoad(file, options);
   if (!result) {
-    throw result.error();
+    throw std::move(result).error();
   }
   return std::move(*result);
 }
 
-Image ImageIO::LoadFromMemory(std::span<const u8> data,
+Image ImageIO::LoadFromMemory(const std::span<const u8> data,
                               const LoadOptions &options) {
-  auto result = ImageIO::TryLoadFromMemory(data, options);
+  auto result = TryLoadFromMemory(data, options);
   if (!result) {
-    throw result.error();
+    throw std::move(result).error();
   }
   return std::move(*result);
 }
 
-std::vector<u8> ImageIO::Encode(const Image &source,
+std::vector<u8> ImageIO::Encode(const Image &image,
                                const ImageFileFormat format,
                                const SaveOptions &options) {
-  auto result = ImageIO::TryEncode(source, format, options);
+  auto result = TryEncode(image, format, options);
   if (!result) {
-    throw result.error();
+    throw std::move(result).error();
   }
   return std::move(*result);
 }
 
 void ImageIO::Save(const Image &image, const std::filesystem::path &file,
                    const SaveOptions &options) {
-  auto result = ImageIO::TrySave(image, file, options);
-  if (!result) {
-    throw result.error();
+    if (auto result = TrySave(image, file, options); !result) {
+    throw std::move(result).error();
   }
 }
 
@@ -701,8 +700,8 @@ Image Image::converted(ImageFormat format) const {
     throw ImageError("Umwandeln: Bild ist leer");
   }
   Image result(m_width, m_height, format);
-  for (i32 y = 0; y < m_height; ++y) {
-    for (i32 x = 0; x < m_width; ++x) {
+  for (auto y = 0; y < m_height; ++y) {
+    for (auto x = 0; x < m_width; ++x) {
       const u8 *texel = pixel(x, y);
       u8 red = 0;
       u8 green = 0;
@@ -770,7 +769,7 @@ Image Image::cropped(const i32 x, const i32 y, const i32 width,
                      std::to_string(m_width) + "x" + std::to_string(m_height));
   }
   Image result(width, height, m_format);
-  for (i32 row = 0; row < height; ++row) {
+  for (auto row = 0; row < height; ++row) {
     std::memcpy(result.getScanline(row),
                 getScanline(y + row) +
                     static_cast<std::size_t>(x) *
@@ -788,12 +787,12 @@ void Image::flipHorizontally() {
     return;
   }
   const i32 channels = getChannelCount();
-  for (i32 y = 0; y < m_height; ++y) {
+  for (auto y = 0; y < m_height; ++y) {
     u8 *row = getScanline(y);
     for (i32 x = 0; x < m_width / 2; ++x) {
       u8 *left = row + static_cast<std::size_t>(x) * channels;
       u8 *right = row + static_cast<std::size_t>(m_width - 1 - x) * channels;
-      for (i32 channel = 0; channel < channels; ++channel) {
+      for (auto channel = 0; channel < channels; ++channel) {
         std::swap(left[channel], right[channel]);
       }
     }
@@ -805,7 +804,7 @@ void Image::flipVertically() {
     return;
   }
   const std::size_t stride = getRowStride();
-  for (i32 y = 0; y < m_height / 2; ++y) {
+  for (auto y = 0; y < m_height / 2; ++y) {
     u8 *top = m_pixels.data() + static_cast<std::size_t>(y) * stride;
     u8 *bottom =
         m_pixels.data() + static_cast<std::size_t>(m_height - 1 - y) * stride;
@@ -835,8 +834,8 @@ void Image::rotate90Clockwise() {
   const i32 newWidth = m_height;
   const i32 newHeight = m_width;
   std::vector<u8> rotated(getByteSize());
-  for (i32 y = 0; y < newHeight; ++y) {
-    for (i32 x = 0; x < newWidth; ++x) {
+  for (auto y = 0; y < newHeight; ++y) {
+    for (auto x = 0; x < newWidth; ++x) {
       // Ziel (x, y) stammt aus Quelle (y, Höhe-1-x)
       const u8 *source = pixel(y, m_height - 1 - x);
       std::memcpy(rotated.data() + (static_cast<std::size_t>(y) *
@@ -937,8 +936,8 @@ Image Image::rotated(const i32 clockwiseDegrees,
   const f64 targetCenterX = outWidth * 0.5;
   const f64 targetCenterY = outHeight * 0.5;
 
-  for (i32 y = 0; y < outHeight; ++y) {
-    for (i32 x = 0; x < outWidth; ++x) {
+  for (auto y = 0; y < outHeight; ++y) {
+    for (auto x = 0; x < outWidth; ++x) {
       // Rückwärtstransformation: Zielpixel -> Quellkoordinate
       const f64 relativeX = (x + 0.5) - targetCenterX;
       const f64 relativeY = (y + 0.5) - targetCenterY;
@@ -981,10 +980,10 @@ Image Image::scaled(i32 newWidth, i32 newHeight,
   const f64 scaleX = static_cast<f64>(m_width) / static_cast<f64>(newWidth);
   const f64 scaleY = static_cast<f64>(m_height) / static_cast<f64>(newHeight);
 
-  for (i32 y = 0; y < newHeight; ++y) {
+  for (auto y = 0; y < newHeight; ++y) {
     // Pixelmitte auf die Quelle abbilden: (y + 0.5) * scale - 0.5
     const f64 sourceY = (y + 0.5) * scaleY - 0.5;
-    for (i32 x = 0; x < newWidth; ++x) {
+    for (auto x = 0; x < newWidth; ++x) {
       const f64 sourceX = (x + 0.5) * scaleX - 0.5;
       const std::array<f32, 4> sampled = SampleImage(
           *this, sourceX, sourceY, interpolation, scaleX, scaleY, true);

@@ -1013,7 +1013,7 @@ void LoadBindless(Bindless3d& bindless) {
     if (const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
         renderer != nullptr) {
         std::string name(renderer);
-        std::transform(name.begin(), name.end(), name.begin(),
+        std::ranges::transform(name, name.begin(),
                        [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (name.find("llvmpipe") != std::string::npos ||
             name.find("softpipe") != std::string::npos ||
@@ -1044,7 +1044,7 @@ Texture2d MakeTexture(const Image& image, const bool srgb) {
     return Texture2d::FromImage(image, options);
 }
 
-u64 HandleFor(Render3dDevice& device, Texture2d& texture) {
+u64 HandleFor(const Render3dDevice& device, const Texture2d& texture) {
     if (!device.bindless.available || !texture.isValid()) return 0;
 
     const u64 handle = device.bindless.getTextureHandle(texture.getId());
@@ -1126,7 +1126,7 @@ void CreatePoolObjects(GeometryPool3d& pool) {
     glCreateBuffers(1, &pool.vbo);
     glCreateBuffers(1, &pool.ebo);
 
-    const GLsizei stride = static_cast<GLsizei>(sizeof(MeshVertex));
+    constexpr auto stride = static_cast<GLsizei>(sizeof(MeshVertex));
 
     glVertexArrayVertexBuffer(pool.vao, 0, pool.vbo, 0, stride);
     glVertexArrayElementBuffer(pool.vao, pool.ebo);
@@ -1317,14 +1317,14 @@ bool EnsureHdrTarget(Render3dDevice& device, const i32 width, const i32 height,
     glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT0, target.color, 0);
     glNamedFramebufferTexture(target.fbo, GL_DEPTH_ATTACHMENT, target.depth, 0);
 
-    const GLenum attachment = GL_COLOR_ATTACHMENT0;
+    constexpr GLenum attachment = GL_COLOR_ATTACHMENT0;
     glNamedFramebufferDrawBuffers(target.fbo, 1, &attachment);
 
     if (samples > 1) {
         CreateColorTexture(target.resolve, width, height, 1, GL_RGBA16F, GL_LINEAR);
         glCreateFramebuffers(1, &target.resolveFbo);
         glNamedFramebufferTexture(target.resolveFbo, GL_COLOR_ATTACHMENT0, target.resolve, 0);
-        const GLenum resolveAttachment = GL_COLOR_ATTACHMENT0;
+        constexpr GLenum resolveAttachment = GL_COLOR_ATTACHMENT0;
         glNamedFramebufferDrawBuffers(target.resolveFbo, 1, &resolveAttachment);
     }
 
@@ -1366,7 +1366,7 @@ bool EnsureGBuffer(Render3dDevice& device, const i32 width, const i32 height,
     glNamedFramebufferTexture(target.fbo, GL_COLOR_ATTACHMENT2, target.emissive, 0);
     glNamedFramebufferTexture(target.fbo, GL_DEPTH_ATTACHMENT, target.depth, 0);
 
-    const GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+    constexpr GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
                                    GL_COLOR_ATTACHMENT2};
     glNamedFramebufferDrawBuffers(target.fbo, 3, attachments);
 
@@ -1409,7 +1409,7 @@ void EnsureShadowTarget(ShadowTarget3d& target, const i32 resolution) {
     glTextureParameteri(target.depth, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTextureParameteri(target.depth, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTextureParameteri(target.depth, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    const f32 border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    constexpr f32 border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     glTextureParameterfv(target.depth, GL_TEXTURE_BORDER_COLOR, border);
     // 0x884E = GL_COMPARE_REF_TO_TEXTURE; der Loader-Header verwendet an
     // dieser Stelle den in dieser Umgebung nicht definierten Alias
@@ -1473,7 +1473,7 @@ void CreateShadowFallback(Render3dDevice& device) {
     glTextureParameteri(device.shadowFallback, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
     glTextureParameteri(device.shadowFallback, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
 
-    const f32 one = 1.0f;
+    constexpr auto one = 1.0f;
     glClearTexImage(device.shadowFallback, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &one);
 }
 
@@ -1488,7 +1488,7 @@ void CreatePointShadowFallback(Render3dDevice& device) {
     glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_COMPARE_MODE, 0x884Eu);
     glTextureParameteri(device.pointShadowFallback, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
 
-    const f32 one = 1.0f;
+    constexpr auto one = 1.0f;
     glClearTexImage(device.pointShadowFallback, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &one);
 }
 
@@ -1632,7 +1632,8 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
 
     // Nach Mesh und Material sortieren, damit gleiche Meshes zusammenliegen
     // und als ein Instanz-Draw zusammengefasst werden koennen.
-    std::stable_sort(frame.sorted.begin(), frame.sorted.end(),
+    std::ranges::stable_sort(
+        frame.sorted,
                      [](const Batch3d::Instance* a, const Batch3d::Instance* b) {
                          if (a->mesh != b->mesh) {
                              return std::less<const Mesh*>{}(a->mesh, b->mesh);
@@ -1729,7 +1730,7 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
 
 // ─── Culling ────────────────────────────────────────────────────────────────
 
-void UploadFrameBuffers(Render3dDevice& device, FrameData& frame) {
+void UploadFrameBuffers(Render3dDevice& device, const FrameData& frame) {
     FrameBuffers3d& buffers = device.buffers;
 
     const auto upload = [&](glbuffer::RingBuffer& ring, const std::size_t size,
@@ -1866,7 +1867,7 @@ void CullGpu(Render3dDevice& device, FrameData& frame, const Frustum& frustum,
     stats.gpuCulling = true;
 }
 
-void CullAll(Render3dDevice& device, FrameData& frame, Render3dStats& stats) {
+void CullAll(const Render3dDevice& device, FrameData& frame, Render3dStats& stats) {
     for (std::size_t i = 0; i < frame.visible.size(); ++i) {
         frame.visible[i] = static_cast<u32>(i);
     }
@@ -2092,7 +2093,7 @@ void DrawSky(const Render3dSettings& settings, const mat4& inverseViewProjection
     }
 }
 
-void ApplyShadowUniforms(Shader& shader, const ShadowUniforms& shadow) {
+void ApplyShadowUniforms(const Shader& shader, const ShadowUniforms& shadow) {
     shader.setUniform("uShadowMatrices", shadow.matrices.data(),
                       static_cast<GLsizei>(kMaxShadowCascades));
     shader.setUniform("uShadowSplits", shadow.splits);
@@ -2115,7 +2116,7 @@ void BindShadowMaps(Render3dDevice& device, const ShadowUniforms& shadow) {
     }
 }
 
-void ApplyPointShadowUniforms(Shader& shader, const Render3dSettings& settings) {
+void ApplyPointShadowUniforms(const Shader& shader, const Render3dSettings& settings) {
     const f32 radius =
         settings.pointShadows.pcfKernel >= 3
             ? 2.0f / static_cast<f32>(std::max<u32>(settings.pointShadows.resolution, 1))
@@ -2356,7 +2357,6 @@ void RenderPointShadowPass(
 
     const i32 size =
         static_cast<i32>(std::clamp<u32>(settings.pointShadows.resolution, 64u, 2048u));
-    constexpr f32 nearPlane = 0.05f;
 
     GpuDebugScope debugScope("Point-Shadow-Pass");
     GLState& state = GetGLState();
@@ -2374,16 +2374,17 @@ void RenderPointShadowPass(
     shader.use();
     BindFrameBuffers(device.buffers);
 
-    const std::array<vec3, 6> faceDirections = {
+    constexpr std::array<vec3, 6> faceDirections = {
         vec3(1.0f, 0.0f, 0.0f),  vec3(-1.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f),
         vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f),  vec3(0.0f, 0.0f, -1.0f)};
-    const std::array<vec3, 6> faceUps = {
+    constexpr std::array<vec3, 6> faceUps = {
         vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f),
         vec3(0.0f, 0.0f, -1.0f), vec3(0.0f, -1.0f, 0.0f), vec3(0.0f, -1.0f, 0.0f)};
 
     for (u32 slot = 0; slot < count; ++slot) {
+        constexpr auto nearPlane = 0.05f;
         EnsurePointShadowTarget(device.pointShadows[slot], size);
-        PointShadowTarget3d& target = device.pointShadows[slot];
+        const PointShadowTarget3d& target = device.pointShadows[slot];
         if (target.cube == 0) continue;
 
         const Light3d& light = settings.lights[lights[slot]];
@@ -2432,7 +2433,7 @@ void RenderPointShadowPass(
     state.bindVertexArray(0);
 }
 
-void BindClassicMaterial(Shader& shader, Render3dDevice& device,
+void BindClassicMaterial(const Shader& shader, Render3dDevice& device,
                          const MaterialBinding& binding) {
     const auto use = [&device](const Texture2d& texture, const Texture2d& fallback,
                                const i32 unit) {
@@ -2534,7 +2535,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
 void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
                       const mat4& viewProjection, const bool culling, const bool useGpu,
                       Render3dStats& stats) {
-    GBuffer3d& target = device.gbuffer;
+    const GBuffer3d& target = device.gbuffer;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     GpuDebugScope debugScope("Geometry-Pass");
     GLState& state = GetGLState();
@@ -2543,7 +2544,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    Shader& shader = device.bindlessActive ? device.gbufferBindless : device.gbufferClassic;
+    const Shader& shader = device.bindlessActive ? device.gbufferBindless : device.gbufferClassic;
     if (!shader.isValid()) return;
 
     state.setCapability(GL_DEPTH_TEST, true);
@@ -2588,13 +2589,13 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
                     const ShadowUniforms& shadow, const bool useGpu, Render3dStats& stats) {
     DrawGeometryPass(device, frame, viewProjection, settings.frustumCulling, useGpu, stats);
 
-    RenderTarget3d& target = device.hdr;
+    const RenderTarget3d& target = device.hdr;
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     GpuDebugScope debugScope("Deferred-Lighting");
     GLState& state = GetGLState();
     state.setViewport(0, 0, target.width, target.height);
 
-    Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
+    const Shader& shader = device.hdr.samples > 1 ? device.lightingMsaa : device.lighting;
     if (!shader.isValid()) return;
 
     state.setCapability(GL_DEPTH_TEST, false);
@@ -2649,7 +2650,7 @@ void RenderTonemap(Render3dDevice& device, const Render3dSettings& settings, con
     GLState& state = GetGLState();
     state.setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 
-    Shader& shader = device.tonemap;
+    const Shader& shader = device.tonemap;
     if (!shader.isValid()) return;
 
     state.setCapability(GL_DEPTH_TEST, false);
@@ -2698,8 +2699,8 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     const i32 height = viewport[3];
     if (width <= 0 || height <= 0) return stats;
 
-    GLint savedDraw = 0;
-    GLint savedRead = 0;
+    auto savedDraw = 0;
+    auto savedRead = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &savedDraw);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &savedRead);
 
@@ -3067,8 +3068,8 @@ Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 si
     Mesh mesh;
     mesh.setName("Font3d text");
 
-    f32 penX = 0.0f;
-    f32 baseline = 0.0f;
+    auto penX = 0.0f;
+    auto baseline = 0.0f;
     std::optional<u32> previous;
 
     const f32 spaceAdvance = font.advance(' ') * size;

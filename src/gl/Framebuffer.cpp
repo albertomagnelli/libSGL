@@ -52,10 +52,9 @@ i32 ColorChannels(const ImageFormat format) {
 }  // namespace
 
 SampleCount ClampSampleCount(const SampleCount wanted) {
-    GLint maxSamples = 1;
+    auto maxSamples = 1;
     glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
-    const i32 clamped = std::min(ToSamples(wanted), static_cast<i32>(maxSamples));
-    switch (clamped) {
+    switch (const i32 clamped = std::min(ToSamples(wanted), static_cast<i32>(maxSamples))) {
         case 16:
         case 15:
             return clamped >= 16 ? SampleCount::Sixteen : SampleCount::Eight;
@@ -398,7 +397,7 @@ bool CanBlitFramebuffer(const Framebuffer& src, const Framebuffer& dst) {
 
 namespace {
 
-void DoBlit(const Framebuffer& src, const Rectangle& srcRect, Framebuffer& dst,
+void DoBlit(const Framebuffer& src, const Rectangle& srcRect, const Framebuffer& dst,
             const Rectangle& dstRect, const bool isColor, const bool isDepth, GLenum filter) {
     if (!CanBlitFramebuffer(src, dst)) {
         throw FramebufferError("BlitFramebuffer: Quelle und Ziel passen nicht zusammen (" +
@@ -430,9 +429,8 @@ void DoBlit(const Framebuffer& src, const Rectangle& srcRect, Framebuffer& dst,
     // GL_COLOR_ATTACHMENT0 (so legt allocate() ihn an); beim Ziel wird für die
     // Dauer des Blits nur Anhang 0 als Zeichenziel eingetragen, damit ein
     // MRT-Ziel nicht in alle Anhänge geschrieben wird.
-    const bool isColorBlit = (mask & GL_COLOR_BUFFER_BIT) != 0;
-    if (isColorBlit) {
-        const GLenum onlyFirst = GL_COLOR_ATTACHMENT0;
+    if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
+        constexpr GLenum onlyFirst = GL_COLOR_ATTACHMENT0;
         glNamedFramebufferDrawBuffers(dst.getId(), 1, &onlyFirst);
     }
 
@@ -451,19 +449,18 @@ void DoBlit(const Framebuffer& src, const Rectangle& srcRect, Framebuffer& dst,
 
 }  // namespace
 
-void BlitFramebuffer(const Framebuffer& src, Framebuffer& dst, const bool isColor, const bool isDepth,
-                     GLenum filter) {
+void BlitFramebuffer(const Framebuffer& src, const Framebuffer& dst, const bool isColor, const bool isDepth, const GLenum filter) {
     const Rectangle srcRect{0.0f, 0.0f, static_cast<f32>(src.getWidth()), static_cast<f32>(src.getHeight())};
     const Rectangle dstRect{0.0f, 0.0f, static_cast<f32>(dst.getWidth()), static_cast<f32>(dst.getHeight())};
     DoBlit(src, srcRect, dst, dstRect, isColor, isDepth, filter);
 }
 
-void BlitFramebuffer(const Framebuffer& src, const Rectangle& srcRect, Framebuffer& dst,
-                     const Rectangle& dstRect, const bool isColor, const bool isDepth, GLenum filter) {
+void BlitFramebuffer(const Framebuffer& src, const Rectangle& srcRect, const Framebuffer& dst,
+                     const Rectangle& dstRect, const bool isColor, const bool isDepth, const GLenum filter) {
     DoBlit(src, srcRect, dst, dstRect, isColor, isDepth, filter);
 }
 
-void ResolveFramebuffer(const Framebuffer& src, Framebuffer& dst) {
+void ResolveFramebuffer(const Framebuffer& src, const Framebuffer& dst) {
     if (!src.isMultisampled()) {
         throw FramebufferError("ResolveFramebuffer: Quelle ist nicht mehrfach abgetastet (" +
                                src.describe() + ")");

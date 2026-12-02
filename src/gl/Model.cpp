@@ -11,8 +11,6 @@
 #include <cstddef>
 #include <cstring>
 #include <new>
-#include <fstream>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -792,22 +790,22 @@ std::expected<UfbxScene, ModelError> LoadFbxMemory(std::span<const u8> data,
 mat4 ToMat4(const ufbx_matrix& matrix) {
   mat4 result(1.0f);
 
-  for (i32 column = 0; column < 3; ++column) {
-    result[column][0] = matrix.cols[column].x;
-    result[column][1] = matrix.cols[column].y;
-    result[column][2] = matrix.cols[column].z;
+  for (auto column = 0; column < 3; ++column) {
+    result[column][0] = static_cast<f32>(matrix.cols[column].x);
+    result[column][1] = static_cast<f32>(matrix.cols[column].y);
+    result[column][2] = static_cast<f32>(matrix.cols[column].z);
   }
 
-  result[3][0] = matrix.cols[3].x;
-  result[3][1] = matrix.cols[3].y;
-  result[3][2] = matrix.cols[3].z;
+  result[3][0] = static_cast<f32>(matrix.cols[3].x);
+  result[3][1] = static_cast<f32>(matrix.cols[3].y);
+  result[3][2] = static_cast<f32>(matrix.cols[3].z);
 
   return result;
 }
 
-vec3 ToVec3(const ufbx_vec3& value) { return vec3(value.x, value.y, value.z); }
-vec2 ToVec2(const ufbx_vec2& value) { return vec2(value.x, value.y); }
-vec4 ToVec4(const ufbx_vec4& value) { return vec4(value.x, value.y, value.z, value.w); }
+vec3 ToVec3(const ufbx_vec3& value) { return {value.x, value.y, value.z}; }
+vec2 ToVec2(const ufbx_vec2& value) { return {value.x, value.y}; }
+vec4 ToVec4(const ufbx_vec4& value) { return {value.x, value.y, value.z, value.w}; }
 
 struct FbxTextureCache {
   const ufbx_scene& scene;
@@ -874,7 +872,7 @@ struct FbxMaterialCache {
         baseDir(std::move(base)),
         loadMaterials(load),
         defaultMaterial(std::make_shared<Material>()),
-        textures{source, baseDir, {}} {}
+        textures{.scene = source, .baseDir = baseDir, .images = {}} {}
 };
 
 bool FbxFactorIsWhite(const vec3& value) {
@@ -928,22 +926,22 @@ std::shared_ptr<Material> GetFbxMaterial(FbxMaterialCache& cache,
     const Image image = LoadFbxTexture(cache.textures, metalness.texture);
     if (!image.isEmpty()) {
       Image gray = ExtractChannel(image, 0);
-      MultiplyGray(gray, metalness.has_value ? metalness.value_real : 1.0f);
+      MultiplyGray(gray, metalness.has_value ? static_cast<f32>(metalness.value_real) : 1.0f);
       material->setMetallic(gray);
     }
   } else {
-    material->setMetallic(metalness.has_value ? metalness.value_real : 0.0f);
+    material->setMetallic(metalness.has_value ? static_cast<f32>(metalness.value_real) : 0.0f);
   }
 
   if (roughness.texture != nullptr && roughness.texture_enabled) {
     const Image image = LoadFbxTexture(cache.textures, roughness.texture);
     if (!image.isEmpty()) {
       Image gray = ExtractChannel(image, 0);
-      MultiplyGray(gray, roughness.has_value ? roughness.value_real : 1.0f);
+      MultiplyGray(gray, roughness.has_value ? static_cast<f32>(roughness.value_real) : 1.0f);
       material->setRoughness(gray);
     }
   } else {
-    material->setRoughness(roughness.has_value ? roughness.value_real : 0.5f);
+    material->setRoughness(roughness.has_value ? static_cast<f32>(roughness.value_real) : 0.5f);
   }
 
   const ufbx_material_map& normal =
@@ -960,7 +958,7 @@ std::shared_ptr<Material> GetFbxMaterial(FbxMaterialCache& cache,
     const Image image = LoadFbxTexture(cache.textures, occlusion.texture);
     if (!image.isEmpty()) {
       material->setAmbientOcclusion(ExtractChannel(image, 0));
-      if (occlusion.has_value) material->setOcclusionStrength(occlusion.value_real);
+      if (occlusion.has_value) material->setOcclusionStrength(static_cast<f32>(occlusion.value_real));
     }
   }
 
@@ -1091,8 +1089,8 @@ Mesh BuildFbxMeshPart(const ufbx_mesh& source, std::shared_ptr<Material> materia
           if (slot >= skin->weights.count) break;
 
           const ufbx_skin_weight& weight = skin->weights.data[slot];
-          boneIds[weightIndex] = weight.cluster_index;
-          boneWeights[weightIndex] = weight.weight;
+          boneIds[static_cast<i32>(weightIndex)] = weight.cluster_index;
+          boneWeights[static_cast<i32>(weightIndex)] = static_cast<f32>(weight.weight);
         }
 
         vertex.setBoneIds(boneIds);
@@ -1245,8 +1243,7 @@ std::vector<ModelAnimation> BuildFbxAnimations(const ufbx_scene& scene) {
 
         if (target == nullptr || prop.anim_value == nullptr) continue;
 
-        for (size_t component = 0; component < 3; ++component) {
-          const ufbx_anim_curve* curve = prop.anim_value->curves[component];
+        for (auto curve : prop.anim_value->curves) {
           if (curve == nullptr) continue;
 
           for (size_t key = 0; key < curve->keyframes.count; ++key) {
@@ -1266,8 +1263,8 @@ std::vector<ModelAnimation> BuildFbxAnimations(const ufbx_scene& scene) {
       data.times.push_back(begin);
       data.times.push_back(end);
 
-      std::sort(data.times.begin(), data.times.end());
-      data.times.erase(std::unique(data.times.begin(), data.times.end()), data.times.end());
+      std::ranges::sort(data.times);
+      data.times.erase(std::ranges::unique(data.times).begin(), data.times.end());
 
       std::vector<f32> times;
       times.reserve(data.times.size());
@@ -1431,21 +1428,23 @@ void Model::setArena(std::shared_ptr<ModelArena> arena) {
 bool Mesh::isValid() const noexcept {
   if (m_vertices.empty() || m_indices.empty() || m_material == nullptr) return false;
 
-  for (const u32 index : m_indices) {
-    if (index >= m_vertices.size()) return false;
-  }
-
-  return true;
+  return std::ranges::none_of(m_indices, [&](const u32 index) { return index >= m_vertices.size(); });
+  // for (const u32 index : m_indices) {
+  //   if (index >= m_vertices.size()) return false;
+  // }
+  //
+  // return true;
 }
 
 bool Model::isValid() const noexcept {
   if (m_meshes.empty()) return false;
 
-  for (const Mesh& mesh : m_meshes) {
-    if (!mesh.isValid()) return false;
-  }
-
-  return true;
+  return std::ranges::all_of(m_meshes, [](const Mesh& mesh) { return mesh.isValid(); });
+  //for (const Mesh& mesh : m_meshes) {
+  //  if (!mesh.isValid()) return false;
+  //}
+  //
+  //return true;
 }
 
 // ─── AnimationSampler / ModelAnimation ───────────────────────────────────────
@@ -1478,25 +1477,27 @@ f32 AnimationSampler::getScalar(const u32 key, const u32 value, const u32 compon
 }
 
 vec3 AnimationSampler::getVec3(const u32 key) const noexcept {
-  return vec3(getScalar(key, 0, 0), getScalar(key, 0, 1), getScalar(key, 0, 2));
+  return {getScalar(key, 0, 0), getScalar(key, 0, 1), getScalar(key, 0, 2)};
 }
 
 quat AnimationSampler::getQuat(const u32 key) const noexcept {
-  return quat(getScalar(key, 0, 3), getScalar(key, 0, 0), getScalar(key, 0, 1),
-              getScalar(key, 0, 2));
+  return {getScalar(key, 0, 3), getScalar(key, 0, 0), getScalar(key, 0, 1),
+              getScalar(key, 0, 2)};
 }
 
 bool ModelAnimation::isValid() const noexcept {
   if (m_samplers.empty() || m_channels.empty()) return false;
 
-  for (const AnimationChannel& channel : m_channels) {
-    if (channel.sampler < 0 ||
-        channel.sampler >= static_cast<i32>(m_samplers.size())) {
-      return false;
-    }
-  }
-
-  return true;
+  auto predicate = [&](const AnimationChannel& channel) { return channel.sampler >= 0 && channel.sampler < static_cast<i32>(m_samplers.size()); };
+  return std::ranges::all_of(m_channels, predicate);
+  // for (const AnimationChannel& channel : m_channels) {
+  //   if (channel.sampler < 0 ||
+  //       channel.sampler >= static_cast<i32>(m_samplers.size())) {
+  //     return false;
+  //   }
+  // }
+  //
+  // return true;
 }
 
 // ─── ModelIO / ModelAnimationIO ──────────────────────────────────────────────

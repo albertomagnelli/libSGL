@@ -4,7 +4,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -83,7 +82,7 @@ bool LooksLikeNormalMap(const std::string& name) {
 }
 
 std::string NormalizePath(std::string name) {
-  std::replace(name.begin(), name.end(), '\\', '/');
+  std::ranges::replace(name, '\\', '/');
   return name;
 }
 
@@ -135,8 +134,7 @@ public:
     }
 
     for (const std::filesystem::path& candidate : candidates) {
-      std::error_code error;
-      if (!std::filesystem::is_regular_file(candidate, error)) continue;
+        if (std::error_code error; !std::filesystem::is_regular_file(candidate, error)) continue;
 
       const std::string key = candidate.lexically_normal().string();
 
@@ -160,8 +158,8 @@ public:
         return nullptr;
       }
 
-      const auto inserted = m_images.emplace(key, std::move(image));
-      return &inserted.first->second;
+      const auto [fst, snd] = m_images.emplace(key, std::move(image));
+      return &fst->second;
     }
 
     if (m_warned.insert(NormalizePath(name)).second) {
@@ -210,7 +208,7 @@ public:
 
     const std::filesystem::path directory = path.parent_path();
     if (!directory.empty() &&
-        std::find(m_mtlDirs.begin(), m_mtlDirs.end(), directory) == m_mtlDirs.end()) {
+        std::ranges::find(m_mtlDirs, directory) == m_mtlDirs.end()) {
       m_mtlDirs.push_back(directory);
     }
 
@@ -224,8 +222,7 @@ public:
   }
 
   [[nodiscard]] const std::filesystem::path& dirFor(const std::string& materialName) const {
-    const auto found = m_materialDirs.find(materialName);
-    if (found != m_materialDirs.end()) return found->second;
+      if (const auto found = m_materialDirs.find(materialName); found != m_materialDirs.end()) return found->second;
 
     static const std::filesystem::path empty;
     return empty;
@@ -237,15 +234,15 @@ public:
 
 private:
   [[nodiscard]] std::filesystem::path resolve(const std::string& matId) const {
-    const std::filesystem::path raw(NormalizePath(matId));
+    std::filesystem::path raw(NormalizePath(matId));
 
     if (raw.is_absolute()) {
       return std::filesystem::is_regular_file(raw) ? raw : std::filesystem::path{};
     }
 
     if (!m_baseDir.empty()) {
-      const std::filesystem::path candidate = m_baseDir / raw;
-      if (std::filesystem::is_regular_file(candidate)) return candidate;
+        if (const std::filesystem::path candidate = m_baseDir / raw;
+            std::filesystem::is_regular_file(candidate)) return candidate;
     }
 
     if (std::filesystem::is_regular_file(raw)) return raw;
@@ -265,8 +262,7 @@ std::shared_ptr<Material> BuildMaterial(const tinyobj::material_t& source,
                                         ObjTextureCache& textures) {
   auto material = std::make_shared<Material>();
 
-  const vec3 diffuse(static_cast<f32>(source.diffuse[0]), static_cast<f32>(source.diffuse[1]),
-                     static_cast<f32>(source.diffuse[2]));
+  const vec3 diffuse(source.diffuse[0], source.diffuse[1], source.diffuse[2]);
 
   if (const Image* albedo = textures.load(source.diffuse_texname, mtlDir); albedo != nullptr) {
     material->setAlbedo((IsWhite(diffuse) || IsZero(diffuse)) ? *albedo
@@ -275,8 +271,7 @@ std::shared_ptr<Material> BuildMaterial(const tinyobj::material_t& source,
     material->setAlbedo(FromVec4(vec4(diffuse, static_cast<f32>(source.dissolve))));
   }
 
-  const vec3 emission(static_cast<f32>(source.emission[0]), static_cast<f32>(source.emission[1]),
-                      static_cast<f32>(source.emission[2]));
+  const vec3 emission(source.emission[0], source.emission[1], source.emission[2]);
 
   if (const Image* emissive = textures.load(source.emissive_texname, mtlDir); emissive != nullptr) {
     material->setEmissive((IsWhite(emission) || IsZero(emission)) ? *emissive
@@ -288,8 +283,7 @@ std::shared_ptr<Material> BuildMaterial(const tinyobj::material_t& source,
   const Image* normal = textures.load(source.normal_texname, mtlDir);
   if (normal != nullptr) material->setNormal(*normal);
 
-  const Image* bump = textures.load(source.bump_texname, mtlDir);
-  if (bump != nullptr) {
+  if (const Image* bump = textures.load(source.bump_texname, mtlDir); bump != nullptr) {
     if (normal == nullptr && LooksLikeNormalMap(source.bump_texname)) {
       material->setNormal(*bump);
     } else {
@@ -364,8 +358,7 @@ bool ReadVec3(const std::vector<tinyobj::real_t>& values, const i32 index, vec3&
   const std::size_t base = static_cast<std::size_t>(index) * 3;
   if (base + 2 >= values.size()) return false;
 
-  out = vec3(static_cast<f32>(values[base]), static_cast<f32>(values[base + 1]),
-             static_cast<f32>(values[base + 2]));
+  out = vec3(values[base], values[base + 1], values[base + 2]);
   return true;
 }
 
@@ -375,7 +368,7 @@ bool ReadVec2(const std::vector<tinyobj::real_t>& values, const i32 index, vec2&
   const std::size_t base = static_cast<std::size_t>(index) * 2;
   if (base + 1 >= values.size()) return false;
 
-  out = vec2(static_cast<f32>(values[base]), static_cast<f32>(values[base + 1]));
+  out = vec2(values[base], values[base + 1]);
   return true;
 }
 
@@ -646,7 +639,7 @@ bool LooksLikeObj(const std::span<const u8> data) {
   }
 
   while (index < data.size()) {
-    while (index < data.size() && std::isspace(static_cast<unsigned char>(data[index]))) ++index;
+    while (index < data.size() && std::isspace(data[index])) ++index;
 
     if (index >= data.size()) break;
 
@@ -656,7 +649,7 @@ bool LooksLikeObj(const std::span<const u8> data) {
     }
 
     const std::size_t begin = index;
-    while (index < data.size() && !std::isspace(static_cast<unsigned char>(data[index]))) ++index;
+    while (index < data.size() && !std::isspace(data[index])) ++index;
 
     const std::string_view token(reinterpret_cast<const char*>(data.data() + begin), index - begin);
 

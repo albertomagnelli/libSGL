@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 #include <string>
-#include <vector>
 
 #include <sgl/Context.hpp>
 #include <sgl/Framebuffer.hpp>
@@ -225,7 +223,7 @@ bool PostPipeline::isHdr() const noexcept {
 }
 
 const PostProcessStats& PostPipeline::getStats() const noexcept {
-    static const PostProcessStats empty;
+    static constexpr PostProcessStats empty;
     return m_impl != nullptr ? m_impl->stats : empty;
 }
 
