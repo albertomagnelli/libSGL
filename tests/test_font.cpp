@@ -348,6 +348,88 @@ TEST_CASE("MSDF und SDF platzieren Glyphen gleich", "[font]") {
     REQUIRE(std::abs(msdfGlyph->atlas.height - sdfGlyph->atlas.height) <= 2.0f);
 }
 
+TEST_CASE("Binäre Atlas-Schriften lassen sich speichern und laden",
+          "[font][binary]") {
+    const std::array<u32, 4> codepoints{U'A', U'B', U'Ä', U' '};
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-font-binary-test";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+
+    struct Variant {
+        const char* name;
+        Font font;
+    };
+    std::array<Variant, 3> variants{
+        Variant{"bitmap", Font::LoadBitmapFromMemory(GetDefaultFontData(),
+                                                     24.0f, codepoints)},
+        Variant{"sdf", Font::LoadSdfFromMemory(GetDefaultFontData(), 32.0f,
+                                               4.0f, codepoints)},
+        Variant{"msdf", Font::LoadMsdfFromMemory(GetDefaultFontData(), 32.0f,
+                                                 4.0f, codepoints)},
+    };
+
+    for (const Variant& variant : variants) {
+        REQUIRE(variant.font.isValid());
+        const std::filesystem::path file =
+            directory / (std::string(variant.name) + ".sglfont");
+        variant.font.saveBinary(file, "Test Family");
+        REQUIRE(std::filesystem::exists(file));
+        REQUIRE_FALSE(std::filesystem::exists(
+            directory / (std::string(variant.name) + ".png")));
+
+        const Font loaded = Font::Load(file);
+        REQUIRE(loaded.isValid());
+        REQUIRE(loaded.getKind() == variant.font.getKind());
+        REQUIRE(loaded.getGlyphs().size() == variant.font.getGlyphs().size());
+        REQUIRE(loaded.getUnitsPerEm() == variant.font.getUnitsPerEm());
+        REQUIRE(loaded.getSpread() ==
+                Catch::Approx(variant.font.getSpread()));
+        REQUIRE(loaded.getMetrics().size ==
+                Catch::Approx(variant.font.getMetrics().size));
+        REQUIRE(loaded.getMetrics().ascent ==
+                Catch::Approx(variant.font.getMetrics().ascent));
+        REQUIRE(loaded.getMetrics().descent ==
+                Catch::Approx(variant.font.getMetrics().descent));
+        REQUIRE(loaded.getMetrics().lineHeight ==
+                Catch::Approx(variant.font.getMetrics().lineHeight));
+        REQUIRE(loaded.getAtlas().getFormat() ==
+                variant.font.getAtlas().getFormat());
+        REQUIRE(loaded.getAtlas().getByteSize() ==
+                variant.font.getAtlas().getByteSize());
+
+        for (const Glyph& glyph : variant.font.getGlyphs()) {
+            const Glyph* other = loaded.getGlyph(glyph.codepoint);
+            REQUIRE(other != nullptr);
+            REQUIRE(other->atlas.x == Catch::Approx(glyph.atlas.x));
+            REQUIRE(other->atlas.y == Catch::Approx(glyph.atlas.y));
+            REQUIRE(other->atlas.width == Catch::Approx(glyph.atlas.width));
+            REQUIRE(other->atlas.height == Catch::Approx(glyph.atlas.height));
+            REQUIRE(other->bearing.x == Catch::Approx(glyph.bearing.x));
+            REQUIRE(other->bearing.y == Catch::Approx(glyph.bearing.y));
+            REQUIRE(other->advance == Catch::Approx(glyph.advance));
+        }
+    }
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("Font meldet Mesh-Schriften als falschen Loader", "[font][binary]") {
+    const std::array<u32, 2> codepoints{U'A', U'B'};
+    const Font3d font = Font3d::FromMemory(GetDefaultFontData());
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-font-mesh-loader-test";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path file = directory / "mesh.sglfont";
+
+    font.saveBinary(file, 0.1f, MeshQuality::Low, codepoints);
+    REQUIRE_THROWS_AS(Font::Load(file), FontError);
+
+    std::filesystem::remove_all(directory);
+}
+
 TEST_CASE("MSDF-Font laesst sich speichern und wieder laden", "[font]") {
     const std::array<u32, 2> codepoints{U'A', U'B'};
     const Font msdf =

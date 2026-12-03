@@ -2,6 +2,7 @@
 
 #include <sgl/DefaultFont.hpp>
 
+#include "FontBinary.hpp"
 #include "FreeTypeFace.hpp"
 
 #include <ext/import-font.h>
@@ -9,8 +10,10 @@
 #include <sgl/Log.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace sgl {
@@ -249,7 +252,104 @@ void Font::save(const std::filesystem::path &file) const {
        << " Glyphen)";
 }
 
+void Font::saveBinary(const std::filesystem::path &file,
+                      const std::string_view family) const {
+  if (!isValid()) {
+    throw FontError("saveBinary: Schrift enthält keinen Atlas oder keine "
+                    "Glyphen");
+  }
+  if (family.size() > std::numeric_limits<u32>::max()) {
+    throw FontError("saveBinary: Family-Name ist zu lang");
+  }
+
+  std::vector<u8> png;
+  try {
+    png = ImageIO::Encode(m_atlas, ImageFileFormat::Png);
+  } catch (const ImageError &error) {
+    throw FontError(std::string("saveBinary: Atlas konnte nicht als PNG "
+                                "kodiert werden: ") +
+                    error.what());
+  }
+  if (png.size() > std::numeric_limits<u32>::max()) {
+    throw FontError("saveBinary: Atlas-PNG ist zu groß");
+  }
+
+  std::vector<std::pair<u64, f32>> kerning(m_kerning.begin(), m_kerning.end());
+  std::sort(kerning.begin(), kerning.end(),
+            [](const auto &left, const auto &right) {
+              return left.first < right.first;
+            });
+
+  detail::FontBinaryHeader header;
+  header.kind = static_cast<u32>(
+      isMsdf() ? detail::FontBinaryKind::Msdf
+               : (isSdf() ? detail::FontBinaryKind::Sdf
+                          : detail::FontBinaryKind::Bitmap));
+  header.glyphCount = static_cast<u32>(m_glyphs.size());
+  header.kerningCount = static_cast<u32>(kerning.size());
+  header.fallback = m_fallback.value_or(detail::kFontBinaryNoFallback);
+  header.unitsPerEm = m_unitsPerEm;
+  header.familyBytes = static_cast<u32>(family.size());
+  header.payloadBytes = static_cast<u32>(png.size());
+  header.emSize = m_metrics.size;
+  header.ascent = m_metrics.ascent;
+  header.descent = m_metrics.descent;
+  header.lineHeight = m_metrics.lineHeight;
+  header.spread = m_spread;
+
+  detail::ByteWriter output;
+  detail::WriteFontHeader(output, header);
+  output.String(family);
+  for (const Glyph &entry : m_glyphs) {
+    output.U32(entry.codepoint);
+    output.F32(entry.atlas.x);
+    output.F32(entry.atlas.y);
+    output.F32(entry.atlas.width);
+    output.F32(entry.atlas.height);
+    output.F32(entry.bearing.x);
+    output.F32(entry.bearing.y);
+    output.F32(entry.advance);
+  }
+  for (const auto &[key, adjustment] : kerning) {
+    output.U32(static_cast<u32>(key >> 32));
+    output.U32(static_cast<u32>(key & 0xFFFFFFFFu));
+    output.F32(adjustment);
+  }
+  output.Bytes(png);
+
+  if (!file.parent_path().empty()) {
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    if (error) {
+      throw FontError("saveBinary: Verzeichnis konnte nicht angelegt werden: " +
+                      error.message());
+    }
+  }
+  std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+  if (!stream) {
+    throw FontError("saveBinary: Schriftdatei konnte nicht geschrieben "
+                    "werden: " +
+                    file.string());
+  }
+  const std::vector<u8> &bytes = output.Data();
+  stream.write(reinterpret_cast<const char *>(bytes.data()),
+               static_cast<std::streamsize>(bytes.size()));
+  if (!stream) {
+    throw FontError("saveBinary: Schreiben der Schriftdatei fehlgeschlagen: " +
+                    file.string());
+  }
+  SLOGD << "Binäre Schrift gespeichert: " << file.string() << " ("
+        << m_glyphs.size() << " Glyphen, " << bytes.size() << " Bytes)";
+}
+
 Font Font::Load(const std::filesystem::path &file) {
+  if (detail::IsFontBinaryFile(file)) {
+    return LoadBinary(file);
+  }
+  return LoadText(file);
+}
+
+Font Font::LoadText(const std::filesystem::path &file) {
   std::ifstream input(file);
   if (!input) {
     throw FontError("Schriftdatei konnte nicht geöffnet werden: " +
@@ -376,6 +476,147 @@ Font Font::Load(const std::filesystem::path &file) {
   SLOGD << "Schrift geladen: " << file.string() << " (" << font.m_glyphs.size()
        << " Glyphen)";
   return font;
+}
+
+Font Font::LoadBinary(const std::filesystem::path &file) {
+  try {
+    const std::vector<u8> bytes = detail::ReadFileBytes(file);
+    detail::ByteReader input(bytes);
+    const detail::FontBinaryHeader header = detail::ReadFontHeader(input);
+
+    if (header.kind == static_cast<u32>(detail::FontBinaryKind::Mesh)) {
+      throw FontError("Binäre Mesh-Schrift muss mit Font3d::FromFile geladen "
+                      "werden: " +
+                      file.string());
+    }
+    if (header.kind > static_cast<u32>(detail::FontBinaryKind::Msdf)) {
+      throw FontError("Unbekannte Schriftart in Binärdatei: " + file.string());
+    }
+    if (header.glyphCount == 0) {
+      throw FontError("Binäre Schrift enthält keine Glyphen: " + file.string());
+    }
+    if (header.emSize <= 0.0f || !std::isfinite(header.emSize) ||
+        !std::isfinite(header.ascent) || !std::isfinite(header.descent) ||
+        !std::isfinite(header.lineHeight) || !std::isfinite(header.spread)) {
+      throw FontError("Ungültige Schriftmetriken in Binärdatei: " +
+                      file.string());
+    }
+
+    if (header.familyBytes > input.Remaining()) {
+      throw FontError("Abgeschnittener Family-Name in Binärdatei: " +
+                      file.string());
+    }
+    std::vector<u8> familyBytes(header.familyBytes);
+    if (!input.Bytes(familyBytes)) {
+      throw FontError("Abgeschnittener Family-Name in Binärdatei: " +
+                      file.string());
+    }
+    const std::string family(reinterpret_cast<const char *>(familyBytes.data()),
+                             familyBytes.size());
+    (void)family;
+
+    if (header.glyphCount >
+        input.Remaining() / static_cast<std::size_t>(32)) {
+      throw FontError("Glyphentabelle ist abgeschnitten: " + file.string());
+    }
+
+    Font font;
+    font.m_kind = header.kind == static_cast<u32>(detail::FontBinaryKind::Msdf)
+                      ? FontKind::Msdf
+                      : (header.kind ==
+                                 static_cast<u32>(detail::FontBinaryKind::Sdf)
+                             ? FontKind::Sdf
+                             : FontKind::Bitmap);
+    font.m_metrics.size = header.emSize;
+    font.m_metrics.ascent = header.ascent;
+    font.m_metrics.descent = header.descent;
+    font.m_metrics.lineHeight = header.lineHeight;
+    font.m_spread = header.spread;
+    font.m_unitsPerEm = header.unitsPerEm;
+    if (header.fallback != detail::kFontBinaryNoFallback) {
+      font.m_fallback = header.fallback;
+    }
+
+    font.m_glyphs.reserve(header.glyphCount);
+    for (u32 index = 0; index < header.glyphCount; ++index) {
+      Glyph entry;
+      f32 atlasX = 0.0f;
+      f32 atlasY = 0.0f;
+      f32 atlasWidth = 0.0f;
+      f32 atlasHeight = 0.0f;
+      if (!input.U32(entry.codepoint) || !input.F32(atlasX) ||
+          !input.F32(atlasY) || !input.F32(atlasWidth) ||
+          !input.F32(atlasHeight) || !input.F32(entry.bearing.x) ||
+          !input.F32(entry.bearing.y) || !input.F32(entry.advance)) {
+        throw FontError("Glyphentabelle ist abgeschnitten: " + file.string());
+      }
+      entry.atlas = Rectangle{atlasX, atlasY, atlasWidth, atlasHeight};
+      if (!std::isfinite(entry.atlas.x) || !std::isfinite(entry.atlas.y) ||
+          !std::isfinite(entry.atlas.width) ||
+          !std::isfinite(entry.atlas.height) ||
+          !std::isfinite(entry.bearing.x) ||
+          !std::isfinite(entry.bearing.y) || !std::isfinite(entry.advance) ||
+          entry.atlas.x < 0.0f || entry.atlas.y < 0.0f ||
+          entry.atlas.width < 0.0f || entry.atlas.height < 0.0f) {
+        throw FontError("Ungültiger Glypheneintrag in Binärdatei: " +
+                        file.string());
+      }
+      font.m_glyphs.push_back(entry);
+    }
+
+    if (header.kerningCount >
+        input.Remaining() / static_cast<std::size_t>(12)) {
+      throw FontError("Kerning-Tabelle ist abgeschnitten: " + file.string());
+    }
+    for (u32 index = 0; index < header.kerningCount; ++index) {
+      u32 left = 0;
+      u32 right = 0;
+      f32 adjustment = 0.0f;
+      if (!input.U32(left) || !input.U32(right) ||
+          !input.F32(adjustment) || !std::isfinite(adjustment)) {
+        throw FontError("Kerning-Tabelle ist abgeschnitten: " + file.string());
+      }
+      font.m_kerning[KerningKey(left, right)] = adjustment;
+    }
+
+    if (header.payloadBytes > input.Remaining()) {
+      throw FontError("PNG-Payload ist abgeschnitten: " + file.string());
+    }
+    const std::span<const u8> png =
+        input.Remainder().first(header.payloadBytes);
+
+    LoadOptions options;
+    options.forceFormat = font.isMsdf() ? ImageFormat::Rgb : ImageFormat::Gray;
+    try {
+      font.m_atlas = ImageIO::LoadFromMemory(png, options);
+    } catch (const ImageError &error) {
+      throw FontError(std::string("Atlas konnte nicht dekodiert werden: ") +
+                      error.what());
+    }
+
+    for (const Glyph &entry : font.m_glyphs) {
+      if (entry.atlas.width <= 0.0f || entry.atlas.height <= 0.0f) {
+        continue;
+      }
+      const f32 maxX = static_cast<f32>(font.m_atlas.getWidth()) + 0.5f;
+      const f32 maxY = static_cast<f32>(font.m_atlas.getHeight()) + 0.5f;
+      if (entry.atlas.x + entry.atlas.width > maxX ||
+          entry.atlas.y + entry.atlas.height > maxY) {
+        throw FontError("Glyphenrechteck liegt außerhalb des Atlas: " +
+                        file.string());
+      }
+    }
+
+    font.rebuildIndex();
+    if (!font.isValid()) {
+      throw FontError("Binäre Schrift ist ungültig: " + file.string());
+    }
+    SLOGD << "Binäre Schrift geladen: " << file.string() << " ("
+          << font.m_glyphs.size() << " Glyphen)";
+    return font;
+  } catch (const detail::FontBinaryError &error) {
+    throw FontError(error.what());
+  }
 }
 
 // ─── Eingebettete Standardschrift ───────────────────────────────────────────
@@ -929,6 +1170,29 @@ std::string EncodeUtf8(u32 codepoint) {
   }
   return text;
 }
+std::vector<u32> EnumerateCodepoints(const std::filesystem::path &fontFile) {
+  try {
+    const auto face = detail::FreeTypeFace::FromFile(fontFile);
+    if (face == nullptr || !face->isValid()) {
+      return {};
+    }
+
+    std::vector<u32> codepoints;
+    FT_UInt glyphIndex = 0;
+    FT_ULong codepoint =
+        FT_Get_First_Char(face->face(), &glyphIndex);
+    while (glyphIndex != 0) {
+      if (codepoint <= 0x10FFFFu) {
+        codepoints.push_back(static_cast<u32>(codepoint));
+      }
+      codepoint = FT_Get_Next_Char(face->face(), codepoint, &glyphIndex);
+    }
+    return codepoints;
+  } catch (const detail::FreeTypeError &error) {
+    throw FontError(error.what());
+  }
+}
+
 std::span<const u8> GetDefaultFontData() {
     return std::span(detail::g_defaultFontData,detail::g_defaultFontDataSize);
 }

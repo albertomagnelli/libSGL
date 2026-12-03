@@ -288,6 +288,14 @@ void EndFrame3d();
 void DrawMesh(const Mesh& mesh, const mat4& transform);
 void DrawMesh(const Mesh& mesh, const mat4& transform, const Material& material);
 
+// Baut das komplette Text-Mesh einmalig. Für statischen Text, der sich nur per
+// Transform bewegt, ist das deutlich günstiger als DrawText(), das die
+// Geometrie bei jedem Aufruf neu aus den Glyphen-Meshes zusammensetzt.
+// Das Ergebnis kann mit DrawMesh() beliebig oft gezeichnet werden; es muss
+// nur bis zum Ende des jeweiligen Frames am Leben bleiben.
+[[nodiscard]] Mesh BuildTextMesh(const Font3d& font, std::string_view text, f32 size,
+                                 f32 depth, MeshQuality quality = MeshQuality::Normal);
+
 // Prozedurale Einheitsprimitive. Zentriert im Ursprung, Ausdehnung 1
 // (Kegel/Zylinder von y = -0.5 bis y = +0.5).
 void DrawPlane(const mat4& transform, Color color);

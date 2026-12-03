@@ -6,8 +6,9 @@
 //   FontError, Font, FromBitmap, FromSdf, FromMsdf, load, LoadDefault,
 //   LoadSdf, LoadSdfFromMemory, LoadMsdf, LoadMsdfFromMemory,
 //   LoadDefaultSdf, LoadDefaultMsdf, LoadBitmap, LoadBitmapFromMemory
+//   EnumerateCodepoints
 //   g_defaultFont
-//   save, isValid, hasGlyph, kerning, getMissingAdvance
+//   save, saveBinary, isValid, hasGlyph, kerning, getMissingAdvance
 //   setMetrics, addGlyph, addGlyphs, addKerning, setFallback
 //   bounds, LineCount, KerningKey, rebuildIndex, DecodeUtf8
 //   EncodeUtf8
@@ -33,7 +34,8 @@
 //   * UTF-8-Texte werden selbst dekodiert (DecodeUtf8), ungültige Bytes -> U+FFFD
 //   * Vermessen ohne Zeichnen: measure() und bounds()
 //   * Persistenz: Textdatei mit den Maßen, Atlasbild als PNG daneben
-//     (save/load), damit Schriften austauschbar sind
+//     (save/load) oder ein kompaktes Binärformat mit eingebettetem PNG
+//     (saveBinary, automatisch erkannt von load)
 //
 // RAII: der Atlas ist ein Image im Objekt, kein GL-Objekt, keine rohen Puffer.
 // Konventionen: Methoden camelCase, freie Funktionen mit Großbuchstaben,
@@ -150,6 +152,10 @@ public:
         std::span<const u8> trueTypeData, f32 emSize = 20.0f,
         std::span<const u32> codepoints = {});
     void save(const std::filesystem::path& file) const;
+    // Binärformat mit eingebettetem PNG. Wird von Load() automatisch erkannt.
+    // family ist optionaler Klartextname für Metadaten/Tools.
+    void saveBinary(const std::filesystem::path& file,
+                    std::string_view family = {}) const;
 
     // ── Zustand ──────────────────────────────────────────────────────────────
     [[nodiscard]] bool isValid() const noexcept;
@@ -200,6 +206,8 @@ public:
     static i32 LineCount(std::string_view utf8) ;
 
 private:
+    [[nodiscard]] static Font LoadText(const std::filesystem::path& file);
+    [[nodiscard]] static Font LoadBinary(const std::filesystem::path& file);
     [[nodiscard]] static u64 KerningKey(u32 left, u32 right) {
         return (static_cast<u64>(left) << 32) | static_cast<u64>(right);
     }
@@ -226,5 +234,9 @@ extern Font g_defaultFont;
 std::vector<u32> DecodeUtf8(std::string_view text);
 // Umgekehrt, für Meldungen und Dateien.
 std::string EncodeUtf8(u32 codepoint);
+// Alle Unicode-Codepoints, die die Schrift über ihre Unicode-Charmap abbildet.
+// Nützlich für Font-Generatoren; wirft FontError, wenn die Datei nicht lesbar
+// ist.
+std::vector<u32> EnumerateCodepoints(const std::filesystem::path& fontFile);
 
 }  // namespace sgl

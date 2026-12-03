@@ -20,6 +20,7 @@ option(SGL_BACKEND_COCOA   "Build the Cocoa/NSOpenGL backend" ON)
 option(SGL_BACKEND_OSMESA  "Build the OSMesa context helper" ON)
 option(SGL_BUILD_TESTS     "Build the Catch2 test suite" ON)
 option(SGL_BUILD_EXAMPLES  "Build the example applications" ON)
+option(SGL_BUILD_TOOLS     "Build command-line tools" ON)
 option(SGL_BUILD_SHARED    "Build sgl as a shared library" OFF)
 option(SGL_INSTALL         "Generate install and CMake package rules" ON)
 option(SGL_HEADLESS_RENDER_TESTS
@@ -53,6 +54,10 @@ find_package(glm CONFIG REQUIRED)
 include(cmake/sgl_sources.cmake)
 
 set(SGL_DEFINITIONS "")
+if(UNIX)
+    # FreeType's vendored unix build expects these from its configure step.
+    list(APPEND SGL_DEFINITIONS HAVE_UNISTD_H=1 HAVE_FCNTL_H=1)
+endif()
 set(SGL_PRIVATE_INCLUDE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/audio"
@@ -378,6 +383,10 @@ if(SGL_BUILD_EXAMPLES)
     add_subdirectory(examples/game)
     add_subdirectory(examples/model)
     add_subdirectory(examples/sky)
+endif()
+
+if(SGL_BUILD_TOOLS)
+    add_subdirectory(tools)
 endif()
 
 # ---------------------------------------------------------------------------

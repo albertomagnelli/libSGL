@@ -36,7 +36,9 @@ TEST_CASE("RenderSystem verarbeitet Text2d ohne Absturz", "[engine][text]") {
         REQUIRE(system.getBatch2d().getCommandCount() > 0);
     }
 
-    text.visible = false;
+    // Nach dem Hinzufügen von Transform kann flecs die Komponente verschieben;
+    // die alte Referenz `text` ist dann ungültig. Daher frisch holen.
+    entity.ensure<Text2d>().visible = false;
     system.onRender(scene, graph);
     REQUIRE(system.getBatch2d().getCommandCount() == 0);
 }

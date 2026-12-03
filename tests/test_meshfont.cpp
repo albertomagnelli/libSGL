@@ -2,7 +2,13 @@
 
 #include <glm/geometric.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 #include <sgl/DefaultFont.hpp>
 #include <sgl/MeshFont.hpp>
@@ -90,4 +96,73 @@ TEST_CASE("Font3d cached Glyphennetze je Tiefe", "[meshfont][cache]") {
     REQUIRE(font.getGlyphCacheSize() >= 2);
     font.clearGlyphCache();
     REQUIRE(font.getGlyphCacheSize() == 0);
+}
+
+TEST_CASE("Font3d speichert gebackene Glyphennetze binär",
+          "[meshfont][binary]") {
+    const std::array<u32, 4> codepoints{U'A', U'V', U'O', U' '};
+    const Font3d font = Font3d::FromMemory(GetDefaultFontData());
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "sgl-meshfont-binary-test";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path file = directory / "mesh.sglfont";
+
+    font.saveBinary(file, 0.2f, MeshQuality::Low, codepoints);
+    REQUIRE(std::filesystem::exists(file));
+
+    const Font3d loaded = Font3d::FromFile(file);
+    REQUIRE(loaded.isValid());
+    REQUIRE(loaded.getGlyphCount() == codepoints.size());
+    REQUIRE(loaded.getUnitsPerEm() == font.getUnitsPerEm());
+    REQUIRE(loaded.getAscent() == Catch::Approx(font.getAscent()));
+    REQUIRE(loaded.getDescent() == Catch::Approx(font.getDescent()));
+    REQUIRE(loaded.getLineHeight() == Catch::Approx(font.getLineHeight()));
+    REQUIRE(loaded.hasGlyph(U'A'));
+    REQUIRE_FALSE(loaded.hasGlyph(U'Z'));
+    REQUIRE(loaded.advance(U'A') == Catch::Approx(font.advance(U'A')));
+    REQUIRE(loaded.kerning(U'A', U'V') ==
+            Catch::Approx(font.kerning(U'A', U'V')));
+
+    const GlyphMesh3d original = font.glyphMesh3d(U'A', 0.2f, MeshQuality::Low);
+    const GlyphMesh3d restored =
+        loaded.glyphMesh3d(U'A', 0.2f, MeshQuality::Low);
+    REQUIRE(restored.positions.size() == original.positions.size());
+    REQUIRE(restored.normals.size() == original.normals.size());
+    REQUIRE(restored.indices == original.indices);
+    for (std::size_t index = 0; index < original.positions.size(); ++index) {
+        REQUIRE(restored.positions[index].x ==
+                Catch::Approx(original.positions[index].x));
+        REQUIRE(restored.positions[index].y ==
+                Catch::Approx(original.positions[index].y));
+        REQUIRE(restored.positions[index].z ==
+                Catch::Approx(original.positions[index].z));
+        REQUIRE(restored.normals[index].x ==
+                Catch::Approx(original.normals[index].x));
+        REQUIRE(restored.normals[index].y ==
+                Catch::Approx(original.normals[index].y));
+        REQUIRE(restored.normals[index].z ==
+                Catch::Approx(original.normals[index].z));
+    }
+
+    const auto maxAbsZ = [](const GlyphMesh3d& mesh) {
+        f32 result = 0.0f;
+        for (const vec3& position : mesh.positions) {
+            result = std::max(result, std::abs(position.z));
+        }
+        return result;
+    };
+    const GlyphMesh3d deep = loaded.glyphMesh3d(U'A', 0.4f, MeshQuality::Low);
+    REQUIRE(maxAbsZ(deep) == Catch::Approx(maxAbsZ(original) * 2.0f));
+
+    std::ifstream input(file, std::ios::binary);
+    REQUIRE(input.good());
+    const std::vector<u8> bytes{std::istreambuf_iterator<char>(input),
+                                std::istreambuf_iterator<char>()};
+    const Font3d fromMemory = Font3d::FromMemory(bytes);
+    REQUIRE(fromMemory.isValid());
+    REQUIRE(fromMemory.getGlyphCount() == codepoints.size());
+
+    std::filesystem::remove_all(directory);
 }
