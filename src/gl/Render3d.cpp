@@ -529,6 +529,7 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aTangent;
+layout(location = 6) in vec4 aColor;
 
 layout(std430, binding = 1) readonly buffer InstanceMatrices { mat4 uInstanceMatrices[]; };
 layout(std430, binding = 3) readonly buffer VisibleIndices { uint uVisibleIndices[]; };
@@ -541,6 +542,7 @@ out vec3  vNormal;
 out vec2  vUv;
 out vec3  vTangent;
 out float vHandedness;
+out vec4  vColor;
 flat out uint vMaterialIndex;
 
 #ifndef MULTIDRAW
@@ -564,6 +566,7 @@ void main() {
     vTangent    = normalize(mat3(model) * aTangent.xyz);
     vHandedness = aTangent.w;
     vUv         = aUv;
+    vColor      = aColor;
     vMaterialIndex = uCommandInfo[command].w;
 
     gl_Position = uViewProjection * world;
@@ -873,11 +876,12 @@ in vec2  vUv;
 in vec3  vTangent;
 in float vHandedness;
 flat in uint vMaterialIndex;
+in vec4  vColor;
 
 out vec4 fragColor;
 
 void main() {
-    const vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR;
+    vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR * vColor;
     const int alphaMode = int(MATERIAL_PARAMS1.w + 0.5);
     if (alphaMode == 1 && albedoSample.a < MATERIAL_PARAMS1.z) discard;
     if (albedoSample.a <= 0.0) discard;
@@ -931,13 +935,14 @@ in vec2  vUv;
 in vec3  vTangent;
 in float vHandedness;
 flat in uint vMaterialIndex;
+in vec4  vColor;
 
 layout(location = 0) out vec4 gAlbedo;
 layout(location = 1) out vec4 gNormal;
 layout(location = 2) out vec4 gEmissive;
 
 void main() {
-    const vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR;
+    vec4 albedoSample = MATERIAL_ALBEDO * MATERIAL_ALBEDO_FACTOR * vColor;
     const int alphaMode = int(MATERIAL_PARAMS1.w + 0.5);
     if (alphaMode == 1 && albedoSample.a < MATERIAL_PARAMS1.z) discard;
 
@@ -1393,6 +1398,7 @@ void CreatePoolObjects(GeometryPool3d& pool) {
     attribute(3, 4, GL_FLOAT, MeshVertex::TangentOffset(), false);
     attribute(4, 4, GL_UNSIGNED_INT, MeshVertex::BoneIdsOffset(), true);
     attribute(5, 4, GL_FLOAT, MeshVertex::BoneWeightsOffset(), false);
+    attribute(6, 4, GL_FLOAT, MeshVertex::ColorOffset(), false);
 }
 
 void UploadPoolBuffers(GeometryPool3d& pool) {
@@ -4483,6 +4489,7 @@ std::size_t ShapeMeshCache3d::KeyHash::operator()(const ShapeDescription& descri
     hash = mix(hash, static_cast<std::size_t>(description.style.cap));
     hash = mix(hash, static_cast<std::size_t>(description.style.join));
     hash = mix(hash, static_cast<std::size_t>(description.style.dashed ? 1u : 0u));
+    hash = mix(hash, static_cast<std::size_t>(description.style.antialias ? 1u : 0u));
     hash = mix(hash, static_cast<std::size_t>(description.segments));
     hash = mix(hash, static_cast<std::size_t>(description.catmullRom ? 1u : 0u));
     hash = mix(hash, static_cast<std::size_t>(description.closed ? 1u : 0u));
@@ -4503,6 +4510,22 @@ std::size_t ShapeMeshCache3d::KeyHash::operator()(const ShapeDescription& descri
         hash = mixPoint(hash, vec2(tile.destination.width, tile.destination.height));
         hash = mixPoint(hash, tile.uvMin);
         hash = mixPoint(hash, tile.uvMax);
+        hash = mix(hash, (static_cast<std::size_t>(tile.tint.r) << 24u) |
+                             (static_cast<std::size_t>(tile.tint.g) << 16u) |
+                             (static_cast<std::size_t>(tile.tint.b) << 8u) |
+                             static_cast<std::size_t>(tile.tint.a));
+    }
+
+    hash = mix(hash, static_cast<std::size_t>(description.rasterWidth));
+    hash = mix(hash, static_cast<std::size_t>(description.rasterHeight));
+    hash = mixPoint(hash, description.rasterOrigin);
+    hash = mix(hash, bits(description.rasterCellSize));
+    hash = mix(hash, description.pixels.size());
+    for (const Color& color : description.pixels) {
+        hash = mix(hash, (static_cast<std::size_t>(color.r) << 24u) |
+                             (static_cast<std::size_t>(color.g) << 16u) |
+                             (static_cast<std::size_t>(color.b) << 8u) |
+                             static_cast<std::size_t>(color.a));
     }
 
     return hash;

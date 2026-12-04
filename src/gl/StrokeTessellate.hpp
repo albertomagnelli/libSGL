@@ -17,13 +17,21 @@
 
 namespace sgl::detail {
 
-// Dreiecke eines Linienzugs: Positionen in der 2D-Ebene und Indizes darauf.
+// Dreiecke eines Linienzugs: Positionen in der 2D-Ebene, Indizes darauf und pro
+// Vertex die normierte Querkoordinate.
+//
+// `local.x` liegt zwischen -1 (Innenkante) und +1 (Aussenkante). Der
+// 2D-Renderer nutzt sie fuer MSAA-unabhaengige Kantenglaettung der Laengskanten;
+// statische Meshes ignorieren sie (dort glaettet MSAA). `local.y` ist fuer
+// spaetere Laengs-Koordinaten reserviert und derzeit 0.
 struct StrokeGeometry {
     std::vector<vec2> positions;
+    std::vector<vec2> local;
     std::vector<u32>  indices;
 
     void clear() noexcept {
         positions.clear();
+        local.clear();
         indices.clear();
     }
 

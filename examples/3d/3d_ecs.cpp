@@ -21,8 +21,8 @@
 namespace {
 
 struct CameraController {
-    float yaw{35.0f};
-    float pitch{22.0f};
+    float yaw{180.0f};
+    float pitch{-17.3f};
     float sensitivity{80.0f};
 };
 

@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include <sgl/ShapeMeshes.hpp>
 #include <sgl/StaticBatch2d.hpp>
 #include <sgl/Texture.hpp>
 #include <sgl/Window.hpp>
@@ -96,6 +97,12 @@ TEST_CASE("StaticBatch2d baut ein Farb-Raster mit Laufzusammenfassung",
     CHECK(batch.commandCount() == 1u);
     CHECK(batch.vertexCount() == 12u);
     CHECK(batch.indexCount() == 18u);
+    CHECK(batch.batch().getCommandKind(0) == Render2dCommandKind::Shape);
+
+    // Derselbe Builder wie der 3D-Pfad: identische Vertex-/Indexmenge.
+    const Mesh mesh = BuildRasterMesh(pixels, 3, 2, {10.0f, 20.0f}, 16.0f);
+    CHECK(mesh.getVertices().size() == batch.vertexCount());
+    CHECK(mesh.getIndices().size() == batch.indexCount());
 
     // Unvollstaendige Pixelangaben werden ignoriert.
     batch.addRaster(pixels, 4, 2, {0.0f, 0.0f});
@@ -155,4 +162,48 @@ TEST_CASE("StaticBatch2d baut Kachelplaene aus einer Textur",
 
     DestroyMainWindow();
     Terminate();
+}
+
+TEST_CASE("StaticBatch2d nutzt dasselbe Kachel-Mesh wie der 3D-Pfad",
+          "[render2d][staticbatch][mesh]") {
+    // 2x2-Kacheln aus einer 64x64-Quelle, dieselbe Beschreibung wie im 3D-Pfad.
+    const std::vector<Rectangle> sources{
+        Rectangle{0.0f, 0.0f, 32.0f, 32.0f},  Rectangle{32.0f, 0.0f, 32.0f, 32.0f},
+        Rectangle{0.0f, 32.0f, 32.0f, 32.0f}, Rectangle{32.0f, 32.0f, 32.0f, 32.0f},
+    };
+    const std::vector<ShapeTile> tiles =
+        MakeShapeTiles(vec2(0.0f), vec2(2.0f, 2.0f), 2, 2, sources, vec2(64.0f, 64.0f));
+
+    const Mesh mesh = BuildTilemapMesh(std::span<const ShapeTile>(tiles));
+    REQUIRE(mesh.getVertices().size() == 16u);
+    REQUIRE(mesh.getIndices().size() == 24u);
+
+    Texture2d texture;  // addMesh sammelt CPU-Geometrie; die Textur wird erst beim Rendern gebunden.
+
+    StaticBatch2d batch;
+    batch.addMesh(mesh, texture, WHITE, Translation2d(vec2(10.0f, 20.0f)));
+    batch.build();
+
+    CHECK(batch.commandCount() == 1u);
+    CHECK(batch.vertexCount() == mesh.getVertices().size());
+    CHECK(batch.indexCount() == mesh.getIndices().size());
+
+    const Batch2d& collected = batch.batch();
+    REQUIRE(collected.getCommandCount() == 1u);
+    CHECK(collected.getCommandKind(0) == Render2dCommandKind::Textured);
+}
+
+TEST_CASE("Batch2d klassifiziert Shape- und Linien-Kommandos", "[render2d][batches]") {
+    Batch2d batch;
+    BeginBatch2d(&batch);
+    DrawRectangle(Rectangle{0.0f, 0.0f, 10.0f, 10.0f}, RED);
+    DrawLine(vec2(0.0f, 0.0f), vec2(20.0f, 0.0f), WHITE, 4.0f);
+    EndBatch2d();
+
+    REQUIRE(batch.getCommandCount() == 2u);
+    CHECK(batch.getCommandKind(0) == Render2dCommandKind::Shape);
+    CHECK(batch.getCommandKind(1) == Render2dCommandKind::Line);
+
+    // Ein ungueltiger Index faellt auf Shape zurueck statt zu lesen.
+    CHECK(batch.getCommandKind(99u) == Render2dCommandKind::Shape);
 }

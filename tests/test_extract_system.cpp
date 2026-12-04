@@ -222,3 +222,36 @@ TEST_CASE("ExtractSystem vergibt stabile AssetIds fuer Mesh und Material",
     CHECK(extract.staticRecords()[0].meshId == sharedMeshId);
     CHECK(extract.meshAssetCount() == 2u);
 }
+
+TEST_CASE("ExtractSystem laeuft mit vorbereiteten Slots im readonly Systemlauf",
+          "[engine][extract][readonly]") {
+    scene::Scene scene("ExtractReadonly");
+    engine::ExtractSystem extract;
+    extract.prepare(scene);
+
+    auto mesh = MakeMesh("readonly_mesh");
+    auto entity = scene.createEntity("Readonly");
+    entity.set<scene::Transform>(MakeTransform({0.0f, 0.0f, 0.0f}));
+    entity.set<engine::MeshRenderer>(engine::MeshRenderer{.mesh = mesh});
+    entity.add<engine::DynamicRender>();
+    scene.updateTransforms();
+
+    // OnAdd-Observer aus prepare() muessen den Slot sofort vergeben.
+    REQUIRE(entity.has<engine::RenderInstance>());
+    CHECK(entity.get<engine::RenderInstance>().slot != engine::kInvalidRenderSlot);
+
+    // Transform-Aenderung markiert die Entity dirty.
+    entity.set<scene::Transform>(MakeTransform({1.0f, 0.0f, 0.0f}));
+    REQUIRE(entity.has<engine::RenderDirty>());
+
+    // Readonly wie waehrend eines flecs-Systemlaufs. RenderDirty darf nur
+    // ueber die Stage entfernt werden.
+    const bool wasReadonly = scene.world.readonly_begin(false);
+    CHECK_FALSE(wasReadonly);
+    flecs::world stage = scene.world.get_stage(0);
+    extract.onExtract(scene, &stage);
+    scene.world.readonly_end();
+
+    CHECK_FALSE(entity.has<engine::RenderDirty>());
+    CHECK(extract.dynamicCount() == 1u);
+}

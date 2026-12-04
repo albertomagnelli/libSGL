@@ -18,6 +18,7 @@ TEST_CASE("MeshVertex hat sinnvolle Standardwerte", "[meshvertex]") {
     REQUIRE(vertex.getTangent() == vec4(1.0f, 0.0f, 0.0f, 1.0f));
     REQUIRE(vertex.getBoneWeights() == vec4(0.0f));
     REQUIRE(vertex.getBoneIds() == uvec4(0u));
+    REQUIRE(vertex.getColor() == vec4(1.0f, 1.0f, 1.0f, 1.0f));
     REQUIRE_FALSE(vertex.hasSkinning());
     REQUIRE(vertex.getInfluenceCount() == 0);
 }
@@ -30,6 +31,7 @@ TEST_CASE("MeshVertex-Attribute lassen sich per Setter setzen", "[meshvertex]") 
     vertex.setTangent(vec4(1.0f, 0.0f, 0.0f, -1.0f));
     vertex.setBoneWeights(vec4(0.5f, 0.5f, 0.0f, 0.0f));
     vertex.setBoneIds(uvec4(3u, 7u, 0u, 0u));
+    vertex.setColor(vec4(0.25f, 0.5f, 0.75f, 1.0f));
 
     REQUIRE(vertex.getPosition() == vec3(1.0f, 2.0f, 3.0f));
     REQUIRE(vertex.getNormal() == vec3(0.0f, 1.0f, 0.0f));
@@ -37,6 +39,7 @@ TEST_CASE("MeshVertex-Attribute lassen sich per Setter setzen", "[meshvertex]") 
     REQUIRE(vertex.getTangent() == vec4(1.0f, 0.0f, 0.0f, -1.0f));
     REQUIRE(vertex.getBoneWeights() == vec4(0.5f, 0.5f, 0.0f, 0.0f));
     REQUIRE(vertex.getBoneIds() == uvec4(3u, 7u, 0u, 0u));
+    REQUIRE(vertex.getColor() == vec4(0.25f, 0.5f, 0.75f, 1.0f));
     REQUIRE(vertex.hasSkinning());
     REQUIRE(vertex.getInfluenceCount() == 2);
 }

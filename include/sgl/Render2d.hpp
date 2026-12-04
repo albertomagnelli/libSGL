@@ -44,12 +44,22 @@
 namespace sgl {
 
 class Font;
+class Mesh;
 class Sprite;
 class Texture2d;
 
 namespace detail {
 struct Batch2dAccess;
 }
+
+// Zeichenpfad eines 2D-Kommandos. Der Renderer gruppiert Draw-Calls nach diesen
+// Arten (zusaetzlich nach Textur/Font/Primitive) und zaehlt sie in den Stats.
+enum class Render2dCommandKind : u8 {
+    Shape,    // untexturierte Dreiecke (Rechteck, Kreis, Polygon, ...)
+    Line,     // Linien/Polyline/Spline (GL_LINES)
+    Textured, // texturierte Quads (Sprites, Kacheln)
+    Text,     // Bitmap-/SDF-/MSDF-Glyphen
+};
 
 class Batch2d {
 public:
@@ -73,6 +83,9 @@ public:
     [[nodiscard]] std::size_t getIndexCount() const noexcept { return m_indices.size(); }
     [[nodiscard]] std::size_t getCommandCount() const noexcept { return m_commands.size(); }
 
+    // Zeichenpfad eines Kommandos; ungueltige Indizes liefern Shape.
+    [[nodiscard]] Render2dCommandKind getCommandKind(std::size_t command) const noexcept;
+
 private:
     friend struct detail::Batch2dAccess;
 
@@ -93,6 +106,7 @@ private:
         bool             lines;
         const Font*      font;
         const Texture2d* texture;
+        Render2dCommandKind kind;
     };
 
     std::vector<Vertex>  m_vertices;
@@ -117,6 +131,16 @@ struct Render2dStats {
     u64 geometryUploads{0};
     u64 geometryCacheHits{0};
     f32 gpuTimeMs{0.0f};
+
+    // Aufteilung nach Zeichenpfaden: Kommandos und tatsaechliche Draw-Batches.
+    u32 shapeCommands{0};
+    u32 lineCommands{0};
+    u32 texturedCommands{0};
+    u32 textCommands{0};
+    u32 shapeBatches{0};
+    u32 lineBatches{0};
+    u32 texturedBatches{0};
+    u32 textBatches{0};
 };
 
 class Render2d {
@@ -261,6 +285,13 @@ void DrawTexture(const Texture2d& texture, Rectangle source, Rectangle destinati
 
 // Quelle, Ursprung, Tint und Flip kommen aus dem Sprite.
 void DrawSprite(const Sprite& sprite, vec2 position, f32 rotationDegrees = 0.0f);
+
+// CPU-Mesh als 2D-Geometrie sammeln. Die texturierte Fassung bindet die Textur
+// und nutzt die Mesh-UVs; die untexturierte Fassung zeichnet die Vertex-Farben
+// (z. B. fuer BuildRasterMesh). Mesh und Textur muessen bis EndRender2d() leben.
+void DrawMesh2d(const Mesh& mesh, const Texture2d& texture, const mat3& transform = mat3(1.0f),
+                Color tint = WHITE);
+void DrawMesh2d(const Mesh& mesh, const mat3& transform = mat3(1.0f), Color tint = WHITE);
 
 // ── Text ────────────────────────────────────────────────────────────────────
 //

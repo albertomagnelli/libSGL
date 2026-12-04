@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -70,6 +71,12 @@ public:
     void addRaster(std::span<const Color> pixels, i32 width, i32 height, vec2 origin,
                    f32 cellSize = 1.0f);
 
+    // Ein gebackenes CPU-Mesh (z. B. BuildTilemapMesh) als texturierte
+    // 2D-Geometrie. Mesh und Textur muessen den Batch ueberleben. Damit nutzen
+    // 2D- und 3D-Pfad dieselbe Mesh-Beschreibung.
+    void addMesh(const Mesh& mesh, const Texture2d& texture, Color tint = WHITE,
+                 const mat3& transform = mat3(1.0f));
+
     void build();
 
     [[nodiscard]] const Batch2d& batch() const noexcept { return m_batch; }
@@ -92,14 +99,13 @@ private:
             Tile,
             Tilemap,
             Raster,
+            Mesh,
         };
 
         Type            type{Type::Rectangle};
         Rectangle       rectangle{};
         Rectangle       source{};
         vec2            center{};
-        vec2            origin{};
-        vec2            tileSize{};
         f32             radiusX{0.0f};
         f32             radiusY{0.0f};
         vec2            a{};
@@ -107,13 +113,11 @@ private:
         vec2            c{};
         Color           color{};
         LineStyle       style;
-        f32             cellSize{1.0f};
-        i32             columns{0};
-        i32             rows{0};
         const Texture2d* texture{nullptr};
+        const Mesh*     mesh{nullptr};
+        std::shared_ptr<Mesh> meshStorage;
+        mat3            transform{1.0f};
         std::vector<vec2>  points;
-        std::vector<Tile>  tiles;
-        std::vector<Color> pixels;
     };
 
     void replay();

@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -173,6 +174,23 @@ struct ShapeRenderer {
         ShapeRenderer renderer;
         renderer.shape.kind = ShapeKind3d::Tilemap;
         renderer.shape.tiles = std::move(tiles);
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    // Farb-Raster als persistentes Mesh mit Vertex-Farben. `pixels` ist row-major
+    // (width * height); transparente Pixel entfallen, gleiche Farben einer Zeile
+    // werden zusammengefasst. Das Mesh braucht keine Textur.
+    static ShapeRenderer raster(std::span<const Color> pixels, i32 width, i32 height,
+                                vec2 origin = vec2(0.0f), f32 cellSize = 1.0f,
+                                std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Raster;
+        renderer.shape.rasterWidth = width;
+        renderer.shape.rasterHeight = height;
+        renderer.shape.rasterOrigin = origin;
+        renderer.shape.rasterCellSize = cellSize;
+        renderer.shape.pixels.assign(pixels.begin(), pixels.end());
         renderer.material = std::move(material);
         return renderer;
     }

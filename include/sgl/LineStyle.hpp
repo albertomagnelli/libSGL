@@ -7,10 +7,10 @@
 // Linien mit Breite <= 1 zeichnet der Renderer als GL_LINES. Ab Breite > 1 werden
 // die Segmente als Maschen expandiert; dann wirken Cap und Join.
 //
-// Kantenglaettung kommt bei 2D aus MSAA (WindowHints::samples bzw.
-// Render3dSettings::msaaSamples). Ein eigener Distanz-Shader fuer Linien ist
-// bewusst nicht vorgesehen, solange die 2D-Geometrie ohne Distanzattribut
-// auskommt.
+// Kantenglaettung: Der 2D-Renderer glaettet dicke Linien standardmaessig im
+// Fragment-Shader ueber die interpolierte Querkoordinate. antialias = false
+// schaltet das ab und liefert harte Kanten (z. B. fuer Pixel-Art). Bei duennen
+// Linien (Breite <= 1) und im statischen 3D-Linienpfad bleibt es bei MSAA.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "sgl/Types.hpp"
@@ -46,6 +46,10 @@ struct LineStyle {
     bool dashed{false};
     f32  dashLength{8.0f};
     f32  gapLength{4.0f};
+
+    // Kantenglaettung im 2D-Fragment-Shader (MSAA-unabhaengig). Wirkt nur bei
+    // dicken Linien; duenne GL_LINES und statische 3D-Linienmeshes nutzen MSAA.
+    bool antialias{true};
 
     bool operator==(const LineStyle&) const noexcept = default;
 };

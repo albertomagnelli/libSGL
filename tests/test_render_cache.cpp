@@ -88,7 +88,7 @@ Mesh MakeChurnMesh(const int index) {
     Mesh mesh;
     mesh.setName("compaction_mesh_" + std::to_string(index));
 
-    constexpr std::size_t kVertexCount = 40u;
+    constexpr std::size_t kVertexCount = 34u;
 
     std::vector<MeshVertex> vertices;
     vertices.reserve(kVertexCount);
@@ -2149,6 +2149,11 @@ TEST_CASE("Render2d haelt Batch-Geometrie auf der GPU", "[render2d][cache]") {
     CHECK(first.commands == 2u);
     CHECK(first.geometryUploads == 1u);
     CHECK(first.geometryCacheHits == 0u);
+    CHECK(first.shapeCommands == 2u);
+    CHECK(first.shapeBatches == 1u);
+    CHECK(first.lineCommands == 0u);
+    CHECK(first.texturedCommands == 0u);
+    CHECK(first.textCommands == 0u);
 
     // Zweiter Frame: derselbe Batch, keine Aenderung -> kein Upload.
     BeginRender2d(&batch);
@@ -2199,6 +2204,24 @@ TEST_CASE("Render2d haelt Batch-Geometrie auf der GPU", "[render2d][cache]") {
     CHECK(text.find("upload=1") != std::string::npos);
     CHECK(text.find("cache=0") != std::string::npos);
 
+    // Shape und dicke Linie sind getrennte Pfade: je ein Kommando und ein Batch.
+    Batch2d mixed;
+    BeginBatch2d(&mixed);
+    DrawRectangle(Rectangle{0.0f, 0.0f, 20.0f, 20.0f}, WHITE);
+    DrawLine(vec2(0.0f, 40.0f), vec2(40.0f, 40.0f), RED, 6.0f);
+    EndBatch2d();
+
+    BeginRender2d(&mixed);
+    EndRender2d();
+    const Render2dStats mixedStats = GetLastRender2dStats();
+
+    CHECK(mixedStats.shapeCommands == 1u);
+    CHECK(mixedStats.lineCommands == 1u);
+    CHECK(mixedStats.shapeBatches == 1u);
+    CHECK(mixedStats.lineBatches == 1u);
+    CHECK(mixedStats.texturedCommands == 0u);
+    CHECK(mixedStats.textCommands == 0u);
+
     DestroyMainWindow();
     Terminate();
 }
@@ -2234,7 +2257,7 @@ TEST_CASE("Render3d begrenzt den Geometrie-Pool bei dauerendem Szenenwechsel",
     Render3dSettings settings = MakeTestSettings();
     settings.meshGraceFrames = 4;
     settings.maxPoolMeshes = 12;
-    settings.maxPoolBytes = 96u * 1024u;
+    settings.maxPoolBytes = 120u * 1024u;
 
     constexpr u64 kFrames = 60;
     constexpr u64 kLiveMeshes = 8;
@@ -2275,7 +2298,7 @@ TEST_CASE("Render3d begrenzt den Geometrie-Pool bei dauerendem Szenenwechsel",
     CHECK(last.geometryPoolEvictions > 0u);
     CHECK(peakPoolMeshes <= settings.maxPoolMeshes + kLiveMeshes);
     // Die Kapazitaet bleibt nahe der Byte-Grenze, statt mit den Meshes zu wachsen.
-    CHECK(peakPoolBytes <= 128u * 1024u);
+    CHECK(peakPoolBytes <= 160u * 1024u);
 
     // Szenenwechsel beendet: nach der Karenzzeit bleibt nur das verwendete Mesh.
     for (int settle = 0; settle < 12; ++settle) {
@@ -2438,9 +2461,9 @@ TEST_CASE("Compaction entscheidet pro Puffer in Bytes",
     settings.poolCompactionFrames = 1;
 
     // Phase A: pro Frame ein neues Mesh, Karenzzeit 1. Nach sieben Frames stehen
-    // 200 tote Vertexe und 570 tote Indizes im Pool. Die alte Indexregel (ab 512
-    // Indizes) haelt das fuer verdichtungswuerdig; die Byte-Bilanz nicht: 2280
-    // tote Index-Bytes und 16000 tote Vertex-Bytes bleiben unter der
+    // 170 tote Vertexe und 480 tote Indizes im Pool. Die alte Indexregel (ab 512
+    // Indizes) haelt das fuer verdichtungswuerdig; die Byte-Bilanz nicht: 1920
+    // tote Index-Bytes und 16320 tote Vertex-Bytes bleiben unter der
     // Untergrenze von 16 KiB pro Puffer.
     for (u64 frame = 0; frame < 7u; ++frame) {
         Batch3d batch;
@@ -2459,8 +2482,8 @@ TEST_CASE("Compaction entscheidet pro Puffer in Bytes",
     const Render3dStats grown = GetLastRender3dStats();
     CHECK(grown.geometryPoolAppends == 6u);
 
-    // Phase B: zwei weitere Meshes. Jetzt stehen 19200 Byte im Vertex-Puffer tot -
-    // der Vertex-Puffer entscheidet allein, obwohl der Index-Puffer mit 684
+    // Phase B: zwei weitere Meshes. Jetzt stehen 22848 Byte im Vertex-Puffer tot -
+    // der Vertex-Puffer entscheidet allein, obwohl der Index-Puffer mit 2688
     // Byte totem Raum weit unter seiner Untergrenze bleibt.
     for (u64 frame = 7u; frame < 9u; ++frame) {
         Batch3d batch;

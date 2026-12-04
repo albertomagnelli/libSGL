@@ -387,11 +387,13 @@ Mesh BuildTilemapMesh(std::span<const ShapeTile> tiles, const std::string_view n
         if (width <= kEpsilon || height <= kEpsilon) continue;
 
         const u32 base = static_cast<u32>(vertices.size());
+        const vec4 rgba = tile.tint.toVec4();
 
-        const auto addCorner = [&vertices](const f32 x, const f32 y, const f32 u, const f32 v) {
+        const auto addCorner = [&vertices, &rgba](const f32 x, const f32 y, const f32 u, const f32 v) {
             MeshVertex vertex;
             vertex.setPosition(vec3(x, y, 0.0f));
             vertex.setUv(vec2(u, v));
+            vertex.setColor(rgba);
             vertices.push_back(vertex);
         };
 
@@ -413,6 +415,73 @@ Mesh BuildTilemapMesh(std::span<const ShapeTile> tiles, const std::string_view n
     // Die Kachel-UVs kommen aus der Quelle und werden nicht auf die Mesh-Grenzen
     // umgerechnet.
     return FinishMesh(std::move(vertices), std::move(indices), name, false);
+}
+
+Mesh BuildRasterMesh(const std::span<const Color> pixels, const i32 width, const i32 height,
+                     const vec2 origin, const f32 cellSize, const std::string_view name) {
+    if (width <= 0 || height <= 0 || cellSize <= kEpsilon) return {};
+
+    const std::size_t needed =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    if (pixels.size() < needed) return {};
+
+    std::vector<MeshVertex> vertices;
+    std::vector<u32>        indices;
+
+    const auto addQuad = [&vertices, &indices](const f32 x, const f32 y, const f32 w,
+                                               const f32 h, const Color color) {
+        const u32 base = static_cast<u32>(vertices.size());
+        const vec4 rgba = color.toVec4();
+
+        const auto addCorner = [&vertices, &rgba](const f32 px, const f32 py) {
+            MeshVertex vertex;
+            vertex.setPosition(vec3(px, py, 0.0f));
+            vertex.setColor(rgba);
+            vertices.push_back(vertex);
+        };
+
+        addCorner(x, y);
+        addCorner(x + w, y);
+        addCorner(x + w, y + h);
+        addCorner(x, y + h);
+
+        indices.push_back(base);
+        indices.push_back(base + 1u);
+        indices.push_back(base + 2u);
+        indices.push_back(base);
+        indices.push_back(base + 2u);
+        indices.push_back(base + 3u);
+    };
+
+    // Zeilenweise Laeufe gleicher Farbe; transparente Pixel entfallen. Zeile 0
+    // beginnt bei origin.y, die Zeilen wachsen wie bei MakeShapeTiles nach +y.
+    for (i32 row = 0; row < height; ++row) {
+        i32 column = 0;
+        while (column < width) {
+            const std::size_t index = static_cast<std::size_t>(row) *
+                                          static_cast<std::size_t>(width) +
+                                      static_cast<std::size_t>(column);
+            const Color color = pixels[index];
+            i32 end = column + 1;
+            if (color.a != 0) {
+                while (end < width) {
+                    const std::size_t next = static_cast<std::size_t>(row) *
+                                                 static_cast<std::size_t>(width) +
+                                             static_cast<std::size_t>(end);
+                    if (!(pixels[next] == color)) break;
+                    ++end;
+                }
+
+                const f32 x = origin.x + static_cast<f32>(column) * cellSize;
+                const f32 y = origin.y + static_cast<f32>(row) * cellSize;
+                addQuad(x, y, static_cast<f32>(end - column) * cellSize, cellSize, color);
+            }
+            column = end;
+        }
+    }
+
+    if (indices.empty()) return {};
+    return FinishMesh(std::move(vertices), std::move(indices), name);
 }
 
 std::vector<ShapeTile> MakeShapeTiles(const vec2 origin, const vec2 tileSize, const i32 columns,
@@ -609,6 +678,10 @@ Mesh BuildShapeMesh3d(const ShapeDescription& description) {
                                    description.segments);
         case ShapeKind3d::Tilemap:
             return BuildTilemapMesh(std::span<const ShapeTile>(description.tiles));
+        case ShapeKind3d::Raster:
+            return BuildRasterMesh(std::span<const Color>(description.pixels),
+                                   description.rasterWidth, description.rasterHeight,
+                                   description.rasterOrigin, description.rasterCellSize);
     }
 
     return {};

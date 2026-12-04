@@ -15,6 +15,12 @@ u32 NextExtractSystemId() {
     return ++nextId;
 }
 
+void EnsureRenderInstance(flecs::entity entity) {
+    if (!entity.has<RenderInstance>()) {
+        entity.add<RenderInstance>();
+    }
+}
+
 }  // namespace
 
 ExtractSystem::ExtractSystem() : m_id(NextExtractSystemId()), m_slots(std::make_shared<RenderSlotAllocator>()) {}
@@ -29,6 +35,15 @@ void ExtractSystem::ensureObservers(scene::Scene& scene) {
     world.component<RenderInstance>();
     world.component<PrimitiveRenderer>();
     world.component<ShapeRenderer>();
+    // Diese Komponenten werden vom RenderSystem gelesen. Sie muessen ebenfalls
+    // vor dem ersten Systemlauf registriert sein, sonst legt flecs sie beim
+    // ersten Query mitten in der Pipeline an und bricht ab.
+    world.component<MeshRenderer>();
+    world.component<SpriteRenderer>();
+    world.component<Camera>();
+    world.component<Light>();
+    world.component<Text2d>();
+    world.component<Text3d>();
 
     const std::string suffix = "_" + std::to_string(m_id);
 
@@ -71,6 +86,22 @@ void ExtractSystem::ensureObservers(scene::Scene& scene) {
             entity.add<RenderDirty>();
         });
 
+    // RenderInstance sofort beim Hinzufuegen des Renderers anlegen. Das
+    // passiert ausserhalb des Render-Systems; onExtract() darf waehrend eines
+    // laufenden Systems keine Components mehr hinzufuegen (flecs ist dann
+    // readonly).
+    world.observer<MeshRenderer>(("MeshRendererOnAdd" + suffix).c_str())
+        .event(flecs::OnAdd)
+        .each([](flecs::entity entity, MeshRenderer&) { EnsureRenderInstance(entity); });
+
+    world.observer<PrimitiveRenderer>(("PrimitiveRendererOnAdd" + suffix).c_str())
+        .event(flecs::OnAdd)
+        .each([](flecs::entity entity, PrimitiveRenderer&) { EnsureRenderInstance(entity); });
+
+    world.observer<ShapeRenderer>(("ShapeRendererOnAdd" + suffix).c_str())
+        .event(flecs::OnAdd)
+        .each([](flecs::entity entity, ShapeRenderer&) { EnsureRenderInstance(entity); });
+
     std::shared_ptr<RenderSlotAllocator> slots = m_slots;
 
     world.observer<RenderInstance>(("RenderInstanceOnAdd" + suffix).c_str())
@@ -94,14 +125,14 @@ void ExtractSystem::ensureObservers(scene::Scene& scene) {
     m_observersRegistered = true;
 }
 
-void ExtractSystem::ensureSlots(scene::Scene& scene) {
+void ExtractSystem::ensureSlots(scene::Scene& scene, const bool addMissing) {
     std::vector<flecs::entity> missing;
     std::vector<flecs::entity> invalid;
 
     const auto check = [&](flecs::entity entity) {
         const RenderInstance* instance = entity.try_get<RenderInstance>();
         if (instance == nullptr) {
-            missing.push_back(entity);
+            if (addMissing) missing.push_back(entity);
         } else if (instance->slot == kInvalidRenderSlot) {
             invalid.push_back(entity);
         }
@@ -301,7 +332,7 @@ void ExtractSystem::rebuildStatic(scene::Scene& scene) {
     ++m_staticRevision;
 }
 
-void ExtractSystem::clearDirty(scene::Scene& scene) {
+void ExtractSystem::clearDirty(scene::Scene& scene, flecs::world* stage) {
     if (scene.world.query<RenderDirty>().count() == 0) return;
 
     std::vector<flecs::entity> dirtyEntities;
@@ -310,13 +341,28 @@ void ExtractSystem::clearDirty(scene::Scene& scene) {
     });
 
     for (flecs::entity entity : dirtyEntities) {
-        entity.remove<RenderDirty>();
+        if (stage != nullptr) {
+            // Waehrend eines Systemlaufs ist die Haupt-World readonly.
+            // Struktur-Aenderungen muessen ueber die Stage laufen und werden
+            // nach dem System zusammengefuehrt.
+            stage->entity(entity.id()).remove<RenderDirty>();
+        } else {
+            entity.remove<RenderDirty>();
+        }
     }
 }
 
-void ExtractSystem::onExtract(scene::Scene& scene) {
+void ExtractSystem::prepare(scene::Scene& scene) {
     ensureObservers(scene);
-    ensureSlots(scene);
+    ensureSlots(scene, true);
+}
+
+void ExtractSystem::onExtract(scene::Scene& scene, flecs::world* stage) {
+    ensureObservers(scene);
+    // Direkte Aufrufe ausserhalb eines Systems duerfen fehlende Slots anlegen.
+    // Im Render-System (stage != nullptr) ist die World readonly; dort kommen
+    // die Slots aus den OnAdd-Observern bzw. aus prepare().
+    ensureSlots(scene, stage == nullptr);
     const bool dirtyStatic = scene.world.query<RenderDirty, StaticRender>().count() > 0;
     const std::size_t staticCount = scene.world.query<MeshRenderer, StaticRender>().count() +
                                     scene.world.query<PrimitiveRenderer, StaticRender>().count() +
@@ -359,7 +405,7 @@ void ExtractSystem::onExtract(scene::Scene& scene) {
     m_groups = BuildDrawGroups(all);
 
     pruneGroupIndices();
-    clearDirty(scene);
+    clearDirty(scene, stage);
 }
 
 u32 ExtractSystem::groupIndexFor(const Mesh* mesh, const Material* material) {

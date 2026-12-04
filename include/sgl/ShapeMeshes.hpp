@@ -32,6 +32,7 @@ enum class ShapeKind3d : u8 {
     Polyline,
     Spline,
     Tilemap,
+    Raster,
 };
 
 // Kachel einer statischen Kachelebene. `destination` liegt in der Ebene z = 0
@@ -42,9 +43,11 @@ struct ShapeTile {
     Rectangle destination{};
     vec2      uvMin{0.0f, 0.0f};
     vec2      uvMax{1.0f, 1.0f};
+    Color     tint{WHITE};
 
     bool operator==(const ShapeTile& other) const noexcept {
-        return destination == other.destination && uvMin == other.uvMin && uvMax == other.uvMax;
+        return destination == other.destination && uvMin == other.uvMin && uvMax == other.uvMax &&
+               tint == other.tint;
     }
 };
 
@@ -69,6 +72,15 @@ struct ShapeDescription {
     std::vector<std::vector<vec2>> holes; // Polygon-Löcher
     std::vector<ShapeTile>      tiles;    // Tilemap: eine Kachel ist ein Rechteck mit eigenen UVs
 
+    // Raster: Farb-Pixel row-major. Gleiche Farben einer Zeile werden beim Bauen
+    // zu einem Rechteck zusammengefasst; der Mesh traegt die Farben als
+    // Vertex-Farben. Dadurch ist der Raster ein persistentes Mesh ohne Textur.
+    i32               rasterWidth{0};
+    i32               rasterHeight{0};
+    vec2              rasterOrigin{0.0f, 0.0f};
+    f32               rasterCellSize{1.0f};
+    std::vector<Color> pixels;
+
     bool operator==(const ShapeDescription& other) const noexcept {
         return kind == other.kind &&
                rectangle.x == other.rectangle.x && rectangle.y == other.rectangle.y &&
@@ -78,7 +90,10 @@ struct ShapeDescription {
                rotationDegrees == other.rotationDegrees && segments == other.segments &&
                catmullRom == other.catmullRom && closed == other.closed &&
                stroked == other.stroked && style == other.style &&
-               outline == other.outline && holes == other.holes && tiles == other.tiles;
+               outline == other.outline && holes == other.holes && tiles == other.tiles &&
+               rasterWidth == other.rasterWidth && rasterHeight == other.rasterHeight &&
+               rasterOrigin == other.rasterOrigin && rasterCellSize == other.rasterCellSize &&
+               pixels == other.pixels;
     }
 };
 
@@ -125,6 +140,14 @@ struct ShapeDescription {
 // Kacheln ohne Flaeche entfallen.
 [[nodiscard]] Mesh BuildTilemapMesh(std::span<const ShapeTile> tiles,
                                     std::string_view name = "tilemap");
+
+// Farb-Raster als ein Mesh mit Vertex-Farben: jede Zeile wird in Laeufe gleicher
+// Farbe zusammengefasst, transparente Pixel entfallen. `cellSize` ist die
+// Kantenlaenge einer Zelle in 2D-Einheiten. Das Mesh ist persistent und braucht
+// keine Textur.
+[[nodiscard]] Mesh BuildRasterMesh(std::span<const Color> pixels, i32 width, i32 height,
+                                   vec2 origin = vec2(0.0f), f32 cellSize = 1.0f,
+                                   std::string_view name = "raster");
 
 // Linienzug als Linienliste: ein Vertex pro Punkt, je zwei Indizes pro Segment.
 // Solche Meshes gehoeren zu `RenderContentKind::Line` und werden im 3D-Pfad mit

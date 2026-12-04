@@ -97,8 +97,8 @@ void RenderSystem::collectLights(const scene::Scene& scene) {
     });
 }
 
-void RenderSystem::collectMeshes(scene::Scene& scene) {
-    m_extract.onExtract(scene);
+void RenderSystem::collectMeshes(scene::Scene& scene, flecs::world* stage) {
+    m_extract.onExtract(scene, stage);
 
     // Statische Texte zuerst: sie gehoeren zum persistenten Batch und sind Teil
     // seiner Aenderungserkennung.
@@ -320,7 +320,7 @@ std::shared_ptr<Texture2d> RenderSystem::getOrCreateTexture(const Image& image) 
     return texture;
 }
 
-void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
+void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph, flecs::world* stage) {
     scene.updateTransforms();
     m_static2d.build();
 
@@ -330,7 +330,7 @@ void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
 
     collectCameras(scene, graph.getViewport());
     collectLights(scene);
-    collectMeshes(scene);
+    collectMeshes(scene, stage);
     collectSprites(scene);
     // Text landet im gleichen 2D-Batch, nach den Sprites, ohne sie zu loeschen.
     AppendBatch2d(&m_batch2d);
@@ -348,9 +348,21 @@ std::shared_ptr<RenderSystem> RegisterRenderSystem(flecs::world& world, scene::S
                                                    FrameGraph& graph,
                                                    std::shared_ptr<RenderSystem> system) {
     if (!system) system = std::make_shared<RenderSystem>();
+
+    // Komponenten und Observer jetzt registrieren, nicht erst beim ersten
+    // onExtract() im laufenden Render-System: flecs darf waehrend eines
+    // Systemlaufs keine Components anlegen.
+    system->extractSystem().prepare(scene);
+
     world.system("RenderSystem")
         .kind(scene.renderPhase())
-        .run([system, &scene, &graph](flecs::iter&) { system->onRender(scene, graph); });
+        .run([system, &scene, &graph](flecs::iter& it) {
+            // Struktur-Aenderungen (z.B. RenderDirty entfernen) muessen ueber
+            // die Stage des Systems laufen; die Haupt-World ist waehrend des
+            // Systemlaufs readonly.
+            flecs::world stage = it.stage();
+            system->onRender(scene, graph, &stage);
+        });
     return system;
 }
 

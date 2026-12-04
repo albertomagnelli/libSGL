@@ -26,7 +26,13 @@ class ExtractSystem {
 public:
     ExtractSystem();
 
-    void onExtract(scene::Scene& scene);
+    // Muss einmalig vor dem ersten Systemlauf aufgerufen werden. Registriert
+    // Komponenten und Observer und weist vorhandenen Render-Entities ihren Slot
+    // zu. flecs erlaubt keine Component-Registrierung waehrend eines laufenden
+    // Systems; ohne diesen Aufruf wuerde der erste onExtract() abbrechen.
+    void prepare(scene::Scene& scene);
+
+    void onExtract(scene::Scene& scene, flecs::world* stage = nullptr);
 
     [[nodiscard]] const std::vector<RenderInstanceRecord>& staticRecords() const noexcept {
         return m_staticRecords;
@@ -70,9 +76,9 @@ public:
 
 private:
     void ensureObservers(scene::Scene& scene);
-    void ensureSlots(scene::Scene& scene);
+    void ensureSlots(scene::Scene& scene, bool addMissing);
     void rebuildStatic(scene::Scene& scene);
-    void clearDirty(scene::Scene& scene);
+    void clearDirty(scene::Scene& scene, flecs::world* stage);
     void assignGroupIndices();
     void pruneGroupIndices();
 

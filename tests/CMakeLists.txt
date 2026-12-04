@@ -70,6 +70,7 @@ add_executable(sgl_tests
     test_draw_api.cpp
     test_draw_assets.cpp
     test_line_style.cpp
+    test_single_window_smoke.cpp
 )
 
 target_link_libraries(sgl_tests PRIVATE sgl::sgl sgl_catch2)

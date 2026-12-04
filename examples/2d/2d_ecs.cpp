@@ -150,7 +150,7 @@ auto main() -> int {
         graph.endFrame();
 
         hudStats.get_mut<sgl::engine::Text2d>().text =
-            sgl::FormatRender3dStats(sgl::GetLastRender3dStats());
+            sgl::FormatRender2dStats(sgl::GetLastRender2dStats());
 
         if (scene.world.get<sgl::engine::InputState>().quit) {
             window->setCloseRequested(true);

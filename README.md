@@ -63,7 +63,11 @@ Frame als `Batch2d` eingereicht werden; der `RenderSystem` besitzt dafür einen
 eigenen Bau (`renderSystem.staticBatch2d()`). Große Flächen entstehen daraus aus
 einem einzigen Bau: `addTilemap()` legt einen Kachelplan (Textur, Rastermaße,
 Kacheln) an, `addRaster()` setzt CPU-Pixel als Rechtecke, wobei identische Farben
-einer Zeile zusammengefasst werden. Auch die statische 3D-Szene läuft
+einer Zeile zusammengefasst werden. Beide bauen ihre Geometrie über dieselben
+Mesh-Builder wie der 3D-Pfad (`sgl::BuildTilemapMesh()`, `sgl::BuildRasterMesh()`);
+`addMesh()` nimmt zusätzlich ein beliebiges gebackenes `sgl::Mesh` auf, und
+`sgl::DrawMesh2d()` zeichnet es direkt in einen `Batch2d`. Auch die statische
+3D-Szene läuft
 persistent: `renderSystem.staticBatch3d()` wird nur bei Änderung einer statischen
 Instanz oder der Kamera neu gebaut (`renderSystem.staticBatchRebuilds()` zählt
 die Rebuilds), dynamische Instanzen entstehen pro Frame neu. Statischer 3D-Text
@@ -144,7 +148,11 @@ persistenten Batch, Texte ohne Marker über den dynamischen.
 Der 2D-Renderer hält pro `Batch2d` eigene GPU-Puffer (VAO/VBO/EBO) und lädt nur
 dann neu hoch, wenn sich der Inhalt des Batches ändert; ein identisch neu gebauter
 Batch trifft den Cache. `sgl::FormatRender2dStats(sgl::GetLastRender2dStats())`
-zeigt Draw-Calls, Uploads und Cache-Treffer. Statische 2D-Formen sind zusätzlich
+zeigt Draw-Calls, Uploads, Cache-Treffer und die Aufteilung der Kommandos und
+Draw-Batches nach `Shape`, `Line`, `Textured` und `Text`
+(`shapeCommands`, `lineCommands`, `texturedCommands`, `textCommands`,
+`shapeBatches`, `lineBatches`, `texturedBatches`, `textBatches`).
+Statische 2D-Formen sind zusätzlich
 als 3D-Mesh verfügbar: `sgl::BuildRectangleMesh()`, `sgl::BuildCircleMesh()`,
 `sgl::BuildEllipseMesh()`, `sgl::BuildPolygonMesh()` (mit Löchern) und
 `sgl::BuildSplineMesh()` (Bézier oder Catmull-Rom als Streifen mit Dicke) liefern
@@ -155,26 +163,33 @@ beschreibt eine Form rein auf der CPU; `sgl::BuildShapeMesh3d()` baut sie, und
 ECS-Komponente steht dafür `sgl::engine::ShapeRenderer` bereit
 (`ShapeRenderer::rectangle(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`,
 `spline(...)`, `line(...)`, `polyline(...)`, `splineStroke(...)`,
-`tilemap(...)`): der
+`tilemap(...)`, `raster(...)`): der
 `ExtractSystem` holt das Mesh aus dem Form-Cache, die Komponente selbst enthält
 weder Mesh noch GL-Handle. Ein Kachelplan ist eine Ebene aus einem Mesh:
 `sgl::MakeShapeTiles(origin, tileSize, columns, rows, sources, textureSize)`
-übersetzt ihn in `sgl::ShapeTile`-Einträge mit normalisierten UVs,
-`sgl::BuildTilemapMesh()` baut daraus ein Mesh mit eigenen UVs pro Kachel, und
-`ShapeRenderer::tilemap(tiles, material)` instanziiert es - die Albedo-Textur
+übersetzt ihn in `sgl::ShapeTile`-Einträge mit normalisierten UVs und optionalem
+Tint, `sgl::BuildTilemapMesh()` baut daraus ein Mesh mit eigenen UVs pro Kachel,
+und `ShapeRenderer::tilemap(tiles, material)` instanziiert es - die Albedo-Textur
 kommt aus dem Material, die Ebene ist eine Pool-Range und wird über Instanzen
-vervielfältigt. `sgl::StaticBatch2d::addTilemap()` bleibt der Kommando-Pfad für
-Ebenen in der 2D-Ebene.
+vervielfältigt. Ein Farb-Raster ist ebenfalls ein persistentes Mesh:
+`sgl::BuildRasterMesh()` fasst gleiche Farben einer Zeile zusammen und legt sie
+als Vertex-Farben ab, `ShapeRenderer::raster(...)` instanziiert es ohne Textur.
+`sgl::StaticBatch2d::addTilemap()` und `addRaster()` nutzen dieselben Builder für
+die 2D-Ebene.
 
 Linien haben einen eigenen Stil: `sgl::LineStyle` (Breite, `LineCap`, `LineJoin`,
-`miterLimit`, `dashed`, `dashLength`, `gapLength`) ist über `sgl/Render2d.hpp`,
-`sgl/StaticBatch2d.hpp` und `sgl/ShapeMeshes.hpp` erreichbar und als
-Überladung neben jeder `f32 thickness`-Variante von `DrawLine`, `DrawPolyline`,
-`DrawBezierSpline`, `DrawCatmullRomSpline` und den Outline-Zeichenfunktionen
-vorhanden. Breite ≤ 1 bleibt `GL_LINES` ohne Cap und Join; ab Breite > 1 wird der
-Zug als Dreiecksstreifen expandiert, mit Miter-, Bevel- oder Round-Join, Butt-,
-Square- oder Round-Cap und Strichmuster nach Bogenlänge. Kantenglättung kommt aus
-MSAA. Dieselbe Tessellation (`sgl::detail::TessellateStroke`) nutzen die
+`miterLimit`, `dashed`, `dashLength`, `gapLength`, `antialias`) ist über
+`sgl/Render2d.hpp`, `sgl/StaticBatch2d.hpp` und `sgl/ShapeMeshes.hpp` erreichbar
+und als Überladung neben jeder `f32 thickness`-Variante von `DrawLine`,
+`DrawPolyline`, `DrawBezierSpline`, `DrawCatmullRomSpline` und den
+Outline-Zeichenfunktionen vorhanden. Breite ≤ 1 bleibt `GL_LINES` ohne Cap und
+Join; ab Breite > 1 wird der Zug als Dreiecksstreifen expandiert, mit Miter-,
+Bevel- oder Round-Join, Butt-, Square- oder Round-Cap und Strichmuster nach
+Bogenlänge. Dicke 2D-Linien glättet der Fragment-Shader standardmäßig über die
+interpolierte Querkoordinate (`LineStyle::antialias`, MSAA-unabhängig);
+`antialias = false` liefert harte Kanten. Dünne Linien und statische
+3D-Linienmeshes nutzen weiterhin MSAA. Dieselbe Tessellation
+(`sgl::detail::TessellateStroke`) nutzen die
 statischen Linien-Meshes `sgl::BuildLineMesh()`, `sgl::BuildPolylineMesh()` und
 `sgl::BuildSplineStrokeMesh()`, die Linien zu persistentem 3D-Mesh machen. Im
 3D-Pfad braucht eine dünne Linie kein schmales Maschenband: `sgl::BuildLineSegmentsMesh()`

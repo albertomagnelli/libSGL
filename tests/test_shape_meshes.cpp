@@ -346,6 +346,15 @@ TEST_CASE("ShapeMeshes baut eine Kachelebene als ein Mesh", "[shapes][meshbuilde
     CHECK(vertices[0].getUv().y == Catch::Approx(0.5f));
     CHECK(vertices[3].getUv().y == Catch::Approx(0.0f));
 
+    // Standard-Tint ist weiss; ein gesetzter Tint landet als Vertex-Farbe im Mesh.
+    CHECK(vertices[0].getColor() == WHITE.toVec4());
+    std::vector<ShapeTile> tinted = tiles;
+    tinted[0].tint = RED;
+    const Mesh colored = BuildTilemapMesh(std::span<const ShapeTile>(tinted));
+    REQUIRE(colored.getVertices().size() == 16u);
+    CHECK(colored.getVertices()[0].getColor() == RED.toVec4());
+    CHECK(colored.getVertices()[4].getColor() == WHITE.toVec4());
+
     // Kacheln ohne Flaeche entfallen.
     std::vector<ShapeTile> withGap = tiles;
     withGap[2].destination.width = 0.0f;
@@ -374,6 +383,58 @@ TEST_CASE("ShapeMeshes baut eine Kachelebene als ein Mesh", "[shapes][meshbuilde
     CHECK(BuildTilemapMesh({}).getVertices().empty());
     CHECK(MakeShapeTiles(vec2(0.0f), vec2(1.0f, 1.0f), 0, 4, sources, vec2(64.0f, 64.0f)).empty());
     CHECK(MakeShapeTiles(vec2(0.0f), vec2(1.0f, 1.0f), 2, 2, sources, vec2(0.0f, 0.0f)).empty());
+}
+
+TEST_CASE("ShapeMeshes baut ein Farb-Raster mit Vertex-Farben", "[shapes][meshbuilder][raster]") {
+    // 4x2-Pixel: Zeile 0 zwei rote Pixel, Zeile 1 ein blaues, zwei gruene und ein
+    // blaues Pixel. Laeufe gleicher Farbe werden zusammengefasst, transparente
+    // Pixel entfallen.
+    const std::vector<Color> pixels{
+        RED, RED, BLANK, BLANK,
+        BLUE, GREEN, GREEN, BLUE,
+    };
+
+    const Mesh mesh = BuildRasterMesh(std::span<const Color>(pixels), 4, 2, vec2(10.0f, 20.0f),
+                                      2.0f);
+    CHECK(mesh.getName() == "raster");
+    CHECK(mesh.getVertices().size() == 16u);  // vier Laeufe
+    CHECK(mesh.getIndices().size() == 24u);
+    CHECK(IndicesInBounds(mesh));
+    // Zwei rote Zellen, eine blaue, zwei gruene, eine blaue bei 2x2 Einheiten.
+    CHECK(MeshArea(mesh) == Catch::Approx(24.0f));
+
+    const auto& vertices = mesh.getVertices();
+    CHECK(vertices[0].getColor() == RED.toVec4());
+    CHECK(vertices[4].getColor() == BLUE.toVec4());
+    CHECK(vertices[8].getColor() == GREEN.toVec4());
+    CHECK(vertices[12].getColor() == BLUE.toVec4());
+
+    // Ueber die Form-Beschreibung: gleiche Pixel, gleiches Mesh; andere Pixel
+    // ergeben eine andere Beschreibung.
+    ShapeDescription description;
+    description.kind = ShapeKind3d::Raster;
+    description.rasterWidth = 4;
+    description.rasterHeight = 2;
+    description.rasterOrigin = vec2(10.0f, 20.0f);
+    description.rasterCellSize = 2.0f;
+    description.pixels = pixels;
+
+    const Mesh built = BuildShapeMesh3d(description);
+    CHECK(built.getName() == "raster");
+    CHECK(built.getVertices().size() == 16u);
+
+    ShapeDescription other = description;
+    other.pixels[1] = BLUE;
+    CHECK_FALSE(description == other);
+
+    // Entartete Angaben ergeben ein leeres Mesh.
+    CHECK(BuildRasterMesh({}, 4, 2, vec2(0.0f), 1.0f).getVertices().empty());
+    CHECK(BuildRasterMesh(std::span<const Color>(pixels), 4, 2, vec2(0.0f), 0.0f)
+              .getVertices()
+              .empty());
+    CHECK(BuildRasterMesh(std::span<const Color>(pixels), 8, 8, vec2(0.0f), 1.0f)
+              .getVertices()
+              .empty());
 }
 
 TEST_CASE("ShapeMeshes bauen Linienzüge als Linienlisten", "[shapes][meshbuilder][segments]") {

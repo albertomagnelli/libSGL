@@ -10,8 +10,11 @@
 #include <array>
 #include <vector>
 
+#include <sgl/LineStyle.hpp>
 #include <sgl/Render2d.hpp>
 #include <sgl/StaticBatch2d.hpp>
+
+#include "gl/StrokeTessellate.hpp"
 
 using namespace sgl;
 
@@ -287,4 +290,42 @@ TEST_CASE("StaticBatch2d baut Linien mit Stil", "[lines][style][staticbatch]") {
     CHECK(batch.isDirty());
     batch.build();
     CHECK(batch.commandCount() == commands + 1u);
+}
+
+TEST_CASE("Linien-Tessellation liefert Kantenkoordinaten fuer AA", "[lines][style][aa]") {
+    LineStyle style = ThickStyle(8.0f);
+    CHECK(style.antialias);
+
+    const std::array<vec2, 2> points{vec2(0.0f, 0.0f), vec2(100.0f, 0.0f)};
+    detail::StrokeGeometry geometry;
+    detail::TessellateStroke(std::span<const vec2>(points), false, style, geometry);
+
+    REQUIRE_FALSE(geometry.positions.empty());
+    REQUIRE(geometry.local.size() == geometry.positions.size());
+
+    bool hasOuter = false;
+    bool hasInner = false;
+    for (const vec2& local : geometry.local) {
+        if (local.x >= 0.999f) hasOuter = true;
+        if (local.x <= -0.999f) hasInner = true;
+
+        // Die Querkoordinate bleibt im normierten Bereich.
+        CHECK(local.x >= -1.0f);
+        CHECK(local.x <= 1.0f);
+    }
+
+    // Aussenseite und Innenseite sind markiert.
+    CHECK(hasOuter);
+    CHECK(hasInner);
+
+    // antialias = false aendert die Geometrie nicht, nur der Renderer waehlt den
+    // harten Pfad (mode 0 statt 5).
+    LineStyle hard = style;
+    hard.antialias = false;
+    CHECK_FALSE(hard == style);
+
+    detail::StrokeGeometry hardGeometry;
+    detail::TessellateStroke(std::span<const vec2>(points), false, hard, hardGeometry);
+    CHECK(hardGeometry.positions.size() == geometry.positions.size());
+    CHECK(hardGeometry.indices.size() == geometry.indices.size());
 }

@@ -66,12 +66,16 @@ std::vector<vec2> BuildPath(const std::span<const vec2> points, const bool close
     return path;
 }
 
-void AppendTriangle(StrokeGeometry& out, const vec2 a, const vec2 b, const vec2 c) {
+void AppendTriangle(StrokeGeometry& out, const vec2 a, const vec2 la, const vec2 b,
+                    const vec2 lb, const vec2 c, const vec2 lc) {
     const u32 base = static_cast<u32>(out.positions.size());
 
     out.positions.push_back(a);
     out.positions.push_back(b);
     out.positions.push_back(c);
+    out.local.push_back(la);
+    out.local.push_back(lb);
+    out.local.push_back(lc);
 
     out.indices.push_back(base);
     out.indices.push_back(base + 1u);
@@ -80,22 +84,27 @@ void AppendTriangle(StrokeGeometry& out, const vec2 a, const vec2 b, const vec2 
 
 // Kreisbogen von der Seitennormalen fromNormal um sweep Radiant um arcCenter.
 // Die Dreiecke blaettern vom fanCenter weg; das Vorzeichen von sweep kehrt ihre
-// Orientierung um, damit sie zu den Segmentdreiecken passen.
-void AppendArc(StrokeGeometry& out, const vec2 fanCenter, const vec2 arcCenter,
-               const vec2 fromNormal, const f32 sweep, const f32 radius) {
+// Orientierung um, damit sie zu den Segmentdreiecken passen. arcLocal gilt fuer
+// alle Punkte auf dem Bogen (Aussenkante), fanLocal fuer den Faechermittelpunkt.
+void AppendArc(StrokeGeometry& out, const vec2 fanCenter, const vec2 fanLocal,
+               const vec2 arcCenter, const vec2 fromNormal, const f32 sweep,
+               const f32 radius, const vec2 arcLocal) {
     const i32 steps = RoundArcSegments(sweep);
     const f32 fromAngle = std::atan2(fromNormal.y, fromNormal.x);
 
     const u32 fan = static_cast<u32>(out.positions.size());
     out.positions.push_back(fanCenter);
+    out.local.push_back(fanLocal);
 
     u32 previous = static_cast<u32>(out.positions.size());
     out.positions.push_back(arcCenter + (fromNormal * radius));
+    out.local.push_back(arcLocal);
 
     for (i32 step = 1; step <= steps; ++step) {
         const f32 angle = fromAngle + (sweep * (static_cast<f32>(step) / static_cast<f32>(steps)));
         const u32 current = static_cast<u32>(out.positions.size());
         out.positions.push_back(arcCenter + (vec2(std::cos(angle), std::sin(angle)) * radius));
+        out.local.push_back(arcLocal);
 
         if (sweep >= 0.0f) {
             out.indices.push_back(fan);
@@ -199,6 +208,9 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
     }
 
     // Segmente: ein Dreiecksstreifen, dessen gemeinsame Kanten die Joinkanten sind.
+    // local.x traegt die Querkoordinate (Aussenkante +1, Innenkante -1); der
+    // Fragment-Shader glaettet daraus die Laengskanten. Butt-/Square-Stirnkanten
+    // bleiben MSAA ueberlassen, round Caps glaettet der Bogen selbst.
     for (std::size_t i = 0; i < segmentCount; ++i) {
         const StrokePoint& from = stroke[i];
         const StrokePoint& to   = stroke[(i + 1) % count];
@@ -209,6 +221,11 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
         out.positions.push_back(from.inner);
         out.positions.push_back(to.inner);
         out.positions.push_back(to.outerIn);
+
+        out.local.emplace_back(1.0f, 0.0f);
+        out.local.emplace_back(-1.0f, 0.0f);
+        out.local.emplace_back(-1.0f, 0.0f);
+        out.local.emplace_back(1.0f, 0.0f);
 
         out.indices.push_back(base + 0u);
         out.indices.push_back(base + 1u);
@@ -234,25 +251,30 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
 
         if (style.join == LineJoin::Round) {
             const vec2 outerNormal = (stroke[i].outerIn - path[i]) / half;
-            AppendArc(out, stroke[i].inner, path[i], outerNormal, side * turn, half);
+            AppendArc(out, stroke[i].inner, vec2(-1.0f, 0.0f), path[i], outerNormal,
+                      side * turn, half, vec2(1.0f, 0.0f));
         } else if (side >= 0.0f) {
-            AppendTriangle(out, stroke[i].outerIn, stroke[i].outerOut, stroke[i].inner);
+            AppendTriangle(out, stroke[i].outerIn, vec2(1.0f, 0.0f), stroke[i].outerOut,
+                           vec2(1.0f, 0.0f), stroke[i].inner, vec2(-1.0f, 0.0f));
         } else {
-            AppendTriangle(out, stroke[i].outerIn, stroke[i].inner, stroke[i].outerOut);
+            AppendTriangle(out, stroke[i].outerIn, vec2(1.0f, 0.0f), stroke[i].inner,
+                           vec2(-1.0f, 0.0f), stroke[i].outerOut, vec2(1.0f, 0.0f));
         }
     }
 
     // Caps: Halbkreis um den Endpunkt, von der Aussenseite durch die Rueckseite
-    // zur Innenseite.
+    // zur Innenseite. Der Faechermittelpunkt liegt auf der Mittellinie (local 0),
+    // der Bogen auf der Aussenkante (local 1).
     if (!closed) {
         if (stroke.front().roundCap) {
-            AppendArc(out, path[0], path[0], LineNormal(LineDirection(path[0], path[1])), kPi,
-                      half);
+            AppendArc(out, path[0], vec2(0.0f, 0.0f), path[0],
+                      LineNormal(LineDirection(path[0], path[1])), kPi, half,
+                      vec2(1.0f, 0.0f));
         }
         if (stroke.back().roundCap) {
-            AppendArc(out, path[count - 1], path[count - 1],
+            AppendArc(out, path[count - 1], vec2(0.0f, 0.0f), path[count - 1],
                       LineNormal(LineDirection(path[count - 2], path[count - 1])) * -1.0f, kPi,
-                      half);
+                      half, vec2(1.0f, 0.0f));
         }
     }
 }

@@ -1,6 +1,10 @@
 #include <sgl/StaticBatch2d.hpp>
 
+#include <memory>
 #include <utility>
+
+#include <sgl/ShapeMeshes.hpp>
+#include <sgl/Texture.hpp>
 
 namespace sgl {
 
@@ -136,15 +140,43 @@ void StaticBatch2d::addTile(const Texture2d& texture, const Rectangle destinatio
 void StaticBatch2d::addTilemap(const Texture2d& texture, const vec2 origin, const vec2 tileSize,
                                const i32 columns, const i32 rows, std::span<const Tile> tiles) {
     if (columns <= 0 || rows <= 0) return;
+    if (tileSize.x <= 0.0f || tileSize.y <= 0.0f) return;
+
+    std::vector<ShapeTile> shapeTiles;
+    shapeTiles.reserve(tiles.size());
+
+    for (i32 row = 0; row < rows; ++row) {
+        for (i32 column = 0; column < columns; ++column) {
+            const std::size_t index =
+                static_cast<std::size_t>(row) * static_cast<std::size_t>(columns) +
+                static_cast<std::size_t>(column);
+            if (index >= tiles.size()) break;
+
+            const Tile& tile = tiles[index];
+            if (tile.source.width <= 0.0f || tile.source.height <= 0.0f) continue;
+
+            ShapeTile shapeTile;
+            shapeTile.destination = Rectangle{origin.x + static_cast<f32>(column) * tileSize.x,
+                                              origin.y + static_cast<f32>(row) * tileSize.y,
+                                              tileSize.x, tileSize.y};
+            const f32 textureWidth = static_cast<f32>(texture.getWidth());
+            const f32 textureHeight = static_cast<f32>(texture.getHeight());
+            if (textureWidth > 0.0f && textureHeight > 0.0f) {
+                shapeTile.uvMin = vec2(tile.source.x / textureWidth, tile.source.y / textureHeight);
+                shapeTile.uvMax = vec2((tile.source.x + tile.source.width) / textureWidth,
+                                       (tile.source.y + tile.source.height) / textureHeight);
+            }
+            shapeTile.tint = tile.tint;
+            shapeTiles.push_back(shapeTile);
+        }
+    }
+
+    if (shapeTiles.empty()) return;
 
     Command command;
-    command.type     = Command::Type::Tilemap;
-    command.texture  = &texture;
-    command.origin   = origin;
-    command.tileSize = tileSize;
-    command.columns  = columns;
-    command.rows     = rows;
-    command.tiles.assign(tiles.begin(), tiles.end());
+    command.type        = Command::Type::Tilemap;
+    command.texture     = &texture;
+    command.meshStorage = std::make_shared<Mesh>(BuildTilemapMesh(shapeTiles));
     m_commands.push_back(std::move(command));
     m_dirty = true;
 }
@@ -156,13 +188,26 @@ void StaticBatch2d::addRaster(std::span<const Color> pixels, const i32 width, co
     const std::size_t needed = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     if (pixels.size() < needed) return;
 
+    const f32 size = cellSize > 0.0f ? cellSize : 1.0f;
+    auto mesh = std::make_shared<Mesh>(
+        BuildRasterMesh(pixels.first(needed), width, height, origin, size));
+    if (mesh->getIndices().empty()) return;
+
     Command command;
-    command.type     = Command::Type::Raster;
-    command.origin   = origin;
-    command.cellSize = cellSize > 0.0f ? cellSize : 1.0f;
-    command.columns  = width;
-    command.rows     = height;
-    command.pixels.assign(pixels.begin(), pixels.begin() + needed);
+    command.type        = Command::Type::Raster;
+    command.meshStorage = std::move(mesh);
+    m_commands.push_back(std::move(command));
+    m_dirty = true;
+}
+
+void StaticBatch2d::addMesh(const Mesh& mesh, const Texture2d& texture, const Color tint,
+                            const mat3& transform) {
+    Command command;
+    command.type      = Command::Type::Mesh;
+    command.texture   = &texture;
+    command.mesh      = &mesh;
+    command.color     = tint;
+    command.transform = transform;
     m_commands.push_back(std::move(command));
     m_dirty = true;
 }
@@ -196,60 +241,19 @@ void StaticBatch2d::replay() {
             case Command::Type::PolygonOutline:
                 DrawPolygonLines(command.points, command.color, command.style);
                 break;
+            case Command::Type::Mesh:
+                DrawMesh2d(*command.mesh, *command.texture, command.transform, command.color);
+                break;
             case Command::Type::Tile:
                 DrawTexture(*command.texture, command.source, command.rectangle, vec2(0.0f), 0.0f,
                             command.color);
                 break;
-            case Command::Type::Tilemap: {
-                for (i32 row = 0; row < command.rows; ++row) {
-                    for (i32 column = 0; column < command.columns; ++column) {
-                        const std::size_t index = static_cast<std::size_t>(row) * command.columns +
-                                                  static_cast<std::size_t>(column);
-                        if (index >= command.tiles.size()) break;
-
-                        const Tile& tile = command.tiles[index];
-                        if (tile.source.width <= 0.0f || tile.source.height <= 0.0f) continue;
-
-                        const Rectangle destination{
-                            command.origin.x + static_cast<f32>(column) * command.tileSize.x,
-                            command.origin.y + static_cast<f32>(row) * command.tileSize.y,
-                            command.tileSize.x, command.tileSize.y};
-                        DrawTexture(*command.texture, tile.source, destination, vec2(0.0f), 0.0f,
-                                    tile.tint);
-                    }
-                }
+            case Command::Type::Tilemap:
+                DrawMesh2d(*command.meshStorage, *command.texture, mat3(1.0f), WHITE);
                 break;
-            }
-            case Command::Type::Raster: {
-                // Identische Farben einer Zeile werden zu einem Rechteck zusammengefasst.
-                for (i32 row = 0; row < command.rows; ++row) {
-                    i32 runStart = -1;
-                    Color runColor{};
-
-                    for (i32 column = 0; column <= command.columns; ++column) {
-                        const bool end = column == command.columns;
-                        const Color color = end
-                            ? Color{}
-                            : command.pixels[static_cast<std::size_t>(row) * command.columns +
-                                             static_cast<std::size_t>(column)];
-                        const bool draw = !end && color.a != 0;
-
-                        if (draw && runStart >= 0 && color == runColor) continue;
-
-                        if (runStart >= 0) {
-                            DrawRectangle(Rectangle{
-                                command.origin.x + static_cast<f32>(runStart) * command.cellSize,
-                                command.origin.y + static_cast<f32>(row) * command.cellSize,
-                                static_cast<f32>(column - runStart) * command.cellSize,
-                                command.cellSize}, runColor);
-                        }
-
-                        runStart = draw ? column : -1;
-                        runColor = color;
-                    }
-                }
+            case Command::Type::Raster:
+                DrawMesh2d(*command.meshStorage, mat3(1.0f), WHITE);
                 break;
-            }
         }
     }
 

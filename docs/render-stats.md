@@ -18,6 +18,8 @@ const sgl::Render2dStats& stats = sgl::GetLastRender2dStats();
 | `stateChanges` | GL-State-Änderungen des Passes |
 | `vertices` / `indices` / `triangles` | eingereichte Geometrie |
 | `gpuTimeMs` | letzte GPU-Zeit (1–3 Frames verzögert) |
+| `shapeCommands` / `lineCommands` / `texturedCommands` / `textCommands` | Kommandos nach Zeichenpfad |
+| `shapeBatches` / `lineBatches` / `texturedBatches` / `textBatches` | tatsächliche Draw-Batches nach Zeichenpfad |
 
 ## Render3dStats
 

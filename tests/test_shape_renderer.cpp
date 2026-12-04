@@ -1072,6 +1072,89 @@ TEST_CASE("RenderSystem zeichnet eine Kachelebene als ein persistentes Mesh",
     Terminate();
 }
 
+TEST_CASE("RenderSystem zeichnet ein Farb-Raster als persistentes Mesh",
+          "[engine][rendersystem][raster]") {
+    WindowHints hints;
+    hints.width = 128;
+    hints.height = 128;
+    hints.title = "sgl raster test";
+    hints.visible = false;
+    hints.samples = 0;
+    hints.contextVersionMajor = 4;
+    hints.contextVersionMinor = 6;
+    hints.contextProfile = ContextProfile::Core;
+
+    auto created = CreateMainWindow(hints);
+    if (!created) {
+        SKIP("Kein OpenGL-Kontext verfuegbar: " << created.error().message);
+    }
+
+    Window* window = *created;
+    REQUIRE(window != nullptr);
+
+    scene::Scene scene("Raster");
+    engine::FrameGraph graph;
+    engine::RenderSystem renderSystem;
+
+    const std::vector<Color> pixels{
+        RED, RED, BLANK,
+        BLUE, GREEN, GREEN,
+    };
+
+    auto first = scene.createEntity("Raster A");
+    first.set<scene::Transform>(MakeTransform({-1.0f, 0.0f, 0.0f}));
+    first.set<engine::ShapeRenderer>(engine::ShapeRenderer::raster(
+        std::span<const Color>(pixels), 3, 2, vec2(0.0f), 1.0f));
+    first.add<engine::StaticRender>();
+
+    auto second = scene.createEntity("Raster B");
+    second.set<scene::Transform>(MakeTransform({1.0f, 0.0f, 0.0f}));
+    second.set<engine::ShapeRenderer>(engine::ShapeRenderer::raster(
+        std::span<const Color>(pixels), 3, 2, vec2(0.0f), 1.0f));
+    second.add<engine::StaticRender>();
+
+    const Render3dSettings settings = MakeShapeSettings();
+    graph.beginFrame(settings);
+    renderSystem.onRender(scene, graph);
+    graph.endFrame();
+
+    const Render3dStats firstFrame = GetLastRender3dStats();
+
+    // Ein Raster, zwei Instanzen: ein Mesh im Pool, eine Draw-Gruppe.
+    CHECK(firstFrame.instances == 2u);
+    CHECK(firstFrame.geometryPoolMeshes == 1u);
+    CHECK(renderSystem.extractSystem().staticEntityCount() == 2u);
+    CHECK(renderSystem.extractSystem().groupCount() == 1u);
+    CHECK(renderSystem.extractSystem().shapeMeshCacheSize() == 1u);
+
+    const auto& groups = renderSystem.extractSystem().drawGroups();
+    REQUIRE(groups.size() == 1u);
+    CHECK(groups[0].kind == RenderContentKind::Shape);
+    CHECK(groups[0].instanceCount == 2u);
+
+    const std::vector<DrawRangeInfo3d> ranges = GetRender3dDrawRanges();
+    REQUIRE(ranges.size() == 1u);
+    CHECK(ranges[0].contentKind == RenderContentKind::Shape);
+    CHECK(ranges[0].instanceCount == 2u);
+    // Zeile 0: ein roter Lauf; Zeile 1: blau und gruen-gruen, also drei Laeufe mit
+    // je vier Vertex- und sechs Index-Elementen.
+    CHECK(ranges[0].indexCount == 18u);
+
+    // Unveraenderte Frames laden weder das Mesh noch die Instanzen neu.
+    graph.beginFrame(settings);
+    renderSystem.onRender(scene, graph);
+    graph.endFrame();
+
+    const Render3dStats stable = GetLastRender3dStats();
+    CHECK(stable.geometryPoolMeshes == 1u);
+    CHECK(stable.geometryPoolAppends == firstFrame.geometryPoolAppends);
+    CHECK(stable.geometryPoolUpdates == firstFrame.geometryPoolUpdates);
+    CHECK(stable.geometryPoolRebuilds == firstFrame.geometryPoolRebuilds);
+
+    DestroyMainWindow();
+    Terminate();
+}
+
 TEST_CASE("Duenne Linien laufen im 3D-Pfad als Linienlisten",
           "[engine][rendersystem][lines][thin]") {
     WindowHints hints;

@@ -2454,7 +2454,7 @@ Begründung:
 
 ---
 
-## 6. Offene Aufgaben
+## 6. Status und umgesetzte Aufgaben
 
 ### Erledigt in dieser Runde
 
@@ -2559,6 +2559,20 @@ Begründung:
 - Compaction-Bilanz pro Puffer in Bytes mit 16-KiB-Untergrenze (2.55).
 - Draw-Modus und Schattenentscheidung in der Diagnose: `RenderDrawMode3d`,
   `DrawRangeInfo3d::drawMode` und `DrawRangeInfo3d::castsShadow` (2.56).
+- MSAA-unabhaengiges Linien-AA im 2D-Renderer: `LineStyle::antialias`,
+  `StrokeGeometry::local` und der Fragment-Shader-Modus 5
+  (`[lines][style][aa]`).
+- Farb-Raster als persistentes Mesh mit Vertex-Farben: `ShapeKind3d::Raster`,
+  `BuildRasterMesh`, `ShapeRenderer::raster` (`[shapes][meshbuilder][raster]`,
+  `[engine][rendersystem][raster]`).
+- 2D-Batches teilen die Mesh-Builder des 3D-Pfads: `DrawMesh2d`,
+  `StaticBatch2d::addMesh`, `addTilemap`/`addRaster` ueber
+  `BuildTilemapMesh`/`BuildRasterMesh` (`[render2d][staticbatch][mesh]`).
+- 2D-Kommandos sind nach Zeichenpfad klassifiziert und werden entsprechend
+  gruppiert/gezaehlt (`Render2dCommandKind`, `Batch2d::getCommandKind()`,
+  `[render2d][batches]`).
+- Single-Window-Smoke-Test: InputState -> Gameplay -> 2D/3D -> HUD
+  (`[window][smoke]`).
 
 ### Prioritaet 1: GPU-Cache expliziter machen
 
@@ -2618,14 +2632,15 @@ Begründung:
   Gruppennummern. Was die Hinweise stabil halten, ist die Draw-Reihenfolge: die
   Bereiche in `GetRender3dDrawRanges()` bleiben denselben Gruppen zugeordnet, auch
   wenn die Szene wechselt.
-- Offen: die Hinweise sind eine Reihenfolge, keine Kommandouebernahme. Eine
-  direkte Uebernahme der Engine-Kommandos in den Frame (ohne erneute
-  Gruppenbildung im Renderer) ist weiterhin moeglich, bringt aber nichts Neues,
-  solange Hinweis und Gruppe deckungsgleich sind.
+- Die direkte Kommandouebernahme der Engine in den Frame ist bewusst nicht
+  umgesetzt: die Hinweise sind deckungsgleich mit den Renderer-Gruppen, ein
+  zweiter Kommandopfad braechte keinen Mehrwert.
 
 ### Prioritaet 3: 2D-/Primitive-Batch-Ausbau
 
-- Shape-/Line-/Textured-/Text-Batches klarer trennen.
+- Shape-/Line-/Textured-/Text-Batches sind im Renderer explizit getrennt:
+  `Render2dCommandKind`, `Batch2d::getCommandKind()`, Gruppierung nach Art und
+  per-Kind-Zaehler in `Render2dStats`.
 - Statische 2D-Builder sind mit `StaticBatch2d` begonnen (`addTile`, `addTilemap`,
   `addRaster`).
 - Statische Formen sind zusaetzlich als 3D-Meshes verfuegbar (`ShapeMeshes`,
@@ -2639,8 +2654,13 @@ Begründung:
 - Umgesetzt: ein Kachelplan ist ein persistentes Mesh pro Ebene
   (`ShapeKind3d::Tilemap`, `BuildTilemapMesh`, `MakeShapeTiles`,
   `engine::ShapeRenderer::tilemap`) mit `RenderContentKind::Textured` (2.52).
-- Farb-Raster bleiben im 2D-Batch: sie brauchen Vertex-Farben, die das
-  Mesh-Layout nicht hat.
+- Umgesetzt: Farb-Raster sind ein persistentes Mesh mit Vertex-Farben
+  (`ShapeKind3d::Raster`, `BuildRasterMesh`, `ShapeRenderer::raster`). Der
+  2D-Batch nutzt denselben Builder (`StaticBatch2d::addRaster`).
+- Umgesetzt: gebackene Meshes koennen direkt in einen 2D-Batch
+  (`DrawMesh2d`, `StaticBatch2d::addMesh`) und `addTilemap`/`addRaster` bauen
+  ueber `BuildTilemapMesh`/`BuildRasterMesh`. Damit teilen 2D- und 3D-Pfad
+  dieselbe Mesh-Beschreibung.
 - PrimitiveCache3d ist getestet; die Batch-Trennung von Primitiven, Formen und
   Meshes laeuft ueber die Draw-Gruppen und ist getestet (2.45). Eine eigene
   `PrimitiveBatch3d`-Klasse ist nicht noetig.
@@ -2677,16 +2697,19 @@ Begründung:
 
 Der Pool ist zeitgesteuert verdichtbar, Assets und 3D-Text laufen persistent
 einschliesslich gebackener Schriftdateien, jede Draw-Gruppe traegt Inhaltart,
-Draw-Modus und Schattenentscheidung, Kachelebenen sind ein Mesh und duenne
-Linien sind echte Linien (2.47 bis 2.56). Die offenen Punkte des Plans sind
-damit abgearbeitet; uebrig bleiben optionale Verfeinerungen:
+Draw-Modus und Schattenentscheidung, Kachelebenen sind ein Mesh, Farb-Raster sind
+ein Mesh mit Vertex-Farben, dicke 2D-Linien sind MSAA-unabhaengig geglaettet und
+duenne Linien sind echte Linien (2.47 bis 2.56). Die offenen Punkte des Plans
+sind damit abgearbeitet; uebrig bleiben bewusste Nicht-Aufgaben:
 
-1. `StaticBatch2d::addTilemap` bleibt der Kommando-Pfad fuer 2D-Ebenen; der
-   persistente Pfad ist die ECS-Komponente `ShapeRenderer::tilemap`. Eine
-   2D-Batch-Variante, die dasselbe Mesh nutzt, ist nicht umgesetzt.
-2. Farb-Raster (`StaticBatch2d::addRaster`) bleiben 2D-Kommandos: ein
-   persistentes Pendant braeuchte Vertex-Farben im Mesh-Layout.
-3. Distanz-Shader oder MSAA-unabhaengige Kantenglaettung fuer Linien ist
-   weiterhin nicht vorgesehen.
+1. `StaticBatch2d::addTilemap` und `addRaster` bauen dieselben Meshes wie der
+   3D-Pfad (`BuildTilemapMesh`, `BuildRasterMesh`); zusaetzlich nimmt
+   `StaticBatch2d::addMesh` beliebige gebackene Meshes auf.
+2. Farb-Raster laufen ueber `ShapeKind3d::Raster`/`BuildRasterMesh` mit
+   Vertex-Farben; der 2D-Batch nutzt denselben Builder.
+3. Dicke 2D-Linien glaettet der Fragment-Shader ueber `LineStyle::antialias`;
+   duenne Linien und statische 3D-Linienmeshes bleiben bei MSAA.
 4. Eine eigene `PrimitiveBatch3d`-Klasse ist nicht noetig; die Draw-Gruppen
    trennen Primitive, Form, Mesh-Asset, Text, Textur und Linie bereits.
+5. Die direkte Kommandouebernahme der Engine in den Frame ist bewusst nicht
+   umgesetzt, weil Hinweis und Renderer-Gruppe deckungsgleich sind.

@@ -22,6 +22,8 @@
 #include <sgl/GLState.hpp>
 #include <sgl/GpuTimer.hpp>
 #include <sgl/Log.hpp>
+#include <sgl/MeshVertex.hpp>
+#include <sgl/Model.hpp>
 #include <sgl/Shader.hpp>
 #include <sgl/Sprite.hpp>
 #include <sgl/Texture.hpp>
@@ -62,12 +64,23 @@ struct Batch2dAccess {
     static void AddCommand(Batch2d& batch, const bool lines, const u32 firstVertex,
                            const u32 vertexCount, const u32 firstIndex, const u32 indexCount,
                            const Font* font = nullptr,
-                           const Texture2d* texture = nullptr) {
+                           const Texture2d* texture = nullptr,
+                           const bool linePath = false) {
         if (indexCount == 0) return;
 
+        const Render2dCommandKind kind =
+            (font != nullptr)      ? Render2dCommandKind::Text
+            : (texture != nullptr) ? Render2dCommandKind::Textured
+            : (lines || linePath)  ? Render2dCommandKind::Line
+                                   : Render2dCommandKind::Shape;
+
         batch.m_commands.push_back(Batch2d::Command{firstVertex, vertexCount, firstIndex,
-                                                    indexCount, lines, font, texture});
+                                                    indexCount, lines, font, texture, kind});
         ++batch.m_revision;
+    }
+
+    static Render2dCommandKind CommandKind(const Batch2d& batch, const std::size_t command) {
+        return batch.m_commands[command].kind;
     }
 
     static void SetDepth(Batch2d& batch, const std::size_t vertex, const f32 depth) {
@@ -203,9 +216,9 @@ void AddIndex(const u32 index) { detail::Batch2dAccess::AddIndex(ActiveBatch(), 
 
 void AddCommand(const bool lines, const u32 firstVertex, const u32 vertexCount,
                 const u32 firstIndex, const u32 indexCount, const Font* font = nullptr,
-                const Texture2d* texture = nullptr) {
+                const Texture2d* texture = nullptr, const bool linePath = false) {
     detail::Batch2dAccess::AddCommand(ActiveBatch(), lines, firstVertex, vertexCount, firstIndex,
-                                      indexCount, font, texture);
+                                      indexCount, font, texture, linePath);
 }
 
 void WarnNoCollection() {
@@ -316,6 +329,19 @@ uniform sampler2D uTexture;
 out vec4 fragColor;
 
 void main() {
+    if (vMode > 4.5) {
+        // Dicke 2D-Linie: local.x ist die Querkoordinate (-1 Innenkante, +1
+        // Aussenkante). Die Ableitung liefert eine bildschirmabhaengige
+        // Weichzeichnung der Laengskanten, ohne MSAA.
+        const float edge = abs(vLocal.x);
+        const float feather = max(fwidth(edge) * 0.5, 0.001);
+        const float alpha = 1.0 - smoothstep(1.0 - feather, 1.0, edge);
+        if (alpha <= 0.0) discard;
+
+        fragColor = vec4(vColor.rgb, vColor.a * alpha);
+        return;
+    }
+
     if (vMode > 3.5) {
         const vec4 texel = texture(uTexture, vUv);
         if (texel.a <= 0.0) discard;
@@ -624,8 +650,9 @@ void AddThickStroke(const std::span<const vec2> points, const bool closed, const
     g_strokeGeometry.clear();
     detail::TessellateStroke(points, closed, style, g_strokeGeometry);
 
-    for (const vec2& position : g_strokeGeometry.positions) {
-        AddVertex(position, vec2(0.0f), color, 0.0f);
+    const f32 mode = style.antialias ? 5.0f : 0.0f;
+    for (std::size_t i = 0; i < g_strokeGeometry.positions.size(); ++i) {
+        AddVertex(g_strokeGeometry.positions[i], g_strokeGeometry.local[i], color, mode);
     }
     for (const u32 index : g_strokeGeometry.indices) {
         AddIndex(baseVertex + index);
@@ -634,7 +661,7 @@ void AddThickStroke(const std::span<const vec2> points, const bool closed, const
     if (VertexCount() == baseVertex) return;
 
     AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
-               static_cast<u32>(IndexCount()) - baseIndex);
+               static_cast<u32>(IndexCount()) - baseIndex, nullptr, nullptr, true);
 }
 
 void AddLineLoop(const std::span<const vec2> points, const bool closed, const LineStyle& style,
@@ -1003,6 +1030,34 @@ void AddSprite(const Sprite& sprite, const vec2 position, const f32 rotationDegr
                   sprite.isFlippedY());
 }
 
+// Ein CPU-Mesh als 2D-Geometrie. UVs und Vertex-Farben bleiben erhalten, tint
+// wirkt multiplikativ. Ohne Textur zeichnet mode 0 die Vertex-Farben.
+void AddMesh2d(const Mesh& mesh, const Texture2d* texture, const mat3& transform,
+               const Color tint) {
+    const auto& vertices = mesh.getVertices();
+    const auto& indices = mesh.getIndices();
+    if (vertices.empty() || indices.empty()) return;
+
+    const u32 baseVertex = static_cast<u32>(VertexCount());
+    const u32 baseIndex  = static_cast<u32>(IndexCount());
+    const f32 mode = texture != nullptr ? 4.0f : 0.0f;
+
+    for (const MeshVertex& vertex : vertices) {
+        const vec3& position = vertex.getPosition();
+        const vec3 transformed = transform * vec3(position.x, position.y, 1.0f);
+        const Color color = Color::FromVec4(tint.toVec4() * vertex.getColor());
+        AddVertex(vec2(transformed.x, transformed.y), vec2(0.0f), color, mode,
+                  vertex.getUv());
+    }
+
+    for (const u32 index : indices) {
+        AddIndex(baseVertex + index);
+    }
+
+    AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
+               static_cast<u32>(IndexCount()) - baseIndex, nullptr, texture);
+}
+
 void AddText(const Font& font, const std::string_view text, const vec2 position,
              const f32 pixelSize, const Color color) {
     if (!font.isValid() || (pixelSize <= 0.0f)) return;
@@ -1103,6 +1158,14 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     stats.vertices = static_cast<u64>(detail::Batch2dAccess::VertexCount(batch));
     stats.indices = static_cast<u64>(detail::Batch2dAccess::IndexCount(batch));
     for (std::size_t i = 0; i < commandCount; ++i) {
+        const Render2dCommandKind kind = detail::Batch2dAccess::CommandKind(batch, i);
+        switch (kind) {
+            case Render2dCommandKind::Shape:    ++stats.shapeCommands; break;
+            case Render2dCommandKind::Line:     ++stats.lineCommands; break;
+            case Render2dCommandKind::Textured: ++stats.texturedCommands; break;
+            case Render2dCommandKind::Text:     ++stats.textCommands; break;
+        }
+
         if (!detail::Batch2dAccess::CommandLines(batch, i)) {
             stats.triangles +=
                 static_cast<u64>(detail::Batch2dAccess::CommandIndexCount(batch, i)) / 3u;
@@ -1245,6 +1308,7 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     const Font*               groupFont = nullptr;
     const Texture2d*          groupTexture = nullptr;
     GLenum                    groupPrimitive = 0;
+    Render2dCommandKind       groupKind = Render2dCommandKind::Shape;
     std::vector<GLsizei>      groupCounts;
     std::vector<const void*> groupOffsets;
     groupCounts.reserve(commandCount);
@@ -1281,6 +1345,12 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
             if (groupPrimitive == GL_LINES && glLineWidth != nullptr) glLineWidth(1.0f);
             draw(groupPrimitive, groupCounts, groupOffsets);
             ++stats.batches;
+            switch (groupKind) {
+                case Render2dCommandKind::Shape:    ++stats.shapeBatches; break;
+                case Render2dCommandKind::Line:     ++stats.lineBatches; break;
+                case Render2dCommandKind::Textured: ++stats.texturedBatches; break;
+                case Render2dCommandKind::Text:     ++stats.textBatches; break;
+            }
             stats.drawCalls += glMultiDrawElements != nullptr
                                    ? 1u
                                    : static_cast<u32>(groupCounts.size());
@@ -1295,12 +1365,15 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
         const Texture2d* texture = detail::Batch2dAccess::CommandTexture(batch, i);
         const GLenum     primitive =
             detail::Batch2dAccess::CommandLines(batch, i) ? GL_LINES : GL_TRIANGLES;
+        const Render2dCommandKind kind = detail::Batch2dAccess::CommandKind(batch, i);
 
-        if ((font != groupFont) || (texture != groupTexture) || (primitive != groupPrimitive)) {
+        if ((font != groupFont) || (texture != groupTexture) || (primitive != groupPrimitive) ||
+            (kind != groupKind)) {
             flush();
             groupFont = font;
             groupTexture = texture;
             groupPrimitive = primitive;
+            groupKind = kind;
         }
 
         const auto offset = reinterpret_cast<const void*>(
@@ -1343,6 +1416,11 @@ void Batch2d::clear() {
     m_indices.clear();
     m_commands.clear();
     m_revision = 0u;
+}
+
+Render2dCommandKind Batch2d::getCommandKind(const std::size_t command) const noexcept {
+    if (command >= m_commands.size()) return Render2dCommandKind::Shape;
+    return m_commands[command].kind;
 }
 
 Batch2d& GetDefaultBatch2d() {
@@ -1633,6 +1711,15 @@ void DrawSprite(const Sprite& sprite, const vec2 position, const f32 rotationDeg
     if (!sprite.isValid()) return;
 
     Collect([&] { AddSprite(sprite, position, rotationDegrees); });
+}
+
+void DrawMesh2d(const Mesh& mesh, const Texture2d& texture, const mat3& transform,
+                const Color tint) {
+    Collect([&] { AddMesh2d(mesh, &texture, transform, tint); });
+}
+
+void DrawMesh2d(const Mesh& mesh, const mat3& transform, const Color tint) {
+    Collect([&] { AddMesh2d(mesh, nullptr, transform, tint); });
 }
 
 void DrawRectangleLines(const Rectangle rectangle, const Color color, const f32 thickness) {

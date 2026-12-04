@@ -24,7 +24,7 @@ namespace sgl::engine {
 
 class RenderSystem {
 public:
-    void onRender(scene::Scene& scene, FrameGraph& graph);
+    void onRender(scene::Scene& scene, FrameGraph& graph, flecs::world* stage = nullptr);
 
     [[nodiscard]] const Render3dSettings& getSettings() const noexcept { return m_settings; }
     [[nodiscard]] const Batch3d& getBatch3d() const noexcept { return m_batch3d; }
@@ -62,7 +62,7 @@ private:
 
     void collectCameras(const scene::Scene& scene, vec2 viewport);
     void collectLights(const scene::Scene& scene);
-    void collectMeshes(scene::Scene& scene);
+    void collectMeshes(scene::Scene& scene, flecs::world* stage);
     void rebuildStaticBatch3d(const mat4& view);
     void collectStaticText3d(scene::Scene& scene);
     void collectText3d(scene::Scene& scene);

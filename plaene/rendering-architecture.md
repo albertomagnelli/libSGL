@@ -2346,6 +2346,41 @@ GPU-Zeit (`gpuTimeMs`); die HUD-Zeilen der Beispiele nutzen sie.
     Schattenentscheidung pro Bereich) und
     `[drawapi][assets][text3d][file]` (Text-Bereich mit `Triangles`).
 
+### Umgesetzt in der elften Runde
+
+- **T19/T20 MSAA-unabhaengiges Linien-AA:**
+  - `LineStyle::antialias` (Standard `true`) schaltet die Glaettung dicker
+    2D-Linien im Fragment-Shader.
+  - `StrokeGeometry::local` traegt die normierte Querkoordinate; der Renderer
+    waehlt Modus 5 (AA) oder Modus 0 (harte Kante).
+  - Duenne Linien und statische 3D-Linienmeshes bleiben bei MSAA.
+  - Test `[lines][style][aa]`.
+
+- **T25/T26 Farb-Raster als persistentes Mesh:**
+  - `ShapeKind3d::Raster`, `BuildRasterMesh` und `ShapeRenderer::raster`.
+  - `MeshVertex` traegt jetzt eine Vertex-Farbe (`getColor`/`setColor`,
+    `ColorOffset`); der 3D-Shader multipliziert die Albedo damit.
+  - `StaticBatch2d::addRaster` nutzt denselben Builder.
+  - Tests `[shapes][meshbuilder][raster]` und `[engine][rendersystem][raster]`.
+
+- **T25/T26 2D-Batch auf Basis derselben Meshes:**
+  - `DrawMesh2d` (texturiert und untexturiert) und `StaticBatch2d::addMesh`.
+  - `StaticBatch2d::addTilemap`/`addRaster` bauen ueber
+    `BuildTilemapMesh`/`BuildRasterMesh`.
+  - `ShapeTile` traegt einen optionalen Tint als Vertex-Farbe.
+  - Test `[render2d][staticbatch][mesh]`.
+
+- **T18–T26 Batch-Klassifikation:**
+  - `Render2dCommandKind` (`Shape`, `Line`, `Textured`, `Text`),
+    `Batch2d::getCommandKind()`.
+  - Der Renderer gruppiert nach Art und fuehrt `shapeCommands`, `lineCommands`,
+    `texturedCommands`, `textCommands` sowie die entsprechenden Batch-Zaehler.
+  - Test `[render2d][batches]`.
+
+- **Single-Window-Smoke-Test:**
+  - Fenster -> `InputState` -> Gameplay-System -> 3D-Mesh + 2D-Hintergrund + HUD.
+  - Test `[window][smoke]`.
+
 ### Verifikation
 
 - `cmake --build cmake-build-debug` erfolgreich.
@@ -2409,14 +2444,19 @@ GPU-Zeit (`gpuTimeMs`); die HUD-Zeilen der Beispiele nutzen sie.
     bestanden.
   - `[render3d][cache][compaction][balance]` und
     `[drawapi][assets][text3d][file]`: bestanden.
-  - Voller Lauf: 357 Testfaelle, 314 bestanden, 43 uebersprungen (nur
-    DISPLAY-abhaengige X11-Tests), 9762 Assertions ohne Fehlschlag und ohne
-    OpenGL-Fehler.
+  - `[lines][style][aa]`: bestanden.
+  - `[shapes][meshbuilder][raster]` und `[engine][rendersystem][raster]`:
+    bestanden.
+  - `[render2d][staticbatch][mesh]`, `[render2d][batches]` und
+    `[window][smoke]`: bestanden.
+  - Voller Lauf: 364 Testfaelle, 10240 Assertions ohne Fehlschlag und ohne
+    OpenGL-Fehler; DISPLAY-abhaengige Tests laufen mit gesetztem DISPLAY und
+    werden ohne Display uebersprungen.
 
-### Noch offen
+### Status und bewusste Grenzen
 
 Alle 38 Aufgaben des Plans haben einen umgesetzten Status. Die folgenden Punkte
-sind bewusste Grenzen und optionale Erweiterungen, keine offenen Aufgaben:
+sind eingeordnete Grenzen und optionale Erweiterungen, keine offenen Aufgaben:
 
 - T04/T05: AssetIds sind in den GPU-Cache-Eintraegen, in der Diagnose und als
   zweiter Index (`byAsset`, `materialAssets`) nutzbar. Karenzzeit
@@ -2439,9 +2479,9 @@ sind bewusste Grenzen und optionale Erweiterungen, keine offenen Aufgaben:
   auf `glDrawElementsBaseVertex`-Bereiche (`GetRender3dDrawRanges()`). Die
   Engine-Gruppen bestimmen jetzt die Reihenfolge: stabile Gruppen-Hinweise
   (`groupIndexFor()`, `addInstance(..., group)`, `DrawRangeInfo3d::group`) ersetzen
-  die Sortierung nach Objektadresse. Offen: Hinweise sind eine Reihenfolge, keine
-  Kommandouebernahme; eine direkte Uebernahme der Engine-Kommandos in den Frame ist
-  weiterhin moeglich.
+  die Sortierung nach Objektadresse. Die direkte Kommandouebernahme der Engine in
+  den Frame bleibt eine bewusste Nicht-Aufgabe: Hinweis und Gruppe sind
+  deckungsgleich, ein zweiter Kommandopfad braechte keinen Mehrwert.
 - T34/T35: Der Geometrie-Pool wächst inkrementell, Mesh-Ranges bleiben über
   Karenzzeiten stabil und werden danach freigegeben. Der Dauerlauf ueber 60 Frames
   mit 48 verschiedenen Meshes haelt den Pool bei `maxPoolMeshes` und die
@@ -2455,25 +2495,34 @@ sind bewusste Grenzen und optionale Erweiterungen, keine offenen Aufgaben:
 - T19/T20: Linienstil ist oeffentlich (`LineStyle`, `LineCap`, `LineJoin`,
   `miterLimit`, Strichmuster) und wirkt in der dynamischen 2D-API, in
   `StaticBatch2d` und in den statischen Form-Meshes. Duenne Linien bleiben
-  `GL_LINES`, dicke werden uiber denselben Tessellator expandiert; Kantenglaettung
-  kommt aus MSAA. Im 3D-Pfad sind duenne Linien jetzt Linienlisten
-  (`BuildLineSegmentsMesh`, `BuildPolylineSegmentsMesh`, `RenderContentKind::Line`)
-  und werden mit `GL_LINES` gezeichnet, duennes Strichmuster bleibt eine
-  Segmentkette. Offen: Distanz-Shader oder MSAA-unabhaengige AA fuer Linien ist
-  weiterhin nicht vorgesehen.
+  `GL_LINES`, dicke werden uiber denselben Tessellator expandiert. Neu:
+  `LineStyle::antialias` (Standard `true`) glaettet dicke 2D-Linien im
+  Fragment-Shader ueber die interpolierte Querkoordinate (`StrokeGeometry::local`)
+  und ist damit MSAA-unabhaengig; `antialias = false` liefert harte Kanten.
+  Duenne Linien und statische 3D-Linienmeshes nutzen weiterhin MSAA
+  (`[lines][style][aa]`).
 - T18–T26: `StaticBatch2d` baut Kachelplaene, Farb-Raster und statische Formen;
   der 2D-Renderer haelt GPU-Geometrie pro Batch, der Per-Frame-Geometrie-Ring ist
   fuer 2D ersetzt. Linien und Polylinien haben Stile bis in die statischen
-  Kommandos (`addPolygonOutline`). Offen: Shape-/Line-/Textured-/Text-Batches im
-  Renderer weiter trennen.
+  Kommandos (`addPolygonOutline`). Der Renderer klassifiziert Kommandos jetzt
+  explizit als `Shape`, `Line`, `Textured` oder `Text`
+  (`Render2dCommandKind`, `Batch2d::getCommandKind()`), gruppiert Draw-Calls
+  zusaetzlich nach dieser Art und fuehrt `shapeCommands`/`lineCommands`/
+  `texturedCommands`/`textCommands` sowie `shapeBatches`/`lineBatches`/
+  `texturedBatches`/`textBatches` in `Render2dStats`.
 - T25/T26: statische Formen sind als `sgl::Mesh` gebaut, gecacht
   (`ShapeMeshCache3d`) und ueber die ECS-Komponente `ShapeRenderer` instanziiert.
   Linien sind persistente Form-Meshes (`BuildLineMesh`, `BuildPolylineMesh`,
   `BuildSplineStrokeMesh`, `BuildLineSegmentsMesh`, `BuildPolylineSegmentsMesh`,
-  `ShapeRenderer::line`, `polyline`, `splineStroke`). Kachelplaene sind jetzt ein
+  `ShapeRenderer::line`, `polyline`, `splineStroke`). Kachelplaene sind ein
   Mesh pro Ebene (`ShapeKind3d::Tilemap`, `BuildTilemapMesh`, `MakeShapeTiles`,
-  `ShapeRenderer::tilemap`). Offen: Farb-Raster bleiben 2D-Kommandos, weil sie
-  Vertex-Farben brauchen.
+  `ShapeRenderer::tilemap`). Farb-Raster sind jetzt ebenfalls persistent:
+  `ShapeKind3d::Raster`, `BuildRasterMesh` mit Vertex-Farben und
+  `ShapeRenderer::raster`; der 2D-Pfad nutzt denselben Builder
+  (`StaticBatch2d::addRaster`). Gebackene Meshes koennen direkt in einen
+  2D-Batch wandern (`DrawMesh2d`, `StaticBatch2d::addMesh`); `addTilemap` und
+  `addRaster` bauen ihre Geometrie ueber `BuildTilemapMesh`/`BuildRasterMesh`
+  und teilen sie damit mit dem 3D-Pfad.
 - T27–T30: PrimitiveCache3d ist getestet und ueber `GetPrimitiveMesh3d()`
   oeffentlich; `PrimitiveRenderer` ist in ExtractSystem/RenderSystem integriert.
   Die Trennung von Primitiven, Formen und Mesh-Assets ist gemessen: sechs

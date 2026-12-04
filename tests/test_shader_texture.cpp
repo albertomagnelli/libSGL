@@ -364,7 +364,9 @@ TEST_CASE("Shape-Batch zeichnet duenne und dicke Linien sowie Outlines", "[gl][s
     BeginRender2d();
     EndRender2d();
 
-    pixel = readScreenPixel(1, 1);
+    // Die 5 px breite Outline ist an der Aussenkante weichgezeichnet; auf der
+    // Mittellinie des Strichs bleibt sie deckend.
+    pixel = readScreenPixel(2, 0);
     REQUIRE(pixel[2] > 200);
     REQUIRE(pixel[0] < 50);
 
