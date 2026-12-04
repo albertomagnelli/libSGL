@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "sgl/Camera2d.hpp"
 #include "sgl/Camera3d.hpp"
@@ -18,6 +19,7 @@
 #include "sgl/Material.hpp"
 #include "sgl/Model.hpp"
 #include "sgl/Render3d.hpp"
+#include "sgl/ShapeMeshes.hpp"
 #include "sgl/TextLayout.hpp"
 #include "sgl/Texture.hpp"
 #include "sgl/Types.hpp"
@@ -51,6 +53,131 @@ struct MeshRenderer {
     std::string materialPath;  // optional, fuer Serialisierung
 };
 
+// Einheitsprimitive ohne eigenes Mesh-Asset. Das Mesh kommt aus dem
+// Primitive-Cache von Render3d und ist pro Typ/Segmentzahl stabil.
+struct PrimitiveRenderer {
+    PrimitiveKind3d       kind{PrimitiveKind3d::Cube};
+    u32                   arg0{0};  // Segmente
+    u32                   arg1{0};  // Ringe bzw. zweite Segmentzahl
+    std::shared_ptr<Material> material;
+    bool                  visible{true};
+};
+
+// Statische 2D-Form als 3D-Mesh in der Ebene z = 0. Die Komponente beschreibt nur
+// die Form; das Mesh baut der ExtractSystem ueber seinen Form-Mesh-Cache, und der
+// Geometrie-Pool haelt es persistent auf der GPU.
+struct ShapeRenderer {
+    ShapeDescription shape{};
+    std::shared_ptr<Material> material;
+    bool             visible{true};
+
+    static ShapeRenderer rectangle(Rectangle rectangle, std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Rectangle;
+        renderer.shape.rectangle = rectangle;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    static ShapeRenderer circle(vec2 center, f32 radius, i32 segments = 32,
+                                std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Circle;
+        renderer.shape.center = center;
+        renderer.shape.radius = radius;
+        renderer.shape.segments = segments;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    static ShapeRenderer ellipse(vec2 center, f32 radiusX, f32 radiusY, f32 rotationDegrees = 0.0f,
+                                 i32 segments = 32, std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Ellipse;
+        renderer.shape.center = center;
+        renderer.shape.radiusX = radiusX;
+        renderer.shape.radiusY = radiusY;
+        renderer.shape.rotationDegrees = rotationDegrees;
+        renderer.shape.segments = segments;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    static ShapeRenderer polygon(std::vector<vec2> outline, std::vector<std::vector<vec2>> holes = {},
+                                 std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Polygon;
+        renderer.shape.outline = std::move(outline);
+        renderer.shape.holes = std::move(holes);
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    static ShapeRenderer spline(std::vector<vec2> points, f32 thickness = 1.0f,
+                                bool catmullRom = false, i32 segments = 32,
+                                std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Spline;
+        renderer.shape.outline = std::move(points);
+        renderer.shape.style.width = thickness;
+        renderer.shape.catmullRom = catmullRom;
+        renderer.shape.segments = segments;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    // Spline als Linienzug mit Cap, Join und Strichmuster statt als Band.
+    static ShapeRenderer splineStroke(std::vector<vec2> points, LineStyle style = {},
+                                      bool catmullRom = false, i32 segments = 32,
+                                      std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Spline;
+        renderer.shape.stroked = true;
+        renderer.shape.outline = std::move(points);
+        renderer.shape.style = style;
+        renderer.shape.catmullRom = catmullRom;
+        renderer.shape.segments = segments;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    // Statische Linie: Level-Umriss, Strasse, Gizmo. Die Breite ist die Breite
+    // der Masche in 2D-Einheiten, Cap und Join wirken wie im 2D-Renderer.
+    static ShapeRenderer line(vec2 from, vec2 to, LineStyle style = {},
+                              std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Line;
+        renderer.shape.outline = {from, to};
+        renderer.shape.style = style;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    static ShapeRenderer polyline(std::vector<vec2> points, LineStyle style = {},
+                                  bool closed = false, std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Polyline;
+        renderer.shape.outline = std::move(points);
+        renderer.shape.style = style;
+        renderer.shape.closed = closed;
+        renderer.material = std::move(material);
+        return renderer;
+    }
+
+    // Statische Kachelebene: eine Ebene ist ein Mesh mit eigenen UVs pro Kachel.
+    // Die Albedo-Textur kommt aus dem Material (`Material::setAlbedoMap`), die
+    // Ebene selbst ist eine persistente Pool-Range und wird ueber Instanzen
+    // vervielfaeltigt. `MakeShapeTiles()` uebersetzt einen Kachelplan in Kacheln.
+    static ShapeRenderer tilemap(std::vector<ShapeTile> tiles,
+                                 std::shared_ptr<Material> material = nullptr) {
+        ShapeRenderer renderer;
+        renderer.shape.kind = ShapeKind3d::Tilemap;
+        renderer.shape.tiles = std::move(tiles);
+        renderer.material = std::move(material);
+        return renderer;
+    }
+};
+
 struct Camera {
     Camera3d camera3d{};
     Camera2d camera2d{};
@@ -73,5 +200,24 @@ struct Text2d {
     bool        visible{true};
     i32         sortingOrder{0};
 };
+
+// Statischer 3D-Text. Die Font- und Material-Ressourcen werden per shared_ptr
+// geteilt; das eigentliche Text-Mesh haelt das RenderSystem in einem CPU-Cache.
+struct Text3d {
+    std::shared_ptr<Font3d> font;
+    std::string             text;
+    f32                     size{1.0f};
+    f32                     depth{0.2f};
+    MeshQuality             quality{MeshQuality::Normal};
+    std::shared_ptr<Material> material;
+    bool                    visible{true};
+};
+
+// Lebensdauer-Marker fuer die spaetere Extraktion in persistente GPU-Instanzen.
+// Sie enthalten keine GL-Handles und koennen gefahrlos in flecs-Archetypen
+// verschoben werden.
+struct StaticRender {};
+struct DynamicRender {};
+struct RenderDirty {};
 
 }  // namespace sgl::engine

@@ -11,10 +11,11 @@ namespace {
 
 std::unique_ptr<Backend> g_backend;
 Window* g_currentWindow = nullptr;
+Window* g_mainWindow = nullptr;
 InitHintsState g_initHints;
 bool g_initialized = false;
 
-bool EnvSet(const char* name) {
+[[maybe_unused]] bool EnvSet(const char* name) {
     const char* value = std::getenv(name);
     return value != nullptr && value[0] != '\0';
 }
@@ -43,6 +44,20 @@ Window* GetCurrentWindow() {
 
 void SetCurrentWindow(Window* window) {
     g_currentWindow = window;
+}
+
+Window* GetMainWindow() noexcept {
+    return g_mainWindow != nullptr ? g_mainWindow : g_currentWindow;
+}
+
+void SetMainWindow(Window* window) noexcept {
+    g_mainWindow = window;
+}
+
+void ClearMainWindowIf(Window* window) noexcept {
+    if (g_mainWindow == window) {
+        g_mainWindow = nullptr;
+    }
 }
 
 std::unique_ptr<Backend> CreatePlatformBackend(const Platform platform, Error& error) {
@@ -142,6 +157,7 @@ void TerminatePlatform() {
         g_backend.reset();
     }
     g_currentWindow = nullptr;
+    g_mainWindow = nullptr;
     g_initialized = false;
 }
 

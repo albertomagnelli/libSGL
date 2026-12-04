@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -26,6 +28,7 @@
 #include <sgl/Window.hpp>
 
 #include "gl/GlBuffer.hpp"
+#include "gl/StrokeTessellate.hpp"
 
 namespace sgl {
 
@@ -64,10 +67,69 @@ struct Batch2dAccess {
 
         batch.m_commands.push_back(Batch2d::Command{firstVertex, vertexCount, firstIndex,
                                                     indexCount, lines, font, texture});
+        ++batch.m_revision;
     }
 
     static void SetDepth(Batch2d& batch, const std::size_t vertex, const f32 depth) {
         batch.m_vertices[vertex].depth = depth;
+        ++batch.m_revision;
+    }
+
+    static u64 Revision(const Batch2d& batch) { return batch.m_revision; }
+
+    // Fingerabdruck der Batch-Geometrie. Er entscheidet, ob die GPU-Puffer eines
+    // Batches unveraendert bleiben. Die Kommando-Felder werden einzeln gemischt,
+    // weil das Command-Struct Filling-Bytes enthaelt.
+    static u64 ContentHash(const Batch2d& batch) {
+        const auto mix = [](u64 state, u64 value) {
+            state ^= value + 0x9e3779b97f4a7c15ull + (state << 6u) + (state >> 2u);
+            return state;
+        };
+
+        u64 state = 0xcbf29ce484222325ull;
+        state = mix(state, static_cast<u64>(batch.m_vertices.size()));
+        state = mix(state, static_cast<u64>(batch.m_indices.size()));
+        state = mix(state, static_cast<u64>(batch.m_commands.size()));
+
+        // Die Vertex-Felder werden einzeln gemischt: das Struct enthaelt
+        // Filling-Bytes, deren Inhalt nicht definiert ist.
+        const auto bits = [](const f32 value) {
+            return static_cast<u64>(std::bit_cast<u32>(value));
+        };
+
+        for (const Batch2d::Vertex& vertex : batch.m_vertices) {
+            state = mix(state, bits(vertex.position.x));
+            state = mix(state, bits(vertex.position.y));
+            state = mix(state, bits(vertex.local.x));
+            state = mix(state, bits(vertex.local.y));
+            state = mix(state, bits(vertex.uv.x));
+            state = mix(state, bits(vertex.uv.y));
+            state = mix(state, bits(vertex.depth));
+            state = mix(state, bits(vertex.color.x));
+            state = mix(state, bits(vertex.color.y));
+            state = mix(state, bits(vertex.color.z));
+            state = mix(state, bits(vertex.color.w));
+            state = mix(state, bits(vertex.mode));
+        }
+
+        for (std::size_t i = 0; i < batch.m_indices.size(); i += 8u) {
+            u64 value = 0u;
+            for (std::size_t k = 0; k < 8u && i + k < batch.m_indices.size(); ++k) {
+                value |= static_cast<u64>(batch.m_indices[i + k]) << (k * 4u);
+            }
+            state = mix(state, value);
+        }
+
+        for (const Batch2d::Command& command : batch.m_commands) {
+            state = mix(state, static_cast<u64>(command.firstVertex));
+            state = mix(state, static_cast<u64>(command.vertexCount));
+            state = mix(state, static_cast<u64>(command.firstIndex));
+            state = mix(state, static_cast<u64>(command.indexCount));
+            state = mix(state, static_cast<u64>(command.lines ? 1u : 0u));
+            state = mix(state, reinterpret_cast<u64>(command.font));
+            state = mix(state, reinterpret_cast<u64>(command.texture));
+        }
+        return state;
     }
 
     static std::size_t CommandFirstVertex(const Batch2d& batch, const std::size_t command) {
@@ -112,10 +174,16 @@ namespace {
 constexpr f32 kPi = 3.14159265358979323846f;
 constexpr f32 kDegreesToRadians = kPi / 180.0f;
 constexpr f32 kEpsilon = 1e-6f;
+// Hoechster Oeffnungswinkel eines Segments eines Round-Joins oder Round-Caps.
+constexpr f32 kRoundJoinStep = 0.2617993877991494f;  // 15 Grad
 
 Batch2d* g_collectingBatch = nullptr;
 bool     g_warnedNoCollection = false;
 bool     g_textPixelSnap = false;
+
+// Sammelpuffer der Linien-Tessellation: die 2D-Sammlung laeuft pro Thread ueber
+// einen aktiven Batch, deshalb reicht ein Sammelpuffer fuer die dicke Linie.
+detail::StrokeGeometry g_strokeGeometry;
 
 Batch2d& ActiveBatch() { return *g_collectingBatch; }
 
@@ -169,10 +237,34 @@ struct FontTexture {
 struct Render2dDevice {
     u64    contextId{0};
     Shader shader;
-    std::array<u32, 3> vertexArrays{};
-    glbuffer::RingBuffer     vertexRing;
-    glbuffer::RingBuffer     indexRing;
+
+    // GPU-Geometrie pro Batch. Ein Batch mit unveraenderter Revision bleibt auf der
+    // GPU liegen; nur geaenderte Batches werden neu hochgeladen.
+    struct GeometryCache {
+        const Batch2d* batch{nullptr};
+        u64          revision{0};
+        u64          contentHash{0};
+        std::size_t  vertexCount{0};
+        std::size_t  indexCount{0};
+        std::size_t  vertexCapacity{0};
+        std::size_t  indexCapacity{0};
+        u32          vao{0};
+        u32          vbo{0};
+        u32          ebo{0};
+        u64          lastUse{0};
+    };
+
+    std::vector<GeometryCache> geometryCache;
+    u64 geometryFrame{0};
+    u64 geometryUploads{0};
+    u64 geometryCacheHits{0};
+
     std::unordered_map<const Font*, FontTexture> fontTextures;
+
+    // Query-Ids gelten pro Kontext: ein Timer darf nicht ueber die Lebenszeit eines
+    // OpenGL-Kontexts hinaus verwendet werden, sonst bedient sich der naechste
+    // Kontext an fremden, laengst ungueltigen Query-Namen.
+    GpuTimer frameTimer;
 };
 
 // Shader und Puffer gelten pro OpenGL-Kontext; bewusst nicht freigegeben, weil
@@ -311,31 +403,64 @@ Render2dDevice* DeviceForCurrentContext() {
         return nullptr;
     }
 
-    const GLsizei stride = static_cast<GLsizei>(detail::Batch2dAccess::VertexStride());
-
-    glCreateVertexArrays(static_cast<GLsizei>(device->vertexArrays.size()),
-                         device->vertexArrays.data());
-
-    for (const u32 vertexArray : device->vertexArrays) {
-        const auto setAttrib = [vertexArray](const GLuint index, const GLint components,
-                                             const std::size_t offset) {
-            glEnableVertexArrayAttrib(vertexArray, index);
-            glVertexArrayAttribFormat(vertexArray, index, components, GL_FLOAT, GL_FALSE,
-                                      static_cast<GLuint>(offset));
-            glVertexArrayAttribBinding(vertexArray, index, 0);
-        };
-
-        setAttrib(0, 2, detail::Batch2dAccess::OffsetPosition());
-        setAttrib(1, 2, detail::Batch2dAccess::OffsetLocal());
-        setAttrib(2, 2, detail::Batch2dAccess::OffsetUv());
-        setAttrib(3, 1, detail::Batch2dAccess::OffsetDepth());
-        setAttrib(4, 4, detail::Batch2dAccess::OffsetColor());
-        setAttrib(5, 1, detail::Batch2dAccess::OffsetMode());
-    }
-    (void)stride;
-
     Devices().push_back(std::move(device));
     return Devices().back().get();
+}
+
+u32 Create2dVertexArray() {
+    u32 vertexArray = 0;
+    glCreateVertexArrays(1, &vertexArray);
+
+    const auto setAttrib = [vertexArray](const GLuint index, const GLint components,
+                                         const std::size_t offset) {
+        glEnableVertexArrayAttrib(vertexArray, index);
+        glVertexArrayAttribFormat(vertexArray, index, components, GL_FLOAT, GL_FALSE,
+                                  static_cast<GLuint>(offset));
+        glVertexArrayAttribBinding(vertexArray, index, 0);
+    };
+
+    setAttrib(0, 2, detail::Batch2dAccess::OffsetPosition());
+    setAttrib(1, 2, detail::Batch2dAccess::OffsetLocal());
+    setAttrib(2, 2, detail::Batch2dAccess::OffsetUv());
+    setAttrib(3, 1, detail::Batch2dAccess::OffsetDepth());
+    setAttrib(4, 4, detail::Batch2dAccess::OffsetColor());
+    setAttrib(5, 1, detail::Batch2dAccess::OffsetMode());
+
+    return vertexArray;
+}
+
+// Hoechstens so viele Batches halten eigene GPU-Puffer; der am laengsten nicht
+// benutzte Eintrag wird wiederverwendet.
+constexpr std::size_t kMaxBatch2dGeometryEntries = 8;
+
+Render2dDevice::GeometryCache& AcquireGeometryCache(Render2dDevice& device, const Batch2d& batch) {
+    for (auto& entry : device.geometryCache) {
+        if (entry.batch == &batch) return entry;
+    }
+
+    if (device.geometryCache.size() < kMaxBatch2dGeometryEntries) {
+        Render2dDevice::GeometryCache entry;
+        entry.batch = &batch;
+        entry.vao = Create2dVertexArray();
+        glCreateBuffers(1, &entry.vbo);
+        glCreateBuffers(1, &entry.ebo);
+        device.geometryCache.push_back(entry);
+        return device.geometryCache.back();
+    }
+
+    auto victim = device.geometryCache.begin();
+    for (auto candidate = device.geometryCache.begin(); candidate != device.geometryCache.end();
+         ++candidate) {
+        if (candidate->lastUse < victim->lastUse) victim = candidate;
+    }
+
+    // Der Eintrag wird ueberschrieben; Puffer und VAO bleiben erhalten.
+    victim->batch = &batch;
+    victim->revision = 0u;
+    victim->contentHash = 0u;
+    victim->vertexCount = 0u;
+    victim->indexCount = 0u;
+    return *victim;
 }
 
 void AddQuad(const vec2 a, const vec2 b, const vec2 c, const vec2 d, const Color color) {
@@ -478,40 +603,49 @@ void AddPolygonFill(const std::span<const vec2> outline,
     AddCommand(false, baseVertex, vertexCount, baseIndex, static_cast<u32>(triangles.size()));
 }
 
-void AppendThickSegment(const vec2 from, const vec2 to, const f32 thickness, const Color color) {
-    const vec2 delta  = to - from;
-    const f32  length = std::sqrt((delta.x * delta.x) + (delta.y * delta.y));
-    if (length <= kEpsilon) return;
+// ─── Dicke Linien: Segmente, Joins, Caps, Strichmuster ──────────────────────
 
-    const vec2 direction(delta.x / length, delta.y / length);
-    const vec2 normal(-direction.y, direction.x);
-    const f32  half = thickness * 0.5f;
-
-    const u32 baseVertex = static_cast<u32>(VertexCount());
-
-    AddVertex(from + (normal * half), vec2(0.0f), color, 0.0f);
-    AddVertex(from - (normal * half), vec2(0.0f), color, 0.0f);
-    AddVertex(to - (normal * half), vec2(0.0f), color, 0.0f);
-    AddVertex(to + (normal * half), vec2(0.0f), color, 0.0f);
-
-    AddIndex(baseVertex + 0);
-    AddIndex(baseVertex + 1);
-    AddIndex(baseVertex + 2);
-    AddIndex(baseVertex + 0);
-    AddIndex(baseVertex + 2);
-    AddIndex(baseVertex + 3);
+// Breite einer Linie als LineStyle: die Draw-Funktionen der Basis-API nehmen eine
+// Breite entgegen, der Stil kommt aus dem Standardwert dazu.
+LineStyle ThicknessStyle(const f32 thickness) {
+    LineStyle style;
+    style.width = thickness;
+    return style;
 }
 
-void AddLineLoop(const std::span<const vec2> points, const bool closed, const f32 thickness,
+// Ein dicker Linienzug als ein Kommando: duenne Linien bleiben GL_LINES, dicke
+// werden als Maschen expandiert. Die Tessellation ist dieselbe wie die der
+// statischen Linien-Meshes in ShapeMeshes.
+void AddThickStroke(const std::span<const vec2> points, const bool closed, const LineStyle& style,
+                    const Color color) {
+    const u32 baseVertex = static_cast<u32>(VertexCount());
+    const u32 baseIndex  = static_cast<u32>(IndexCount());
+
+    g_strokeGeometry.clear();
+    detail::TessellateStroke(points, closed, style, g_strokeGeometry);
+
+    for (const vec2& position : g_strokeGeometry.positions) {
+        AddVertex(position, vec2(0.0f), color, 0.0f);
+    }
+    for (const u32 index : g_strokeGeometry.indices) {
+        AddIndex(baseVertex + index);
+    }
+
+    if (VertexCount() == baseVertex) return;
+
+    AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
+               static_cast<u32>(IndexCount()) - baseIndex);
+}
+
+void AddLineLoop(const std::span<const vec2> points, const bool closed, const LineStyle& style,
                  const Color color) {
     if (points.size() < 2) return;
 
-    const f32         lineWidth = thickness > 0.0f ? thickness : 1.0f;
-    const std::size_t segmentCount = closed ? points.size() : points.size() - 1;
-
-    if (lineWidth <= 1.0f) {
+    if (detail::IsThinStroke(style)) {
         const u32 baseVertex = static_cast<u32>(VertexCount());
         const u32 baseIndex  = static_cast<u32>(IndexCount());
+
+        const std::size_t segmentCount = closed ? points.size() : points.size() - 1;
 
         for (const vec2& point : points) {
             AddVertex(point, vec2(0.0f), color, 0.0f);
@@ -524,25 +658,17 @@ void AddLineLoop(const std::span<const vec2> points, const bool closed, const f3
 
         AddCommand(true, baseVertex, static_cast<u32>(points.size()), baseIndex,
                    static_cast<u32>(segmentCount * 2));
-    } else {
-        const u32 baseVertex = static_cast<u32>(VertexCount());
-        const u32 baseIndex  = static_cast<u32>(IndexCount());
-
-        for (std::size_t i = 0; i < segmentCount; ++i) {
-            AppendThickSegment(points[i], points[(i + 1) % points.size()], lineWidth, color);
-        }
-
-        AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
-                   static_cast<u32>(IndexCount()) - baseIndex);
+        return;
     }
+
+    AddThickStroke(points, closed, detail::WithWidth(style, style.width), color);
 }
 
-void AddLine(const vec2 from, const vec2 to, const f32 thickness, const Color color) {
-    const f32  lineWidth = thickness > 0.0f ? thickness : 1.0f;
-    const vec2 delta     = to - from;
+void AddLine(const vec2 from, const vec2 to, const LineStyle& style, const Color color) {
+    const vec2 delta = to - from;
     if ((delta.x * delta.x) + (delta.y * delta.y) <= kEpsilon) return;
 
-    if (lineWidth <= 1.0f) {
+    if (detail::IsThinStroke(style)) {
         const u32 baseVertex = static_cast<u32>(VertexCount());
         const u32 baseIndex  = static_cast<u32>(IndexCount());
 
@@ -553,23 +679,18 @@ void AddLine(const vec2 from, const vec2 to, const f32 thickness, const Color co
         AddIndex(baseVertex + 1);
 
         AddCommand(true, baseVertex, 2, baseIndex, 2);
-    } else {
-        const u32 baseVertex = static_cast<u32>(VertexCount());
-        const u32 baseIndex  = static_cast<u32>(IndexCount());
-
-        AppendThickSegment(from, to, lineWidth, color);
-
-        AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
-                   static_cast<u32>(IndexCount()) - baseIndex);
+        return;
     }
+
+    const std::array<vec2, 2> points{from, to};
+    AddThickStroke(std::span<const vec2>(points), false, detail::WithWidth(style, style.width),
+                   color);
 }
 
-void AddPolyline(const std::span<const vec2> points, const f32 thickness, const Color color) {
+void AddPolyline(const std::span<const vec2> points, const LineStyle& style, const Color color) {
     if (points.size() < 2) return;
 
-    const f32 lineWidth = thickness > 0.0f ? thickness : 1.0f;
-
-    if (lineWidth <= 1.0f) {
+    if (detail::IsThinStroke(style)) {
         const u32 baseVertex = static_cast<u32>(VertexCount());
         const u32 baseIndex  = static_cast<u32>(IndexCount());
 
@@ -584,17 +705,10 @@ void AddPolyline(const std::span<const vec2> points, const f32 thickness, const 
 
         AddCommand(true, baseVertex, static_cast<u32>(points.size()), baseIndex,
                    static_cast<u32>((points.size() - 1) * 2));
-    } else {
-        const u32 baseVertex = static_cast<u32>(VertexCount());
-        const u32 baseIndex  = static_cast<u32>(IndexCount());
-
-        for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-            AppendThickSegment(points[i], points[i + 1], lineWidth, color);
-        }
-
-        AddCommand(false, baseVertex, static_cast<u32>(VertexCount()) - baseVertex, baseIndex,
-                   static_cast<u32>(IndexCount()) - baseIndex);
+        return;
     }
+
+    AddThickStroke(points, false, detail::WithWidth(style, style.width), color);
 }
 
 vec2 CubicBezierPoint(const vec2 p0, const vec2 p1, const vec2 p2, const vec2 p3,
@@ -619,8 +733,8 @@ void AppendCubicSamples(std::vector<vec2>& samples, const vec2 p0, const vec2 p1
     }
 }
 
-void AddBezierSpline(const std::span<const vec2> points, const f32 thickness,
-                     const Color color, const i32 segmentsPerCurve) {
+void AddBezierSpline(const std::span<const vec2> points, const LineStyle& style, const Color color,
+                     const i32 segmentsPerCurve) {
     if ((points.size() < 4) || ((points.size() - 1) % 3 != 0)) {
         static bool warned = false;
         if (!warned) {
@@ -643,15 +757,15 @@ void AddBezierSpline(const std::span<const vec2> points, const f32 thickness,
     }
     samples.push_back(points.back());
 
-    AddPolyline(std::span<const vec2>(samples), thickness, color);
+    AddPolyline(std::span<const vec2>(samples), style, color);
 }
 
-void AddCatmullRomSpline(const std::span<const vec2> points, const f32 thickness,
+void AddCatmullRomSpline(const std::span<const vec2> points, const LineStyle& style,
                          const Color color, const i32 segmentsPerCurve) {
     if (points.size() < 2) return;
 
     if (points.size() == 2) {
-        AddLine(points[0], points[1], thickness, color);
+        AddLine(points[0], points[1], style, color);
         return;
     }
 
@@ -676,7 +790,7 @@ void AddCatmullRomSpline(const std::span<const vec2> points, const f32 thickness
     }
     samples.push_back(points.back());
 
-    AddPolyline(std::span<const vec2>(samples), thickness, color);
+    AddPolyline(std::span<const vec2>(samples), style, color);
 }
 
 void AddRectangle(const Rectangle rectangle, const Color color) {
@@ -976,11 +1090,6 @@ void AssignDepths(Batch2d& batch) {
     }
 }
 
-GpuTimer& Render2dTimer() {
-    thread_local GpuTimer timer;
-    return timer;
-}
-
 void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
                  Render2dStats& stats) {
     const std::size_t commandCount = detail::Batch2dAccess::CommandCount(batch);
@@ -1036,21 +1145,68 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     const std::size_t vertexBytes = vertexCount * detail::Batch2dAccess::VertexStride();
     const std::size_t indexBytes  = indexCount * sizeof(u32);
 
-    auto& vertexSlot = device->vertexRing.acquire(vertexBytes);
-    auto& indexSlot = device->indexRing.acquire(indexBytes);
-    glbuffer::RingBuffer::write(vertexSlot, detail::Batch2dAccess::VertexData(batch), vertexBytes);
-    glbuffer::RingBuffer::write(indexSlot, detail::Batch2dAccess::IndexData(batch), indexBytes);
+    // Der Batch-Cache haelt die Geometrie auf der GPU. Gleiche Revision bedeutet:
+    // dasselbe Batch, dieselben Vertex- und Index-Daten, kein Upload noetig.
+    const u64 uploadsBefore = device->geometryUploads;
+    const u64 hitsBefore = device->geometryCacheHits;
 
-    const u32 vertexArray = device->vertexArrays[vertexSlot.index];
-    glVertexArrayVertexBuffer(vertexArray, 0, vertexSlot.buffer, 0,
+    const u64 contentHash = detail::Batch2dAccess::ContentHash(batch);
+
+    Render2dDevice::GeometryCache& geometry =
+        AcquireGeometryCache(*device, batch);
+    geometry.lastUse = ++device->geometryFrame;
+
+    const u64 revision = detail::Batch2dAccess::Revision(batch);
+    const bool unchanged = geometry.contentHash == contentHash &&
+                           geometry.vertexCount == vertexCount &&
+                           geometry.indexCount == indexCount &&
+                           geometry.vertexCapacity >= vertexCount &&
+                           geometry.indexCapacity >= indexCount;
+
+    if (unchanged) {
+        ++device->geometryCacheHits;
+    } else {
+        if (vertexCount > geometry.vertexCapacity) {
+            geometry.vertexCapacity =
+                std::max(vertexCount, std::max<std::size_t>(geometry.vertexCapacity * 2u, 1024u));
+            glNamedBufferData(geometry.vbo,
+                              static_cast<GLsizeiptr>(geometry.vertexCapacity *
+                                                      detail::Batch2dAccess::VertexStride()),
+                              nullptr, GL_DYNAMIC_DRAW);
+        }
+        if (indexCount > geometry.indexCapacity) {
+            geometry.indexCapacity =
+                std::max(indexCount, std::max<std::size_t>(geometry.indexCapacity * 2u, 2048u));
+            glNamedBufferData(geometry.ebo,
+                              static_cast<GLsizeiptr>(geometry.indexCapacity * sizeof(u32)),
+                              nullptr, GL_DYNAMIC_DRAW);
+        }
+        if (vertexBytes != 0u) {
+            glNamedBufferSubData(geometry.vbo, 0, static_cast<GLsizeiptr>(vertexBytes),
+                                 detail::Batch2dAccess::VertexData(batch));
+        }
+        if (indexBytes != 0u) {
+            glNamedBufferSubData(geometry.ebo, 0, static_cast<GLsizeiptr>(indexBytes),
+                                 detail::Batch2dAccess::IndexData(batch));
+        }
+
+        geometry.revision = revision;
+        geometry.contentHash = contentHash;
+        geometry.vertexCount = vertexCount;
+        geometry.indexCount = indexCount;
+        ++device->geometryUploads;
+    }
+
+    const u32 vertexArray = geometry.vao;
+    glVertexArrayVertexBuffer(vertexArray, 0, geometry.vbo, 0,
                               static_cast<GLsizei>(detail::Batch2dAccess::VertexStride()));
-    glVertexArrayElementBuffer(vertexArray, indexSlot.buffer);
+    glVertexArrayElementBuffer(vertexArray, geometry.ebo);
 
     // Zustand und VAO vor dem ersten glUseProgram setzen. Wird die VAO erst
     // nach dem Binden des Programms umgeschaltet, kompiliert der Treiber den
     // Vertex-Shader erneut, weil sich die Attributbelegung unterscheidet.
     const GLStateStats stateBefore = state.getStats();
-    GpuTimer& timer = Render2dTimer();
+    GpuTimer& timer = device->frameTimer;
 
     PipelineState pipeline;
     pipeline.depthTest = true;
@@ -1171,8 +1327,8 @@ void RenderBatch(Batch2d& batch, const mat3& transform, const bool clearDepth,
     const GLStateStats stateAfter = state.getStats();
     stats.stateChanges = stateAfter.stateChanges - stateBefore.stateChanges;
 
-    device->vertexRing.release(vertexSlot);
-    device->indexRing.release(indexSlot);
+    stats.geometryUploads = device->geometryUploads - uploadsBefore;
+    stats.geometryCacheHits = device->geometryCacheHits - hitsBefore;
 
     // Programm vor der VAO loesen, sonst sieht der Treiber beim Unbind der VAO
     // eine andere Attributbelegung und kompiliert den Vertex-Shader neu.
@@ -1186,6 +1342,7 @@ void Batch2d::clear() {
     m_vertices.clear();
     m_indices.clear();
     m_commands.clear();
+    m_revision = 0u;
 }
 
 Batch2d& GetDefaultBatch2d() {
@@ -1199,6 +1356,19 @@ Render2d& GetDefaultRender2d() {
 }
 
 const Render2dStats& GetLastRender2dStats() { return GetDefaultRender2d().getStats(); }
+
+std::string FormatRender2dStats(const Render2dStats& stats) {
+    std::string out;
+    out += "2d draw=" + std::to_string(stats.drawCalls);
+    out += " cmd=" + std::to_string(stats.commands);
+    out += " vert=" + std::to_string(stats.vertices);
+    out += " idx=" + std::to_string(stats.indices);
+    out += " tri=" + std::to_string(stats.triangles);
+    out += " tex=" + std::to_string(stats.textureSwitches);
+    out += " upload=" + std::to_string(stats.geometryUploads);
+    out += " cache=" + std::to_string(stats.geometryCacheHits);
+    return out;
+}
 
 Render2d::Render2d(Batch2d* batch) : m_batch(batch) {}
 
@@ -1248,6 +1418,16 @@ void BeginBatch2d(Batch2d* batch) {
     Batch2d* target = batch != nullptr ? batch : &GetDefaultBatch2d();
 
     target->clear();
+    detail::Batch2dAccess::SetCollecting(*target, true);
+    g_collectingBatch = target;
+    g_warnedNoCollection = false;
+}
+
+void AppendBatch2d(Batch2d* batch) {
+    if (g_collectingBatch != nullptr) return;
+
+    Batch2d* target = batch != nullptr ? batch : &GetDefaultBatch2d();
+
     detail::Batch2dAccess::SetCollecting(*target, true);
     g_collectingBatch = target;
     g_warnedNoCollection = false;
@@ -1335,12 +1515,17 @@ void DrawRectangleRounded(const Rectangle rectangle, const f32 roundness, const 
 
 void DrawRectangleRoundedLines(const Rectangle rectangle, const f32 roundness, const Color color,
                                const f32 thickness, const i32 segments) {
+    DrawRectangleRoundedLines(rectangle, roundness, color, ThicknessStyle(thickness), segments);
+}
+
+void DrawRectangleRoundedLines(const Rectangle rectangle, const f32 roundness, const Color color,
+                               const LineStyle& style, const i32 segments) {
     if ((rectangle.width <= 0.0f) || (rectangle.height <= 0.0f)) return;
 
     const std::vector<vec2> points = RoundedRectanglePoints(rectangle, roundness, segments);
     if (points.size() < 2) return;
 
-    Collect([&] { AddLineLoop(std::span<const vec2>(points), true, thickness, color); });
+    Collect([&] { AddLineLoop(std::span<const vec2>(points), true, style, color); });
 }
 
 void DrawCircle(const vec2 center, const f32 radius, const Color color) {
@@ -1374,21 +1559,43 @@ void DrawPolygon(const std::span<const vec2> outline,
 }
 
 void DrawLine(const vec2 from, const vec2 to, const Color color, const f32 thickness) {
-    Collect([&] { AddLine(from, to, thickness, color); });
+    const LineStyle style = ThicknessStyle(thickness);
+    Collect([&] { AddLine(from, to, style, color); });
+}
+
+void DrawLine(const vec2 from, const vec2 to, const Color color, const LineStyle& style) {
+    Collect([&] { AddLine(from, to, style, color); });
 }
 
 void DrawPolyline(const std::span<const vec2> points, const Color color, const f32 thickness) {
-    Collect([&] { AddPolyline(points, thickness, color); });
+    const LineStyle style = ThicknessStyle(thickness);
+    Collect([&] { AddPolyline(points, style, color); });
+}
+
+void DrawPolyline(const std::span<const vec2> points, const Color color, const LineStyle& style) {
+    Collect([&] { AddPolyline(points, style, color); });
 }
 
 void DrawBezierSpline(const std::span<const vec2> points, const Color color,
                       const f32 thickness, const i32 segmentsPerCurve) {
-    Collect([&] { AddBezierSpline(points, thickness, color, segmentsPerCurve); });
+    const LineStyle style = ThicknessStyle(thickness);
+    Collect([&] { AddBezierSpline(points, style, color, segmentsPerCurve); });
+}
+
+void DrawBezierSpline(const std::span<const vec2> points, const Color color,
+                      const LineStyle& style, const i32 segmentsPerCurve) {
+    Collect([&] { AddBezierSpline(points, style, color, segmentsPerCurve); });
 }
 
 void DrawCatmullRomSpline(const std::span<const vec2> points, const Color color,
                           const f32 thickness, const i32 segmentsPerCurve) {
-    Collect([&] { AddCatmullRomSpline(points, thickness, color, segmentsPerCurve); });
+    const LineStyle style = ThicknessStyle(thickness);
+    Collect([&] { AddCatmullRomSpline(points, style, color, segmentsPerCurve); });
+}
+
+void DrawCatmullRomSpline(const std::span<const vec2> points, const Color color,
+                          const LineStyle& style, const i32 segmentsPerCurve) {
+    Collect([&] { AddCatmullRomSpline(points, style, color, segmentsPerCurve); });
 }
 
 void DrawTexture(const Texture2d& texture, const vec2 position, const Color tint) {
@@ -1429,6 +1636,10 @@ void DrawSprite(const Sprite& sprite, const vec2 position, const f32 rotationDeg
 }
 
 void DrawRectangleLines(const Rectangle rectangle, const Color color, const f32 thickness) {
+    DrawRectangleLines(rectangle, color, ThicknessStyle(thickness));
+}
+
+void DrawRectangleLines(const Rectangle rectangle, const Color color, const LineStyle& style) {
     if ((rectangle.width <= 0.0f) || (rectangle.height <= 0.0f)) return;
 
     const std::array<vec2, 4> points = {
@@ -1438,46 +1649,77 @@ void DrawRectangleLines(const Rectangle rectangle, const Color color, const f32 
         vec2(rectangle.x, rectangle.y + rectangle.height),
     };
 
-    Collect([&] { AddLineLoop(points, true, thickness, color); });
+    Collect([&] { AddLineLoop(points, true, style, color); });
 }
 
 void DrawCircleLines(const vec2 center, const f32 radius, const Color color, const f32 thickness) {
-    DrawEllipseLines(center, radius, radius, 0.0f, color, thickness);
+    DrawEllipseLines(center, radius, radius, 0.0f, color, ThicknessStyle(thickness));
+}
+
+void DrawCircleLines(const vec2 center, const f32 radius, const Color color,
+                     const LineStyle& style) {
+    DrawEllipseLines(center, radius, radius, 0.0f, color, style);
 }
 
 void DrawEllipseLines(const vec2 center, const f32 radiusX, const f32 radiusY, const Color color,
                       const f32 thickness) {
-    DrawEllipseLines(center, radiusX, radiusY, 0.0f, color, thickness);
+    DrawEllipseLines(center, radiusX, radiusY, 0.0f, color, ThicknessStyle(thickness));
+}
+
+void DrawEllipseLines(const vec2 center, const f32 radiusX, const f32 radiusY, const Color color,
+                      const LineStyle& style) {
+    DrawEllipseLines(center, radiusX, radiusY, 0.0f, color, style);
 }
 
 void DrawEllipseLines(const vec2 center, const f32 radiusX, const f32 radiusY,
                       const f32 rotationDegrees, const Color color, const f32 thickness) {
+    DrawEllipseLines(center, radiusX, radiusY, rotationDegrees, color, ThicknessStyle(thickness));
+}
+
+void DrawEllipseLines(const vec2 center, const f32 radiusX, const f32 radiusY,
+                      const f32 rotationDegrees, const Color color, const LineStyle& style) {
     if ((radiusX <= 0.0f) || (radiusY <= 0.0f)) return;
 
     const i32 segments = EllipseSegments(radiusX, radiusY);
     const std::vector<vec2> points =
         EllipsePoints(center, radiusX, radiusY, rotationDegrees, segments);
 
-    Collect([&] { AddLineLoop(points, true, thickness, color); });
+    Collect([&] { AddLineLoop(points, true, style, color); });
 }
 
 void DrawTriangleLines(const vec2 a, const vec2 b, const vec2 c, const Color color,
                        const f32 thickness) {
+    DrawTriangleLines(a, b, c, color, ThicknessStyle(thickness));
+}
+
+void DrawTriangleLines(const vec2 a, const vec2 b, const vec2 c, const Color color,
+                       const LineStyle& style) {
     const std::array<vec2, 3> points = {a, b, c};
-    Collect([&] { AddLineLoop(points, true, thickness, color); });
+    Collect([&] { AddLineLoop(points, true, style, color); });
 }
 
 void DrawPolygonLines(const std::span<const vec2> points, const Color color, const f32 thickness) {
-    Collect([&] { AddLineLoop(points, true, thickness, color); });
+    DrawPolygonLines(points, color, ThicknessStyle(thickness));
+}
+
+void DrawPolygonLines(const std::span<const vec2> points, const Color color,
+                      const LineStyle& style) {
+    Collect([&] { AddLineLoop(points, true, style, color); });
 }
 
 void DrawPolygonLines(const std::span<const vec2> outline,
                       const std::span<const std::span<const vec2>> holes, const Color color,
                       const f32 thickness) {
+    DrawPolygonLines(outline, holes, color, ThicknessStyle(thickness));
+}
+
+void DrawPolygonLines(const std::span<const vec2> outline,
+                      const std::span<const std::span<const vec2>> holes, const Color color,
+                      const LineStyle& style) {
     Collect([&] {
-        AddLineLoop(outline, true, thickness, color);
+        AddLineLoop(outline, true, style, color);
         for (const std::span<const vec2> hole : holes) {
-            AddLineLoop(hole, true, thickness, color);
+            AddLineLoop(hole, true, style, color);
         }
     });
 }

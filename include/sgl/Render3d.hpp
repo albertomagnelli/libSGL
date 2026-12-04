@@ -36,15 +36,20 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
+#include "AssetRegistry.hpp"
 #include "Camera3d.hpp"
 #include "Color.hpp"
 #include "Framebuffer.hpp"
 #include "MeshFont.hpp"
 #include "Model.hpp"
 #include "PostProcess.hpp"
+#include "RenderContent.hpp"
+#include "ShapeMeshes.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -53,6 +58,11 @@ class Mesh;
 class Material;
 class SkyDome;
 class Skybox;
+
+// Gruppen-Hinweis einer Instanz. Er stammt von der Extraktion (Engine-Draw-Gruppe)
+// und ist der Sortierschluessel des Renderers. kNoDrawGroup3d bedeutet: kein
+// Hinweis, der Renderer nutzt seine eigene kanonische Reihenfolge.
+inline constexpr u32 kNoDrawGroup3d = 0xFFFFFFFFu;
 
 namespace detail {
 struct Batch3dAccess;
@@ -151,6 +161,26 @@ struct Render3dSettings {
     const Skybox*  skybox{nullptr};
     bool         frustumCulling{true};
     bool         gpuCulling{true};
+    // Frames, die ein Mesh ohne Verwendung im Geometrie-Pool überleben darf,
+    // bevor seine Range freigegeben wird. 0 = sofort entfernen.
+    u64          meshGraceFrames{120};
+    // Harte Obergrenze fuer die Anzahl der Mesh-Ranges im Pool. 0 = unbegrenzt.
+    // Ueberzaehlige Ranges, die im aktuellen Frame nicht gebraucht werden, weichen
+    // zuerst (am laengsten ungenutzte zuerst).
+    std::size_t  maxPoolMeshes{0};
+    // Harte Obergrenze fuer die GPU-Bytes des Pools (Vertex- plus Index-Puffer).
+    // 0 = unbegrenzt. Ueberschuessiger toter Raum wird durch einen kompakten
+    // Neuaufbau zurueckgewonnen; braucht der Frame mehr, ueberschreitet der Pool
+    // die Grenze voruebergehend.
+    std::size_t  maxPoolBytes{0};
+    // Intervall fuer den gezielten Compaction-Zeitpunkt: alle so vielen Frames wird
+    // der Pool kompakt neu aufgebaut, wenn mindestens ein Viertel des Raums tot ist.
+    // 0 = nur bei Fragmentierung oder Byte-Grenze.
+    u64          poolCompactionFrames{240};
+    // Harte Obergrenze fuer die GPU-Bytes der persistenten Instanzpuffer
+    // (Instanzmatrizen und Instanzkommandos). 0 = unbegrenzt. Braucht ein Frame
+    // mehr, ueberschreiten die Puffer die Grenze voruebergehend.
+    std::size_t  maxInstanceBytes{0};
     // Ab dieser Instanzzahl GPU-Culling nutzen; 0 = immer (wenn aktiviert).
     u32          gpuCullingThreshold{1000};
     bool         bindlessTextures{true};
@@ -186,13 +216,44 @@ struct Render3dStats {
     ShadingModel shading{ShadingModel::Phong};
     bool         gpuCulling{false};
     bool         bindless{false};
+
+    // kumulative Diagnose-Zaehler fuer den aktuellen RenderDevice. Sie ermoeglichen
+    // Tests fuer persistente Geometrie: gleiche Meshes duerfen den Geometrie-Pool
+    // nicht pro Frame neu aufbauen, Transform-Aenderungen erhoehen nur Instanzdaten.
+    u64          geometryPoolRebuilds{0};
+    u64          geometryPoolCacheHits{0};
+    u64          geometryPoolMeshes{0};
+    u64          geometryPoolRevision{0};
+    u64          geometryPoolAppends{0};
+    u64          geometryPoolUpdates{0};
+    u64          geometryPoolRebinds{0};
+    // Pool-Eintraege, die nach Ablauf der Karenzzeit endgueltig entfernt wurden.
+    u64          geometryPoolEvictions{0};
+    // Kompakte Neuaufbauten aus dem Intervall `poolCompactionFrames` (ohne
+    // Fragmentierungsregel).
+    u64          geometryPoolCompactions{0};
+    // Allocated GPU-Bytes des Geometrie-Pools (Vertex- plus Index-Puffer).
+    u64          geometryPoolBytes{0};
+    // Allocated GPU-Bytes der persistenten Instanzpuffer (Matrizen plus Kommandos).
+    u64          instanceBytes{0};
+    u64          materialUploads{0};
+    u64          materialRebinds{0};
+    u64          materialCacheSize{0};
+    u64          instanceUploads{0};
+    u64          instanceUploadSkips{0};
+    // Instanzmatrizen, die nach einer Einzel-Aenderung gezielt nachgeladen wurden.
+    u64          instanceSlotUploads{0};
+    u64          batchLayoutRebuilds{0};
+    u64          batchLayoutCacheHits{0};
+    u64          frameLayoutRebuilds{0};
+    u64          frameLayoutCacheHits{0};
 };
 
 // ─── Batch ──────────────────────────────────────────────────────────────────
 
 class Batch3d {
 public:
-    Batch3d() = default;
+    Batch3d();
     ~Batch3d();
 
     Batch3d(const Batch3d&) = delete;
@@ -202,8 +263,32 @@ public:
 
     void clear();
 
+    // Direkte Instanzabgabe ohne Sammel-Modus. Damit lassen sich persistente
+    // Batches (statische Szene) unveraendert halten und pro Frame erneut
+    // einreichen. Die optionalen AssetIds tragen die stabile Identitaet der
+    // Ressourcen bis in den GPU-Cache. Der optionale Gruppen-Hinweis uebernimmt
+    // die Draw-Gruppe der Extraktion: siehe kNoDrawGroup3d.
+    void addInstance(const Mesh& mesh, const mat4& transform,
+                     const Material* material = nullptr,
+                     AssetId meshId = {}, AssetId materialId = {},
+                     u32 group = kNoDrawGroup3d,
+                     RenderContentKind kind = RenderContentKind::Unknown);
+
+    // Feingranulare Aenderung einer Instanz eines persistenten Batches: nur die
+    // Transform-Matrix wird ersetzt, Instanzmenge und Reihenfolge bleiben gleich.
+    // Der Renderer kann deshalb einzelne Instanzdaten nachladen, statt den ganzen
+    // Frame-Block neu hochzuladen. Liefert false, wenn der Index ungueltig ist
+    // oder die Matrix bereits denselben Inhalt hat.
+    bool setInstanceTransform(std::size_t index, const mat4& transform);
+
     [[nodiscard]] bool isEmpty() const noexcept { return m_instances.empty(); }
     [[nodiscard]] std::size_t getInstanceCount() const noexcept { return m_instances.size(); }
+
+    // Identitaet und Aenderungsstand des Batches. Der Renderer darf ein einmal
+    // aufgebautes Batch-Layout (Sortierung und Gruppengrenzen) nur wiederholen,
+    // wenn Id und Revision unveraendert sind.
+    [[nodiscard]] u64 getId() const noexcept { return m_id; }
+    [[nodiscard]] u64 getRevision() const noexcept { return m_revision; }
 
     struct MaterialOverride {
         Color albedo{255, 255, 255, 255};
@@ -218,11 +303,26 @@ public:
         mat4             transform{1.0f};
         const Material*  material{nullptr};
         MaterialOverride overrideMaterial{};
+
+        // Optionale AssetIds der Extraktion. Sie sind die stabile Identitaet der
+        // Ressourcen; der Cache-Schluessel im Renderer bleibt der Objektzeiger.
+        AssetId          meshId{};
+        AssetId          materialId{};
+
+        // Draw-Gruppe der Extraktion (kNoDrawGroup3d ohne Hinweis). Gleiche
+        // Hinweise bedeuten dieselbe Engine-Gruppe.
+        u32              group{kNoDrawGroup3d};
+
+        // Inhalt der Instanz: Primitive, Form, Mesh-Asset oder Text. Der Renderer
+        // gibt ihn in den Draw-Bereichen zurueck.
+        RenderContentKind kind{RenderContentKind::Unknown};
     };
 
 private:
     friend struct detail::Batch3dAccess;
 
+    u64                          m_id{0};
+    u64                          m_revision{0};
     std::vector<Instance>     m_instances;
     std::vector<std::unique_ptr<Mesh>> m_textMeshes;
 };
@@ -284,6 +384,86 @@ void EndFrame3d();
 
 [[nodiscard]] const Render3dStats& GetLastRender3dStats();
 
+// Kompakte Ein-Zeilen-Diagnose fuer HUD/Debug-Overlay. Die Zaehler stammen aus
+// dem letzten Frame; Upload-Zaehler sind kumulativ pro RenderDevice.
+[[nodiscard]] std::string FormatRender3dStats(const Render3dStats& stats);
+
+// ─── GPU-Cache-Diagnose ─────────────────────────────────────────────────────
+
+// Momentaufnahme eines Geometrie-Pool-Eintrags. Enthaelt keine GL-Handles.
+struct MeshCacheInfo3d {
+    const Mesh* mesh{nullptr};
+    u32         vertexCount{0};
+    u32         indexCount{0};
+    i32         baseVertex{0};
+    u64         revision{0};
+    Aabb        bounds{};
+    AssetId     assetId{};
+
+    // Frame, in dem der Eintrag zuletzt benutzt wurde (Karenzzeit-Diagnose).
+    u64         lastUse{0};
+};
+
+// Draw-Modus einer Gruppe des letzten Frames: Dreiecke oder Linien. Er folgt der
+// Inhaltart (RenderContentKind::Line -> Linien) und ist die Diagnose dafuer, womit
+// eine Gruppe tatsaechlich gezeichnet wurde.
+enum class RenderDrawMode3d : u8 {
+    Triangles = 0,
+    Lines     = 1,
+};
+
+// Momentaufnahme eines Draw-Bereichs des letzten 3D-Frames: die GPU-Ranges, auf die
+// eine Draw-Gruppe abgebildet wird (Index- und Vertex-Range des Meshes, Instanzblock
+// des Frames). Enthaelt keine GL-Handles.
+struct DrawRangeInfo3d {
+    const Mesh*      mesh{nullptr};
+    const Material*  material{nullptr};
+    AssetId          meshId{};
+    AssetId          materialId{};
+
+    // Draw-Gruppe der Extraktion, kNoDrawGroup3d bei Instanzen ohne Hinweis.
+    u32              group{kNoDrawGroup3d};
+
+    // Inhalt der Gruppe: Primitive, Form, Mesh-Asset, Text oder unbekannt.
+    RenderContentKind contentKind{RenderContentKind::Unknown};
+
+    // Womit die Gruppe gezeichnet wurde: GL_TRIANGLES oder GL_LINES.
+    RenderDrawMode3d  drawMode{RenderDrawMode3d::Triangles};
+
+    // Ob die Gruppe in die Schattenpaelle gezeichnet wird (folgt dem Material).
+    bool              castsShadow{true};
+
+    // Range im Index-Puffer des Geometrie-Pools.
+    u32              firstIndex{0};
+    u32              indexCount{0};
+    // Range im Vertex-Puffer des Geometrie-Pools.
+    i32              baseVertex{0};
+
+    // Bereich der Instanzmatrizen dieses Frames.
+    u32              instanceOffset{0};
+    u32              instanceCount{0};
+};
+
+// Momentaufnahme eines Material-Cache-Eintrags. Enthaelt keine GL-Handles.
+struct MaterialCacheInfo3d {
+    const Material* material{nullptr};
+    u64             materialId{0};
+    u32             textureCount{0};
+    bool            bindless{false};
+    AssetId         assetId{};
+};
+
+// Liefert die Cache-Eintraege des aktiven OpenGL-Kontexts, sortiert nach
+// Objektadresse. Ohne aktiven Kontext ist das Ergebnis leer.
+[[nodiscard]] std::vector<MeshCacheInfo3d> GetRender3dMeshCacheInfo();
+[[nodiscard]] std::vector<MaterialCacheInfo3d> GetRender3dMaterialCacheInfo();
+
+// Liefert die Draw-Bereiche des letzten 3D-Frames in Draw-Reihenfolge: pro Gruppe
+// Mesh-, Material- und Instanzbereich samt Index- und Vertex-Range. Damit lassen
+// sich die Draw-Gruppen der Engine gegen die Bereiche auf der GPU pruefen. Ohne
+// aktiven Kontext oder ohne gezeichneten Frame ist das Ergebnis leer.
+[[nodiscard]] std::vector<DrawRangeInfo3d> GetRender3dDrawRanges();
+
 // ─── Zeichnen ───────────────────────────────────────────────────────────────
 void DrawMesh(const Mesh& mesh, const mat4& transform);
 void DrawMesh(const Mesh& mesh, const mat4& transform, const Material& material);
@@ -296,8 +476,99 @@ void DrawMesh(const Mesh& mesh, const mat4& transform, const Material& material)
 [[nodiscard]] Mesh BuildTextMesh(const Font3d& font, std::string_view text, f32 size,
                                  f32 depth, MeshQuality quality = MeshQuality::Normal);
 
+// Haelt von BuildTextMesh erzeugte Meshes fuer statischen 3D-Text. Der Cache ist
+// CPU-seitig und enthaelt keine GL-Handles. Der Font muss stabil bleiben oder vor
+// Verschiebung/Zerstoerung clear() aufgerufen werden.
+class TextMeshCache3d {
+public:
+    TextMeshCache3d() = default;
+    ~TextMeshCache3d();
+
+    TextMeshCache3d(const TextMeshCache3d&) = delete;
+    TextMeshCache3d& operator=(const TextMeshCache3d&) = delete;
+    TextMeshCache3d(TextMeshCache3d&&) noexcept;
+    TextMeshCache3d& operator=(TextMeshCache3d&&) noexcept;
+
+    [[nodiscard]] const Mesh& getOrCreate(const Font3d& font, std::string_view text, f32 size,
+                                          f32 depth, MeshQuality quality = MeshQuality::Normal);
+
+    [[nodiscard]] std::shared_ptr<Mesh> getShared(const Font3d& font, std::string_view text,
+                                                  f32 size, f32 depth,
+                                                  MeshQuality quality = MeshQuality::Normal);
+
+    void clear() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+
+private:
+    struct Key {
+        const void*  font{nullptr};
+        std::string  text;
+        f32          size{0.0f};
+        f32          depth{0.0f};
+        MeshQuality  quality{MeshQuality::Normal};
+
+        bool operator==(const Key& other) const noexcept {
+            return font == other.font && text == other.text && size == other.size &&
+                   depth == other.depth && quality == other.quality;
+        }
+    };
+
+    struct KeyHash {
+        std::size_t operator()(const Key& key) const noexcept;
+    };
+
+    std::unordered_map<Key, std::shared_ptr<Mesh>, KeyHash> m_meshes;
+};
+
+// Haelt statische Form-Meshes (Rechteck, Kreis, Ellipse, Polygon, Spline) als
+// 3D-Meshes in der Ebene z = 0. Der Cache ist CPU-seitig und enthaelt keine
+// GL-Handles: dieselbe Form wird nur einmal tesselliert und danach instanziiert.
+class ShapeMeshCache3d {
+public:
+    ShapeMeshCache3d() = default;
+    ~ShapeMeshCache3d();
+
+    ShapeMeshCache3d(const ShapeMeshCache3d&) = delete;
+    ShapeMeshCache3d& operator=(const ShapeMeshCache3d&) = delete;
+    ShapeMeshCache3d(ShapeMeshCache3d&&) noexcept;
+    ShapeMeshCache3d& operator=(ShapeMeshCache3d&&) noexcept;
+
+    [[nodiscard]] std::shared_ptr<Mesh> getShared(const ShapeDescription& description);
+
+    void clear() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+
+private:
+    struct KeyHash {
+        std::size_t operator()(const ShapeDescription& description) const noexcept;
+    };
+
+    std::unordered_map<ShapeDescription, std::shared_ptr<Mesh>, KeyHash> m_meshes;
+};
+
 // Prozedurale Einheitsprimitive. Zentriert im Ursprung, Ausdehnung 1
 // (Kegel/Zylinder von y = -0.5 bis y = +0.5).
+// Einheitsprimitive als CPU-Mesh. GetPrimitiveMesh3d() liefert dafuer stabile
+// Mesh-Objekte: gleiche Argumente ergeben dasselbe Mesh (leb bis Programmende),
+// ohne GL-Handles nach außen.
+enum class PrimitiveKind3d : u8 {
+    Plane,
+    Cube,
+    Tetrahedron,
+    Sphere,
+    Cone,
+    Cylinder,
+    Pyramid,
+    Torus,
+    Knot,
+};
+
+// Segmente/Ringe je Primitive: Sphere(segments, rings), Cone(segments),
+// Cylinder(segments), Torus(majorSegments, minorSegments),
+// Knot(segments, tubeSegments, p, q). 0 bedeutet "Standardwert".
+[[nodiscard]] const Mesh& GetPrimitiveMesh3d(PrimitiveKind3d kind, u32 arg0 = 0u,
+                                             u32 arg1 = 0u, u32 arg2 = 0u, u32 arg3 = 0u);
+
 void DrawPlane(const mat4& transform, Color color);
 void DrawPlane(const mat4& transform, const Material& material);
 void DrawPlane(vec3 center, vec2 size, Color color);

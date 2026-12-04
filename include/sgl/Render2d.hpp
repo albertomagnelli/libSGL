@@ -38,6 +38,7 @@
 #include "Color.hpp"
 #include "Font.hpp"
 #include "Geometry.hpp"
+#include "LineStyle.hpp"
 #include "Types.hpp"
 
 namespace sgl {
@@ -64,6 +65,10 @@ public:
 
     [[nodiscard]] bool isEmpty() const noexcept { return m_commands.empty(); }
     [[nodiscard]] bool isCollecting() const noexcept { return m_collecting; }
+
+    // Zaehlt Aenderungen an Geometrie und Kommandos. Gleiche Revision und gleiche
+    // Groesse bedeuten fuer den Renderer: die GPU-Geometrie darf unveraendert bleiben.
+    [[nodiscard]] u64 getRevision() const noexcept { return m_revision; }
     [[nodiscard]] std::size_t getVertexCount() const noexcept { return m_vertices.size(); }
     [[nodiscard]] std::size_t getIndexCount() const noexcept { return m_indices.size(); }
     [[nodiscard]] std::size_t getCommandCount() const noexcept { return m_commands.size(); }
@@ -94,6 +99,10 @@ private:
     std::vector<u32>     m_indices;
     std::vector<Command> m_commands;
     bool                 m_collecting{false};
+
+    // Zaehlt jede Aenderung an Geometrie oder Kommandos. Der Renderer benutzt ihn,
+    // um gecachte GPU-Geometrie eines Batches zu verwerfen.
+    u64 m_revision{0};
 };
 
 struct Render2dStats {
@@ -105,6 +114,8 @@ struct Render2dStats {
     u64 vertices{0};
     u64 indices{0};
     u64 triangles{0};
+    u64 geometryUploads{0};
+    u64 geometryCacheHits{0};
     f32 gpuTimeMs{0.0f};
 };
 
@@ -141,8 +152,13 @@ private:
 [[nodiscard]] Render2d& GetDefaultRender2d();
 [[nodiscard]] const Render2dStats& GetLastRender2dStats();
 
+// Kompakte Diagnosezeile: Draw-Calls, Kommandos, Texturwechsel, Geometrie-Uploads
+// und Cache-Treffer.
+[[nodiscard]] std::string FormatRender2dStats(const Render2dStats& stats);
+
 // ── Sammlung ────────────────────────────────────────────────────────────────
 void BeginBatch2d(Batch2d* batch = nullptr); // nullptr = Default-Batch
+void AppendBatch2d(Batch2d* batch = nullptr); // weiterfuellen ohne vorher zu loeschen
 void EndBatch2d();
 
 // ── Rendering ───────────────────────────────────────────────────────────────
@@ -167,6 +183,8 @@ void DrawRectangle(f32 x, f32 y, f32 width, f32 height, Color color);
 void DrawRectangleRounded(Rectangle rectangle, f32 roundness, Color color, i32 segments = 8);
 void DrawRectangleRoundedLines(Rectangle rectangle, f32 roundness, Color color,
                                f32 thickness = 1.0f, i32 segments = 8);
+void DrawRectangleRoundedLines(Rectangle rectangle, f32 roundness, Color color,
+                               const LineStyle& style, i32 segments = 8);
 
 void DrawCircle(vec2 center, f32 radius, Color color);
 void DrawCircle(f32 centerX, f32 centerY, f32 radius, Color color);
@@ -180,30 +198,49 @@ void DrawPolygon(std::span<const vec2> points, Color color);
 void DrawPolygon(std::span<const vec2> outline, std::span<const std::span<const vec2>> holes,
                  Color color);
 
+// Linien mit Breite <= 1 zeichnet der Renderer als GL_LINES. Ab Breite > 1
+// werden die Segmente als Maschen expandiert; erst dann wirken Cap, Join und
+// Strichmuster aus LineStyle.
 void DrawLine(vec2 from, vec2 to, Color color, f32 thickness = 1.0f);
+void DrawLine(vec2 from, vec2 to, Color color, const LineStyle& style);
+
 void DrawPolyline(std::span<const vec2> points, Color color, f32 thickness = 1.0f);
+void DrawPolyline(std::span<const vec2> points, Color color, const LineStyle& style);
 
 // Klassische kubische Bezier-Kette: 1 + 3n Punkte
 // [Start, K1, K2, Ende, K1, K2, Ende, ...]. Die Kontrollpunkte liegen
 // ausserhalb der Kurve.
 void DrawBezierSpline(std::span<const vec2> points, Color color, f32 thickness = 1.0f,
                       i32 segmentsPerCurve = 32);
+void DrawBezierSpline(std::span<const vec2> points, Color color, const LineStyle& style,
+                      i32 segmentsPerCurve = 32);
 
 // Catmull-Rom-Spline: alle Punkte liegen auf der Kurve. Die virtuellen
 // Bezier-Kontrollpunkte werden intern berechnet.
 void DrawCatmullRomSpline(std::span<const vec2> points, Color color, f32 thickness = 1.0f,
                           i32 segmentsPerCurve = 32);
+void DrawCatmullRomSpline(std::span<const vec2> points, Color color, const LineStyle& style,
+                          i32 segmentsPerCurve = 32);
 
 void DrawRectangleLines(Rectangle rectangle, Color color, f32 thickness = 1.0f);
+void DrawRectangleLines(Rectangle rectangle, Color color, const LineStyle& style);
 void DrawCircleLines(vec2 center, f32 radius, Color color, f32 thickness = 1.0f);
+void DrawCircleLines(vec2 center, f32 radius, Color color, const LineStyle& style);
 void DrawEllipseLines(vec2 center, f32 radiusX, f32 radiusY, Color color, f32 thickness = 1.0f);
+void DrawEllipseLines(vec2 center, f32 radiusX, f32 radiusY, Color color, const LineStyle& style);
 void DrawEllipseLines(vec2 center, f32 radiusX, f32 radiusY, f32 rotationDegrees, Color color,
                       f32 thickness = 1.0f);
+void DrawEllipseLines(vec2 center, f32 radiusX, f32 radiusY, f32 rotationDegrees, Color color,
+                      const LineStyle& style);
 void DrawTriangleLines(vec2 a, vec2 b, vec2 c, Color color, f32 thickness = 1.0f);
+void DrawTriangleLines(vec2 a, vec2 b, vec2 c, Color color, const LineStyle& style);
 void DrawPolygonLines(std::span<const vec2> points, Color color, f32 thickness = 1.0f);
+void DrawPolygonLines(std::span<const vec2> points, Color color, const LineStyle& style);
 void DrawPolygonLines(std::span<const vec2> outline,
                       std::span<const std::span<const vec2>> holes, Color color,
                       f32 thickness = 1.0f);
+void DrawPolygonLines(std::span<const vec2> outline, std::span<const std::span<const vec2>> holes,
+                      Color color, const LineStyle& style);
 
 // ── Texturen und Sprites ────────────────────────────────────────────────────
 //

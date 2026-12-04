@@ -164,5 +164,6 @@ TEST_CASE("Font3d speichert gebackene Glyphennetze binär",
     REQUIRE(fromMemory.isValid());
     REQUIRE(fromMemory.getGlyphCount() == codepoints.size());
 
+    input.close();
     std::filesystem::remove_all(directory);
 }

@@ -142,6 +142,13 @@ Backend* GetBackend();
 void SetBackend(std::unique_ptr<Backend> backend);
 Window* GetCurrentWindow();
 void SetCurrentWindow(Window* window);
+
+// Globales Hauptfenster (Single-Window-Architektur). GetMainWindow liefert
+// bewusst auch dann das aktuelle Fenster, wenn ein aelteres Beispiel nur
+// CreateWindow/InitWindow benutzt hat.
+Window* GetMainWindow() noexcept;
+void SetMainWindow(Window* window) noexcept;
+void ClearMainWindowIf(Window* window) noexcept;
 std::unique_ptr<Backend> CreatePlatformBackend(Platform platform, Error& error);
 bool InitPlatform(const InitOptions& options, Error& error);
 void TerminatePlatform();

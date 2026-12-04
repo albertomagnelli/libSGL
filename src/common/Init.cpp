@@ -27,6 +27,7 @@ std::expected<void, Error> Init(const InitOptions& options) {
 }
 
 void Terminate() {
+    DestroyMainWindow();
     detail::TerminatePlatform();
     detail::ResetInputStats();
 }

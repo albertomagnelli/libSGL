@@ -107,30 +107,51 @@ public:
 
     // ── Weitere glTF-/Renderparameter ────────────────────────────────────────
     [[nodiscard]] MaterialAlphaMode getAlphaMode() const noexcept { return m_alphaMode; }
-    void setAlphaMode(MaterialAlphaMode mode) noexcept { m_alphaMode = mode; }
+    void setAlphaMode(MaterialAlphaMode mode) noexcept {
+        m_alphaMode = mode;
+        markChanged();
+    }
     [[nodiscard]] bool isTransparent() const noexcept {
         return m_alphaMode == MaterialAlphaMode::Blend;
     }
 
     [[nodiscard]] f32 getAlphaCutoff() const noexcept { return m_alphaCutoff; }
-    void setAlphaCutoff(f32 value) noexcept { m_alphaCutoff = value; }
+    void setAlphaCutoff(f32 value) noexcept {
+        m_alphaCutoff = value;
+        markChanged();
+    }
 
     [[nodiscard]] bool isDoubleSided() const noexcept { return m_doubleSided; }
-    void setDoubleSided(bool value) noexcept { m_doubleSided = value; }
+    void setDoubleSided(bool value) noexcept {
+        m_doubleSided = value;
+        markChanged();
+    }
 
     // Ob das Material in Schatten-Maps gerendert wird. Rein emissive
     // Lichtquellen (Glühbirnen) setzen das auf false.
     [[nodiscard]] bool castsShadow() const noexcept { return m_castsShadow; }
-    void setCastsShadow(bool value) noexcept { m_castsShadow = value; }
+    void setCastsShadow(bool value) noexcept {
+        m_castsShadow = value;
+        markChanged();
+    }
 
     [[nodiscard]] f32 getNormalScale() const noexcept { return m_normalScale; }
-    void setNormalScale(f32 value) noexcept { m_normalScale = value; }
+    void setNormalScale(f32 value) noexcept {
+        m_normalScale = value;
+        markChanged();
+    }
 
     [[nodiscard]] f32 getOcclusionStrength() const noexcept { return m_occlusionStrength; }
-    void setOcclusionStrength(f32 value) noexcept { m_occlusionStrength = value; }
+    void setOcclusionStrength(f32 value) noexcept {
+        m_occlusionStrength = value;
+        markChanged();
+    }
 
     [[nodiscard]] f32 getEmissiveStrength() const noexcept { return m_emissiveStrength; }
-    void setEmissiveStrength(f32 value) noexcept { m_emissiveStrength = value; }
+    void setEmissiveStrength(f32 value) noexcept {
+        m_emissiveStrength = value;
+        markChanged();
+    }
 
     // ── Normale ──────────────────────────────────────────────────────────────
     // Erwartet eine Tangent-Space-Normalenmap im 0..1-kodierten RGB-Format.
@@ -158,6 +179,7 @@ public:
 
 private:
     void updateSize() noexcept;
+    void markChanged() noexcept { ++m_id; }
 
     u64 m_id{0};
 

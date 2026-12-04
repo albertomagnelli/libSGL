@@ -143,6 +143,8 @@ void ReportWin32Error(ErrorCode code, const char* context) {
     ReportError(code, buffer);
 }
 
+constexpr const wchar_t* kWindowClassName = L"sglWindowClass";
+
 struct State {
     HINSTANCE instance = nullptr;
     ATOM windowClass = 0;
@@ -885,8 +887,16 @@ bool Win32BackendImpl::init(const InitOptions&, Error& error) {
     windowClass.hInstance = g_state.instance;
     windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     windowClass.hbrBackground = nullptr;
-    windowClass.lpszClassName = L"sglWindowClass";
+    windowClass.lpszClassName = kWindowClassName;
     g_state.windowClass = RegisterClassExW(&windowClass);
+    if (!g_state.windowClass) {
+        // Nach Terminate()/Re-Init im selben Prozess kann die Klasse noch
+        // registriert sein: einmal entfernen und erneut registrieren.
+        if (GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            UnregisterClassW(kWindowClassName, g_state.instance);
+            g_state.windowClass = RegisterClassExW(&windowClass);
+        }
+    }
     if (!g_state.windowClass) {
         ReportWin32Error(ErrorCode::PlatformError,
                          "Win32-Fensterklasse konnte nicht registriert werden");
@@ -917,6 +927,10 @@ void Win32BackendImpl::terminate() {
     g_state.monitors.clear();
     g_state.monitorCallback = nullptr;
     g_state.joystickCallback = nullptr;
+    if (g_state.windowClass != 0) {
+        UnregisterClassW(kWindowClassName, g_state.instance);
+        g_state.windowClass = 0;
+    }
     timeEndPeriod(g_state.timerResolution);
     g_state.initialized = false;
 }

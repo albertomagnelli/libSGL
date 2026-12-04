@@ -41,6 +41,7 @@ class Scene;
 namespace engine {
 class FrameGraph;
 class InputMap;
+class InputSystem;
 }
 
 // Zeitinformationen des aktuellen Frames.
@@ -126,10 +127,10 @@ public:
     [[nodiscard]] const engine::FrameGraph* getFrameGraph() const noexcept {
         return m_frameGraph.get();
     }
-    [[nodiscard]] engine::InputMap* getInputMap() noexcept { return m_inputMap.get(); }
-    [[nodiscard]] const engine::InputMap* getInputMap() const noexcept {
-        return m_inputMap.get();
-    }
+    [[nodiscard]] engine::InputMap* getInputMap() noexcept;
+    [[nodiscard]] const engine::InputMap* getInputMap() const noexcept;
+    [[nodiscard]] engine::InputSystem* getInputSystem() noexcept;
+    [[nodiscard]] const engine::InputSystem* getInputSystem() const noexcept;
 
     // Beendet die Schleife nach dem aktuellen Schritt. Setzt zusätzlich das
     // Close-Flag des Fensters.
@@ -155,7 +156,7 @@ private:
     std::unique_ptr<Window> m_window;
     std::unique_ptr<scene::Scene> m_scene;
     std::unique_ptr<engine::FrameGraph> m_frameGraph;
-    std::unique_ptr<engine::InputMap> m_inputMap;
+    std::unique_ptr<engine::InputSystem> m_inputSystem;
     FrameTiming m_timing{};
     bool m_exitRequested{false};
 };

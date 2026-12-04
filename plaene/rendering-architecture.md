@@ -1069,6 +1069,12 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** –  
 **Größe:** S
 
+**Status:** umgesetzt. Die Ownership-Regeln sind in diesem Plan und in den
+Implementierungsnotizen festgehalten: genau ein Fenster, ein Kontext, ein
+RenderDevice pro Kontext; das Fenster-Handle ist global (`GetMainWindow()`) und
+in keiner ECS-Komponente; Assets leben als `shared_ptr` in der Szene,
+GPU-Ressourcen besitzt der Renderer.
+
 ### T02 – Asset-Handle-Typen und Registry-Skeleton
 **Ziel:** Stabile IDs für Meshes, Materialien, Texturen, Fonts.
 
@@ -1080,6 +1086,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Handles sind kopierbar, Registry findet Assets, entfernte Assets liefern ungültige Handles.  
 **Abhängig von:** T01  
 **Größe:** S
+
+**Status:** umgesetzt. `sgl/AssetRegistry.hpp` liefert `AssetId` mit Generation,
+`AssetHandle<T>`, `AssetIdHash` und die Registry mit `add`/`contains`/`remove`/
+`name`; entfernte Handles bleiben ungueltig (`tests/test_asset_registry.cpp`).
 
 ### T03 – RenderDevice/Context-Skeleton
 **Ziel:** Ein einziges RenderDevice für das Hauptfenster.
@@ -1093,6 +1103,12 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Fenster erzeugen, RenderDevice erzeugen, sauber zerstören.  
 **Abhängig von:** T01  
 **Größe:** S
+
+**Status:** umgesetzt. `Render3dDevice` und `Render2dDevice` haengen an einem
+OpenGL-Kontext (Geruete-Map nach Kontext), `App` fuehrt Fenster und Geraete, und
+`CreateMainWindow()`/`GetMainWindow()`/`DestroyMainWindow()` verwalten das globale
+Handle; `Terminate()` zerstoesert das Hauptfenster vor der Plattform-
+Terminierung.
 
 ---
 
@@ -1110,6 +1126,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T02, T03  
 **Größe:** S
 
+**Status:** umgesetzt. `Render3dDevice` fuehrt `GeometryPool3d` mit `GpuMesh3d`-Eintraegen (Range, Revision, Bounds, AssetId, `lastUse`), CPU-Spiegeln und Kapazitaeten. Der Pool waechst inkrementell, Karenzzeit (`meshGraceFrames`) und Obergrenze (`maxPoolMeshes`) begrenzen ihn, der AssetId-Index `byAsset` findet Eintraege nach einem Objektumzug wieder.
+
 ### T05 – Mesh-Upload und Invalidierung
 **Ziel:** Meshes hochladen und bei Datenänderung gezielt neu uploaden.
 
@@ -1121,6 +1139,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Unveränderte Meshes bleiben unangetastet; geändertes Mesh wird aktualisiert.  
 **Abhängig von:** T04  
 **Größe:** M
+
+**Status:** umgesetzt. `EnsureMeshes()` haengt neue Meshes in freien Pufferbereich an (`geometryPoolAppends`), laedt geaenderte Meshes nur in ihrer eigenen Range neu (`geometryPoolUpdates`) und entfernt ungenutzte Ranges nach der Karenzzeit bzw. der Obergrenze (`geometryPoolEvictions`).
 
 ### T06 – Instance-Record und Layout
 **Ziel:** Kompaktes Datenlayout für dynamische Instanzen.
@@ -1134,6 +1154,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T02  
 **Größe:** S
 
+**Status:** umgesetzt. `RenderInstanceRecord` (Transform, Mesh-/Material-Zeiger,
+AssetIds, Flags, Slot) und `Batch3d::Instance` bilden Transform + Mesh + Material
+ab; die GPU-Layouts der Instanz-SSBOs sind in den Notizen dokumentiert.
+
 ### T07 – Dynamischer InstanceBuffer
 **Ziel:** Instanzdaten pro Frame hochladen, ohne Geometrie anzufassen.
 
@@ -1145,6 +1169,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** 1.000 Instanzen ändern sich pro Frame, ohne Mesh-Upload.  
 **Abhängig von:** T06  
 **Größe:** M
+
+**Status:** umgesetzt. Instanzen laufen ueber die Ring-Slots von `Batch3d` und zusaetzlich ueber persistente Instanz-SSBOs. Ein unveraendertes Frame-Layout ueberspringt den Upload (`instanceUploadSkips`); aendert sich nur eine Instanz, schreibt `UploadInstanceDelta()` nur diese Matrix (`instanceSlotUploads`).
 
 ### T08 – Draw-Gruppen-Builder
 **Ziel:** Instanzen nach Mesh und Material gruppieren.
@@ -1158,6 +1184,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T06  
 **Größe:** M
 
+**Status:** umgesetzt. `BuildDrawGroups()` gruppiert stabil nach Mesh und
+Material, `ExtractSystem::groupIndexFor()` vergibt stabile Gruppennummern, und
+der Renderer faellt Gruppen zusaetzlich nach Inhaltart.
+
 ### T09 – Per-Mesh instanced Draw
 **Ziel:** Statische Geometrie mit dynamischen Instanzen zeichnen.
 
@@ -1170,6 +1200,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T04, T07, T08  
 **Größe:** M
 
+**Status:** umgesetzt. Der Frame zeichnet ueber indirekte Kommandos mit `firstIndex`/`baseVertex` pro Mesh- und Materialgruppe; die Mesh-Ranges bleiben ueber Frames stabil. Engine-`DrawGroup`-Grenzen und Renderer-Gruppen sind gegeneinander getestet.
+
 ### T10 – Renderer-Frame-API
 **Ziel:** Einheitlicher Frame-Ablauf.
 
@@ -1181,6 +1213,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Minimales Programm rendert mit der neuen API einen Frame.  
 **Abhängig von:** T03  
 **Größe:** S
+
+**Status:** umgesetzt. `BeginFrame3d`/`SubmitBatch3d`/`EndFrame3d`, der
+`engine::FrameGraph` mit `beginFrame`/`endFrame` und die 2D-Pfade bilden den
+Frame-Ablauf; Clear und Viewport liegen in der Verantwortung des Renderers.
 
 ---
 
@@ -1198,6 +1234,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T02  
 **Größe:** S
 
+**Status:** umgesetzt. `scene::Transform`, `engine::MeshRenderer`,
+`engine::PrimitiveRenderer`, `engine::ShapeRenderer`, `engine::Text3d` und
+`engine::RenderInstance` sind ECS-Komponenten ohne GL-Handles; `StaticRender`,
+`DynamicRender` und `RenderDirty` sind Marker dafuer.
+
 ### T12 – InputSystem
 **Ziel:** Rohinput aus dem einzigen Hauptfenster in einen zentralen `InputState` schreiben.
 
@@ -1211,6 +1252,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Gameplay-Systeme lesen nur `InputState`; kein direkter Fenster-/Input-Zugriff außerhalb des InputSystems.  
 **Abhängig von:** T11  
 **Größe:** S
+
+**Status:** umgesetzt. `sgl::engine::InputSystem` und `sgl::engine::InputState` sind implementiert; `RegisterInputSystem()` registriert ein flecs-System in `flecs::PreUpdate`.
 
 ### T12b – Single-Window-Integration und Input-Fassade
 **Ziel:** Fenster, Renderer und Input endgültig auf genau eine Quelle zusammenführen.
@@ -1226,6 +1269,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T03, T12  
 **Größe:** M
 
+**Status:** umgesetzt. `CreateMainWindow()`, `GetMainWindow()`, `HasMainWindow()` und `DestroyMainWindow()` sind als Single-Window-Fassade vorhanden. `engine::InputSystem` liest das Hauptfenster bzw. explizit übergebenes Fenster und schreibt den ECS-Singleton `engine::InputState`. Die neuen ECS-Beispiele nutzen ausschließlich diese Fassade.
+
 ### T13 – Camera- und PlayerMovement-Systeme
 **Ziel:** Input in Kamera-/Spielerbewegung übersetzen.
 
@@ -1239,6 +1284,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T12  
 **Größe:** M
 
+**Status:** in den neuen ECS-Beispielen umgesetzt. Die Beispiele enthalten lokale `CameraController`/`PlayerController` und lesen nur `engine::InputState`.
+
 ### T14 – Dirty Tracking
 **Ziel:** Nur geänderte Instanzen aktualisieren.
 
@@ -1250,6 +1297,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Unveränderte statische Instanzen werden nicht neu geschrieben.  
 **Abhängig von:** T11  
 **Größe:** M
+
+**Status:** umgesetzt. `OnSet`-Observer und der Marker `engine::RenderDirty`:
+nur geaenderte statische Instanzen werden neu extrahiert, und `RenderSystem`
+entfernt den Marker nach der Extraktion.
 
 ### T15 – ExtractSystem
 **Ziel:** ECS-Entities in Instanzdaten übersetzen.
@@ -1264,6 +1315,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T08, T14  
 **Größe:** M
 
+**Status:** umgesetzt. `engine::ExtractSystem` trennt statische und dynamische
+Records, schreibt nur Dirty-/dynamische Entities neu und erzeugt kompakte
+Draw-Gruppen mit stabilen Gruppennummern (`staticRevision()`, `groupCount()`).
+
 ### T16 – Slot-Allokation und Free-List
 **Ziel:** Instanz-Slots bei Add/Remove verwalten.
 
@@ -1275,6 +1330,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Entities können zur Laufzeit erzeugt/zerstört werden, ohne Slots zu leaken.  
 **Abhängig von:** T11  
 **Größe:** M
+
+**Status:** umgesetzt. `RenderSlotAllocator` mit Free-List und Slot-Reuse;
+Observer geben Slots bei Entity-Zerstoerung frei und stellen sie wieder bereit
+(`tests/test_render_instance.cpp`, `tests/test_extract_system.cpp`).
 
 ### T17 – RenderSystem 3D
 **Ziel:** Statische und dynamische Meshes sowie HUD zeichnen.
@@ -1288,6 +1347,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** 3D-Szene mit statischem Level und dynamischen Objekten rendert.  
 **Abhängig von:** T09, T15  
 **Größe:** M
+
+**Status:** umgesetzt. `engine::RenderSystem` fuellt den persistenten statischen
+Batch, den dynamischen Batch und den 3D-Text, uebergibt alles an `Render3d` und
+haengt den 2D-/HUD-Pass an; Kamera und Lichter kommen aus der Szene.
 
 ---
 
@@ -1305,6 +1368,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T10  
 **Größe:** M
 
+**Status:** umgesetzt (als Batch-Pfad, nicht als eigene Klasse): alle 2D-Fills
+laufen ueber `Render2dDevice` mit GPU-Geometrie pro Batch (LRU-Cache statt
+Per-Frame-Ring); statische Formen kommen zusaetzlich aus `StaticBatch2d` und
+`ShapeMeshes`.
+
 ### T19 – LineBatch2d (Basis)
 **Ziel:** Linien und Polylinien als Quads zeichnen.
 
@@ -1316,6 +1384,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** `DrawLine`/`DrawPolyline` funktionieren.  
 **Abhängig von:** T10  
 **Größe:** M
+
+**Status:** umgesetzt. `DrawLine`/`DrawPolyline` laufen ueber denselben
+Tessellator (`sgl::detail::TessellateStroke`); Breite und Farbe wirken pro
+Kommando, duenne Linien bleiben `GL_LINES`.
 
 ### T20 – Line Joins, Caps, AA
 **Ziel:** Hochwertige Linien.
@@ -1330,6 +1402,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T19  
 **Größe:** M
 
+**Status:** umgesetzt. Caps (Butt/Square/Round), Joins (Miter/Bevel/Round),
+Miter-Limit und Strichmuster sind oeffentlich (`LineStyle`) und wirken in der
+dynamischen 2D-API, in `StaticBatch2d` und in den statischen Form-Meshes;
+Kantenglaettung kommt aus MSAA.
+
 ### T21 – TexturedBatch2d
 **Ziel:** Texturen und Sprites effizient sammeln.
 
@@ -1341,6 +1418,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** `DrawTexture`/`DrawSprite` laufen über den Batch.  
 **Abhängig von:** T10  
 **Größe:** M
+
+**Status:** umgesetzt. `DrawTexture`/`DrawSprite` laufen ueber den 2D-Batch mit
+Tint, Flip und Origin; die Gruppierung folgt der Textur bzw. dem
+Bindless-Handle.
 
 ### T22 – TextBatch2d
 **Ziel:** Bitmap-/SDF-/MSDF-Text als Quads.
@@ -1355,6 +1436,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T21  
 **Größe:** M
 
+**Status:** umgesetzt. `DrawText` laeuft ueber den 2D-Textpfad mit persistentem
+Glyphenatlas; `Font` deckt Bitmap, SDF und MSDF ab (`FromSdf`, `FromMsdf`,
+`LoadSdf`, `LoadMsdf`).
+
 ### T23 – Immediate2d-Kompatibilitätsschicht
 **Ziel:** Bestehende Draw-Funktionen bleiben nutzbar.
 
@@ -1366,6 +1451,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Alte 2D-Beispiele laufen ohne API-Bruch.  
 **Abhängig von:** T18, T19, T21, T22  
 **Größe:** S
+
+**Status:** umgesetzt. Die bestehende 2D-API (`DrawRectangle`, `DrawLine`,
+`DrawTexture`, `DrawText` und Co.) laeuft unveraendert durch den Batch-Pfad;
+kein persistenter Mesh-Zwang, alle 2D-Beispiele laufen ohne API-Bruch.
 
 ### T24 – HUD-Pass
 **Ziel:** HUD immer über der Szene zeichnen.
@@ -1379,6 +1468,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T23  
 **Größe:** S
 
+**Status:** umgesetzt. Der 2D-Pass zeichnet nach dem 3D-Pass mit eigenem
+Depth-/Blend-State; die Beispiele haengen HUD-Text und -Formen als eigenen
+2D-Abschnitt an, und die HUD-Zeilen zeigen die Renderer-Statistik.
+
 ### T25 – Statische 2D-Builder
 **Ziel:** Formen einmal backen.
 
@@ -1391,6 +1484,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T04  
 **Größe:** M
 
+**Status:** umgesetzt. `sgl/ShapeMeshes.hpp` liefert `BuildRectangleMesh`, `BuildCircleMesh`, `BuildEllipseMesh` und `BuildPolygonMesh` (mit Löchern) als `sgl::Mesh` in der Ebene `z = 0`. Solche Meshes werden über den Geometrie-Pool nur einmal hochgeladen und über Instanzen vervielfältigt. `ShapeDescription` und `BuildShapeMesh3d()` beschreiben eine Form rein auf der CPU, `ShapeMeshCache3d` haelt identische Beschreibungen als identisches Mesh, und die ECS-Komponente `engine::ShapeRenderer` instanziiert sie ohne Mesh- oder GL-Referenz in der Komponente.
+
 ### T26 – Spline-Flattening und Baking
 **Ziel:** Bezier/Catmull-Rom korrekt in Linien umsetzen.
 
@@ -1402,6 +1497,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** `DrawBezierSpline`/`DrawCatmullRomSpline` funktionieren dynamisch und gebacken.  
 **Abhängig von:** T19  
 **Größe:** M
+
+**Status:** umgesetzt. Der dynamische Pfad (`DrawBezierSpline`, `DrawCatmullRomSpline`) flattet mit Segmentzahl 2..256; `BuildSplineMesh` backt dieselbe Kurve als Maschenstreifen mit Dicke und Bogenlaengen-UVs.
 
 ---
 
@@ -1419,6 +1516,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T04  
 **Größe:** M
 
+**Status:** umgesetzt. `PrimitiveCache3d` schluesselt nach Primitivart und
+Segmentzahl, `GetPrimitiveMesh3d()` liefert das gecachte Mesh oeffentlich, und
+`engine::PrimitiveRenderer` instanziiert es ohne neue Vertexdaten pro Frame.
+
 ### T28 – PrimitiveBatch3d
 **Ziel:** Primitive als Instanzen zeichnen.
 
@@ -1430,6 +1531,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Viele Primitive mit wenigen Draw-Calls.  
 **Abhängig von:** T09, T27  
 **Größe:** M
+
+**Status:** umgesetzt (ohne eigene Klasse): Primitive laufen als Instanzen durch
+`Batch3d` und die Draw-Gruppen; gleiche Primitivart und Material verschmelzen
+zu einer Gruppe mit einem Draw-Call, eine eigene `PrimitiveBatch3d` ist nicht
+noetig.
 
 ### T29 – MeshBatch3d
 **Ziel:** Allgemeine Meshes instanziert zeichnen.
@@ -1443,6 +1549,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T09  
 **Größe:** S
 
+**Status:** umgesetzt. `Batch3d::addInstance`, `engine::MeshRenderer` und der
+Geometrie-Pool zeichnen allgemeine Meshes instanziert: statisch persistent,
+dynamisch pro Frame.
+
 ### T30 – Font3d-Text-Mesh-Cache
 **Ziel:** Text-Meshes nicht jeden Frame neu bauen.
 
@@ -1454,6 +1564,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Statischer 3D-Text löst keinen Rebuild pro Frame aus.  
 **Abhängig von:** T29  
 **Größe:** M
+
+**Status:** umgesetzt. `TextMeshCache3d` schluesselt nach Font, Text, Groesse,
+Tiefe und Qualitaet; statischer 3D-Text (`StaticRender`) laeuft ueber den
+persistenten Batch und loest ohne Aenderung keinen Rebuild aus.
 
 ---
 
@@ -1472,6 +1586,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T09, T15  
 **Größe:** L
 
+**Status:** umgesetzt. Der Geometrie-Pool haengt Meshes in freien Bereich an
+(Free-List-artige Ranges, Compaction), der Bindless-Pfad zeichnet den Frame in
+einem `glMultiDrawElementsIndirect`-Aufruf fuer Dreiecke und einem zweiten fuer
+Linien, ohne statische Re-Uploads.
+
 ### T33 – GPU-Culling
 **Ziel:** CPU bei großen Szenen entlasten.
 
@@ -1483,6 +1602,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Sichtbarkeits-Culling läuft auf der GPU.  
 **Abhängig von:** T32  
 **Größe:** L
+
+**Status:** umgesetzt. Compute-Culling ueber Instanz-SSBOs (`glDispatchCompute`
+fuer Instanzen und Kommandos), aktivierbar ueber `Render3dSettings::gpuCulling`
+mit Schwelle `gpuCullingThreshold`; `stats.gpuCulling` zeigt den gewaehlten Pfad.
 
 ---
 
@@ -1500,6 +1623,11 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T05, T09  
 **Größe:** S
 
+**Status:** umgesetzt. `tests/test_render_cache.cpp` zaehlt Uploads: gleiche
+Szene laedt nach Frame 1 nichts nach, Karenzzeit, Obergrenzen, Churn und
+Compaction sind getestet; Model- und Font-Assets laufen persistent
+(`tests/test_draw_assets.cpp`).
+
 ### T35 – Tests: dynamische Instanzen
 **Ziel:** Sicherstellen, dass nur Instanzdaten aktualisiert werden.
 
@@ -1511,6 +1639,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Mesh bleibt unverändert, Instanzdaten ändern sich.  
 **Abhängig von:** T07, T15  
 **Größe:** S
+
+**Status:** umgesetzt. Transform-Aenderung erhoht nur Instanz-Uploads
+(`[render3d][cache][slotupload]`, `[engine][rendersystem][instancecache]`), die
+Mesh-Upload-Zaehler bleiben stehen.
 
 ### T36 – Tests: Draw-API
 **Ziel:** Alle 2D-/3D-Zeichenfunktionen abdecken.
@@ -1524,6 +1656,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Abhängig von:** T23, T28, T29  
 **Größe:** M
 
+**Status:** umgesetzt. `tests/test_draw_api.cpp` (`[drawapi][2d]`, `[drawapi][3d]`, `[drawapi][empty]`) spielt die 2D- und 3D-Zeichenfunktionen headless durch, einschliesslich entarteter und leerer Eingaben. Dabei wurden zwei Statistik-Luecken geschlossen: ein leerer 3D-Frame meldet jetzt eigene null-Werte statt der des vorherigen Frames, und der 2D-GPU-Timer gehoert pro Kontext zum `Render2dDevice` statt einem `thread_local` Objekt.
+
 ### T37 – Debug-Overlay und Metriken
 **Ziel:** Draw-Calls, Uploads, Instanzen sichtbar machen.
 
@@ -1535,6 +1669,10 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Performance-Engpässe sind sichtbar.  
 **Abhängig von:** T24  
 **Größe:** M
+
+**Status:** umgesetzt. `FormatRender3dStats()`/`FormatRender2dStats()` zeigen
+Draw-Calls, Instanzen, Pool-Laengen, Upload- und Compaction-Zaehler sowie
+GPU-Zeit (`gpuTimeMs`); die HUD-Zeilen der Beispiele nutzen sie.
 
 ### T38 – Beispiele und Dokumentation
 **Ziel:** Die Architektur praktisch zeigen.
@@ -1550,6 +1688,8 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 **Akzeptanz:** Beispiele bauen und laufen; Dokumentation beschreibt die Pfade; nur ein Fenster.  
 **Abhängig von:** T17, T23, T28  
 **Größe:** M
+
+**Status:** umgesetzt. `examples/2d/2d_ecs.cpp` und `examples/3d/3d_ecs.cpp` bauen und nutzen `CreateMainWindow()`, `RegisterInputSystem()`, `RegisterRenderSystem()` und `FrameGraph()`. Der README-Abschnitt "Single-Window- und ECS-Renderarchitektur" beschreibt die statischen und dynamischen Renderpfade, ExtractSystem/InstanceBuffer/DrawGroups, die GPU-Cache-Diagnose inklusive Stats-Felder, den 2D-Geometrie-Cache, Karenzzeit und Pool-Grenze, die Delta-Instanz-Uploads sowie Formen (`ShapeMeshes`, `ShapeRenderer`).
 
 ---
 
@@ -1581,3 +1721,782 @@ Die Aufgaben sind bewusst klein gehalten. Jede Aufgabe soll in sich abgeschlosse
 - Input ausschließlich über das `InputSystem`.
 - HUD und 3D/2D-Szene rendern gemeinsam.
 - Dokumentation/Beispiel aktualisiert.
+
+---
+
+## 23. Umsetzungsstatus (Stand 2026-12-04)
+
+### Umgesetzt
+
+- **Single-Window-Fassade:**
+  - `CreateMainWindow(const WindowHints&)`
+  - `CreateMainWindow(i32 width, i32 height, std::string_view title, i32 samples = 4)`
+  - `GetMainWindow()`
+  - `HasMainWindow()`
+  - `DestroyMainWindow()`
+  - Internes Hauptfenster-Registry in `sgl::detail` mit `SetMainWindow()` und `ClearMainWindowIf()`.
+  - `Window::~Window()` und `TerminatePlatform()` bereinigen das globale Handle.
+  - `Terminate()` zerstört das Hauptfenster vor der Plattform-Terminierung.
+
+- **Zentrale Input-Fassade:**
+  - `sgl::engine::InputState` als kleiner ECS-Singleton ohne Fenster-/GL-Handles.
+  - `sgl::engine::InputSystem` mit Standardaktionen `move`, `look`, `fire`, `primary`, `quit`.
+  - `InputSystem::update(Window*)`, `update(const Window&)`, `update(const sgl::InputState&)`.
+  - ECS-Schreibvarianten `update(..., flecs::world&)`.
+  - `RegisterInputSystem()` registriert ein flecs-System in `flecs::PreUpdate`.
+  - `App` besitzt jetzt `engine::InputSystem`; `getInputMap()` bleibt für Kompatibilität erhalten.
+
+- **ECS-Komponenten für Lebensdauer-Marker:**
+  - `sgl::engine::StaticRender`
+  - `sgl::engine::DynamicRender`
+  - `sgl::engine::RenderDirty`
+  - Diese Marker enthalten keine GL-Objekte und sind flecs-tauglich.
+
+- **Beispiele:**
+  - `examples/2d/2d_ecs.cpp`: 2D-Szene mit `CreateMainWindow()`, `InputSystem`, `RenderSystem`, `FrameGraph`, HUD und Spielerbewegung.
+  - `examples/3d/3d_ecs.cpp`: 3D-Szene mit statischem Boden, Spieler, vielen Cube-Instanzen, Kamera-/Spieler-Systemen und HUD.
+  - `examples/2d/2d_scratch.cpp` nutzt jetzt `CreateMainWindow()`/`DestroyMainWindow()`.
+
+- **Tests:**
+  - `tests/test_input_system.cpp`: Rohinput → `engine::InputState`, quit-Kante, ECS-Singleton.
+  - `tests/test_main_window.cpp`: Hauptfenster wird nur einmal erzeugt, global gefunden und sauber zerstört.
+  - `tests/test_meshfont.cpp`: Datei-Handle wird vor `remove_all()` geschlossen; Windows-Test läuft stabil.
+- `README.md`: neuer Abschnitt zur Single-Window-/ECS-Renderarchitektur und zu den neuen ECS-Beispielen.
+
+### Umgesetzt in der zweiten Runde
+
+- **T02 AssetHandles/Registry:**
+  - `AssetId`, `AssetHandle<T>`, `AssetRegistry` mit Generation und Free-List.
+  - `tests/test_asset_registry.cpp`.
+
+- **T06/T08/T16 Instanz- und Slot-Infrastruktur:**
+  - `RenderInstance`, `RenderInstanceRecord`, `DrawGroup`, `InstanceBuffer`,
+    `RenderSlotAllocator`, `BuildDrawGroups`.
+  - Slot-Free-List mit OnAdd/OnRemove-Observern im `ExtractSystem`.
+  - `tests/test_render_instance.cpp` und `tests/test_extract_system.cpp`.
+
+- **T14/T15 Dirty Tracking und ExtractSystem:**
+  - `ExtractSystem` übersetzt `MeshRenderer`/`Transform` in Instanzrecords.
+  - Statische Records werden nur bei `RenderDirty` oder Strukturänderung neu
+    aufgebaut.
+  - Dynamische Records werden pro Frame extrahiert.
+  - Draw-Gruppen werden nach Mesh/Material gruppiert.
+
+- **T17 RenderSystem 3D:**
+  - `RenderSystem` nutzt intern `ExtractSystem`.
+  - Statische und dynamische Mesh-Instanzen werden getrennt gezählt und in
+    `Batch3d` übersetzt.
+  - HUD/Text bleibt als separater 2D-Pass im FrameGraph.
+
+- **T34/T35 persistente Meshes und dynamische Instanzen:**
+  - `Render3dStats` enthält `geometryPoolRebuilds`, `geometryPoolCacheHits`,
+    `materialUploads` und `instanceUploads`.
+  - `tests/test_render_cache.cpp` prüft: gleiches Mesh -> kein zweiter
+    Geometrie-Pool-Rebuild; Transform-Änderung -> mehr Instanz-Uploads.
+
+- **T37 Debug-Overlay und Metriken:**
+  - `FormatRender3dStats()` als kompakte HUD-Zeile.
+  - `2d_ecs` und `3d_ecs` zeigen Render-Metriken im HUD.
+
+### Umgesetzt in der dritten Runde
+
+- **T04/T05 GPU-Cache intern expliziter:**
+  - Interne `GpuMesh3d`-Struktur mit `bounds`, Datenzeigern, Counts und
+    `revision`.
+  - `GeometryPool3d::revision` steigt nur bei echtem Rebuild.
+  - `Material::getId()` ist jetzt eine Aenderungsrevision; Setter invalidieren
+    den Material-Cache.
+  - `Render3dStats` zeigt `geometryPoolMeshes`, `geometryPoolRevision` und
+    `materialCacheSize`.
+  - `tests/test_render_cache.cpp` prueft Material-Aenderung ohne
+    Geometrie-Pool-Rebuild.
+  - Oeffentliche Diagnose: `GetRender3dMeshCacheInfo()` und
+    `GetRender3dMaterialCacheInfo()` liefern Mesh-Revision, `baseVertex`,
+    `bounds`, `materialId` und Map-Anzahl ohne GL-Handles.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][info]`).
+
+- **T07/T09 persistente Instanzpfade:**
+  - `Batch3d::addInstance(mesh, transform, material)` fuellt einen Batch direkt,
+    ohne Sammel-Modus.
+  - `ExtractSystem::staticRevision()` steigt nur bei echtem statischen Rebuild.
+  - `RenderSystem` haelt einen persistenten `staticBatch3d()` fuer die statische
+    Szene und baut ihn nur bei Revisions- oder Kameraenderung neu um.
+  - Statische Instanzen werden nicht mehr pro Frame sortiert und neu abgelegt;
+    dynamische Instanzen bleiben im Per-Frame-Pfad.
+  - `staticBatchRebuilds()` macht das Verhalten messbar.
+  - `Batch3d` traegt `getId()`/`getRevision()`; `Render3d` cacht das CPU-Layout
+    unveraenderter Batches (`BatchLayout3d`) und sammelt Instanzen nur bei
+    Aenderung neu.
+  - `Render3dStats::batchLayoutRebuilds` und `batchLayoutCacheHits` zeigen das
+    Verhalten, `FormatRender3dStats()` als `layout=`/`layoutHit=`.
+  - `tests/test_render_system_static.cpp` (`[engine][rendersystem][staticbatch3d]`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][staticbatch]`,
+    `[render3d][cache][batchlayout]`).
+
+- **T18–T26 statischer 2D-Bau:**
+  - `sgl::StaticBatch2d` sammelt Rechtecke, Kreise, Ellipsen, Dreiecke, Polygone,
+    Linien und Polylinien als wiederverwendbaren `Batch2d`.
+  - `AppendBatch2d()` fuellt einen bestehenden `Batch2d` weiter, ohne ihn zu
+    loeschen.
+  - `RenderSystem` nutzt `AppendBatch2d()` fuer Text nach Sprites.
+  - `RenderSystem` besitzt einen eigenen `StaticBatch2d`
+    (`renderSystem.staticBatch2d()`), baut ihn pro Frame und reicht ihn vor den
+    dynamischen 2D-Kommandos ein.
+  - `2d_ecs` nutzt einen statischen 2D-Hintergrund.
+  - `tests/test_static_batch2d.cpp`.
+  - `tests/test_render_system_static2d.cpp`.
+
+- **T27–T30 Font3d-Text-Mesh-Cache:**
+  - `sgl::TextMeshCache3d` cacht `BuildTextMesh`-Meshes nach Font, Text, Size,
+    Depth und Quality.
+  - `getShared()` liefert `shared_ptr<Mesh>` fuer `MeshRenderer`.
+  - Neue ECS-Komponente `engine::Text3d` nutzt den internen Cache direkt im
+    `RenderSystem`.
+  - `3d_ecs` nutzt `Text3d` fuer gecachten statischen 3D-Text.
+  - `tests/test_text_mesh_cache.cpp`.
+  - `tests/test_render_system_text3d.cpp`.
+  - `tests/test_primitive_cache.cpp` prueft den bestehenden PrimitiveCache3d.
+
+- **Backend-Korrektur:**
+  - Der Win32-Backend entfernt die Fensterklasse bei `Terminate()` und
+    behandelt `ERROR_CLASS_ALREADY_EXISTS` beim erneuten Initialisieren.
+  - Mehrere `CreateMainWindow()`/`DestroyMainWindow()`-Zyklen laufen damit im
+    selben Prozess; OpenGL-Tests in einem Testlauf werden nicht mehr
+    uebersprungen.
+
+- **T27–T30 Primitive-Cache nach außen gekehrt:**
+  - `sgl::PrimitiveKind3d` und `sgl::GetPrimitiveMesh3d(kind, arg0..arg3)` liefern
+    die stabilen Einheitsprimitive als CPU-`Mesh` ohne GL-Handles.
+  - Neue ECS-Komponente `engine::PrimitiveRenderer` ohne eigenes Mesh-Asset.
+  - `ExtractSystem` behandelt `PrimitiveRenderer` wie `MeshRenderer`
+    (Slots, Dirty-Observer, statische/dynamische Records).
+  - `3d_ecs` nutzt `PrimitiveRenderer` fuer Boden und 120 Blocks.
+  - `tests/test_primitive_renderer.cpp`.
+
+### Umgesetzt in der vierten Runde
+
+- **T07/T09 Frame-Layout-Cache:**
+  - `Render3d` cacht das komplette Frame-Layout (`FrameLayout3d`): Sortierung,
+    Draw-Gruppen, indirekte Kommandos, Bounds und Instanzmatrizen.
+  - Der Schluessel kombiniert Batch-Id/-Revision/-Anzahl, Mesh-Daten,
+    Material-`getId()` und Bindless-Zustand; zusaetzlich muss die
+    Geometrie-Pool-Revision unveraendert sein.
+  - Unveraenderte Szenen werden nicht mehr pro Frame sortiert, gruppiert oder
+    neu gebunden; Culling und Kamera bleiben pro Frame aktiv.
+  - `Render3dStats::frameLayoutRebuilds`/`frameLayoutCacheHits`,
+    `FormatRender3dStats()` als `frame=`/`frameHit=`.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][framelayout]`).
+
+- **T34/T35 inkrementeller Geometrie-Pool:**
+  - `GeometryPool3d` fuehrt CPU-Spiegel (`vertices`/`indices`) und Kapazitaeten.
+  - Neue Meshes werden in freien Pufferbereich angehaengt, Meshes mit gleichen
+    Abmessungen nur in ihrer eigenen Range neu geladen, Meshes mit anderen
+    Abmessungen umgelegt.
+  - Meshes des vorherigen Frames, die nicht mehr eingereicht werden, fallen aus
+    der Map (kein Dereferenzieren abgelaufener Zeiger); ihr Bereich bleibt frei.
+  - Kompakter Neuaufbau nur bei deutlicher Fragmentierung; Kapazitaet waechst
+    geometric.
+  - `baseVertex`/`firstIndex` eines lebenden Meshes bleiben stabil.
+  - `Render3dStats::geometryPoolAppends`/`geometryPoolUpdates`
+    (`append=`/`update=`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][poolgrowth]`).
+
+- **T04/T05 AssetIds bis in den GPU-Cache:**
+  - `Batch3d::Instance` traegt optionale `meshId`/`materialId`;
+    `Batch3d::addInstance(..., AssetId, AssetId)` gibt sie weiter.
+  - `RenderSystem` fuellt den dynamischen 3D-Batch direkt ueber `addInstance()`
+    und reicht die IDs des `ExtractSystem` in statischem und dynamischem Batch.
+  - `GpuMesh3d::assetId` und `GpuMaterial3d::assetId` speichern die IDs;
+    `MeshCacheInfo3d::assetId` und `MaterialCacheInfo3d::assetId` zeigen sie.
+  - Der Frame-Layout-Schluessel enthaelt die Mesh-AssetIds.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][assetids]`).
+
+- **T07/T09 Draw-Gruppen bis zur GPU-Range verfolgt:**
+  - `Render3dStats::batches` zaehlt die Mesh-/Material-Gruppen des Renderers;
+    `ExtractSystem::groupCount()` zaehlt die Engine-Gruppen.
+  - `MeshCacheInfo3d::vertexCount` ergaenzt, damit `baseVertex`-Ranges
+    ueberschneidungsfrei geprueft werden koennen.
+  - Test vergleicht beide Zahlen, prueft getrennte Mesh-Ranges und dass
+    AssetIds der Engine in den Pool-Eintraegen ankommen.
+  - `tests/test_render_cache.cpp` (`[engine][rendersystem][drawgroups]`).
+
+- **T04/T05 AssetId-Index in den GPU-Caches:**
+  - `GeometryPool3d::byAsset` (AssetId -> Mesh) und
+    `Render3dDevice::materialAssets` (AssetId -> Material) suchen Cache-Eintraege
+    ueber die stabile ID, nicht nur ueber den Objektzeiger.
+  - Zieht ein Mesh-Objekt um, bleibt sein Pool-Eintrag inkl. `baseVertex`,
+    `firstIndex` und Eintrags-Revision erhalten; nur geaenderte Daten werden in
+    der bestehenden Range neu geladen.
+  - GPU-Materialien liegen auf dem Heap (`unique_ptr<GpuMaterial3d>`), darum
+    bleibt ihre Adresse bei einem Rebind stabil; Revisionsaenderungen fuellen das
+    bestehende Objekt.
+  - `Render3dStats::geometryPoolRebinds` und `materialRebinds`
+    (`rebind=`, `matRebind=`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][assetrebind]`).
+
+- **T18–T26 2D-Baukaesten erweitert:**
+  - `StaticBatch2d::addTile`, `addTilemap` (Kachelplan, row-major, leere Quellen
+    werden uebersprungen) und `addRaster` (CPU-Pixel mit Laufzusammenfassung pro
+    Zeile, transparente Pixel entfallen).
+  - `tests/test_static_batch2d.cpp` (`[render2d][staticbatch][tilemap]`,
+    `[render2d][staticbatch][raster]`).
+
+- **T07/T09 persistente Instanzdaten:**
+  - Instanzmatrizen und Instanz-Kommandos liegen zusaetzlich zu den Per-Frame-
+    Ring-Slots in persistenten SSBOs (`persistentInstanceMatrices`,
+    `persistentInstanceCommands`).
+  - Bedingung fuer die Wiederverwendung: Frame-Layout-Schluessel gleich,
+    Geometrie-Pool-Revision gleich, Kapazitaet ausreichend. Dann entfaellt der
+    Upload vollstaendig (`Render3dStats::instanceUploadSkips`, `uploadSkip=`).
+  - Culling- und Vertex-Shader lesen beide Buffer `readonly`, deshalb ist das
+    Teilen unveraendert sicher.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][instancebuffer]`,
+    `[engine][rendersystem][instancecache]`).
+
+### Umgesetzt in der fünften Runde
+
+- **T18–T26 GPU-Geometrie pro 2D-Batch:**
+  - `Render2dDevice` haelt pro `Batch2d` eigene GPU-Puffer (`GeometryCache` mit
+    VAO/VBO/EBO, Kapazitaeten, Inhalts-Hash und `lastUse`); der Per-Frame-Ring
+    wird für 2D-Geometrie nicht mehr benutzt.
+  - Der Schluessel ist ein Inhalts-Hash (`Batch2dAccess::ContentHash`), der alle
+    Vertex-Felder einzeln mischt; identischer Inhalt trifft den Cache, auch nach
+    einem Neuaufbau des Batches.
+  - `Batch2d::getRevision()` zaehlt Aenderungen als Diagnose.
+  - `Render2dStats::geometryUploads`/`geometryCacheHits` und
+    `FormatRender2dStats()` (`2d draw= ... upload= ... cache= ...`).
+  - `tests/test_render_cache.cpp` (`[render2d][cache]`).
+
+- **T04/T05 Karenzzeit und Eviction im Geometrie-Pool:**
+  - `GpuMesh3d::lastUse` und `GeometryPool3d::frame` verfolgen, wann ein Eintrag
+    zuletzt eingereicht wurde.
+  - `Render3dSettings::meshGraceFrames` (Standard 120, `0` = sofort) bestimmt,
+    wie lange eine Mesh-Range ohne Verwendung bleiben darf.
+  - `PrunePool()` laeuft vor allen Pool-Entscheidungen und zusaetzlich im
+    Frame-Layout-Trefferpfad; der AssetId-Index (`byAsset`) wird mit aufgeraeumt.
+  - Waehrend der Karenzzeit gilt die Range als lebend, `baseVertex`/`firstIndex`
+    bleiben also erhalten; erst danach wird sie freigegeben.
+  - `Render3dStats::geometryPoolEvictions` (`evict=`),
+    `MeshCacheInfo3d::lastUse`.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][eviction]`,
+    `[render3d][cache][poolgrowth]` mit `meshGraceFrames = 0`).
+
+- **T25/T26 statische 2D-Formen als 3D-Mesh:**
+  - Neuer Header `sgl/ShapeMeshes.hpp`: `BuildRectangleMesh`, `BuildCircleMesh`,
+    `BuildEllipseMesh`, `BuildPolygonMesh` (mit Löchern), `BuildSplineMesh`
+    (Bézier oder Catmull-Rom als Maschenstreifen mit Dicke).
+  - Ergebnisse sind normale `sgl::Mesh` in der Ebene `z = 0` (Normal +Z,
+    Tangente +X, UVs 0..1) und koennen als Asset registriert und instanziiert
+    werden.
+  - `tests/test_shape_meshes.cpp` (`[shapes][meshbuilder]`,
+    `[shapes][meshbuilder][polygon]`, `[shapes][meshbuilder][spline]`).
+
+- **T07/T09 feingranulare Instanz-Uploads (Delta auf persistenten SSBOs):**
+  - `Batch3d::setInstanceTransform(index, matrix)` aendert eine Instanz des
+    persistenten statischen Batches; gleiche Matrix liefert `false` und hebt die
+    Revision nicht.
+  - `UploadInstanceDelta()` vergleicht den Instanzblock des Frames mit den
+    CPU-Spiegeln `persistentMatrixData`/`persistentCommandData` und laedt die
+    geaenderten Matrizen in zusammenhaengenden Laeufen nach (pro Lauf ein
+    `glNamedBufferSubData`). Kommandos nur bei Unterschied.
+  - Der Delta-Pfad braucht kein Shader-Umbauen: die Instanzen bleiben in einem
+    gemeinsamen Frame-Block (SSBO 1), nur die geaenderten Bereiche werden
+    geschrieben.
+  - `ExtractSystem::rebuildStatic()` sortiert statische Records nach `record.slot`,
+    damit die Reihenfolge unabhaengig von der Archetyp-Reihenfolge ist und ein
+    dirty-Markieren nicht die gesamte Instanzordnung verschiebt.
+  - `Render3dStats::instanceSlotUploads` (`slotUpload=`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][slotupload]`).
+
+- **T04/T05 harte Obergrenzen fuer den Geometrie-Pool:**
+  - `Render3dSettings::maxPoolMeshes` (Standard `0` = unbegrenzt) begrenzt die
+    Anzahl der Mesh-Ranges, `Render3dSettings::maxPoolBytes` die GPU-Bytes.
+  - `PrunePool()` verdraengt nach der Karenzzeit: Kandidaten sind Eintraege, die
+    dieser Frame weder als Meshzeiger noch ueber ihre AssetId braucht, sortiert
+    nach `lastUse` (am laengsten ungenutzte zuerst).
+  - `ClampPoolGrowth()` begrenzt die Kapazitaetsverdopplung, `RebuildPool()` fuehrt
+    eine zu grosse Kapazitaet auf die Grenze zurueck, und `EnsureMeshes()` baut
+    kompakt neu, wenn toter Raum die Bytegrenze ueberschreitet.
+  - Eintraege des aktuellen Frames bleiben erhalten; braucht ein Frame mehr,
+    ueberschreiten die Grenzen den Pool voruebergehend.
+  - `Render3dStats::geometryPoolBytes` (`poolBytes=`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][poolcap]`,
+    `[render3d][cache][poolbytes]`).
+
+- **T25/T26 ECS-Pfad fuer Formen (`ShapeRenderer`):**
+  - `ShapeKind3d` und `ShapeDescription` (reine CPU-Daten mit `operator==`) plus
+    `BuildShapeMesh3d(const ShapeDescription&)` in `sgl/ShapeMeshes.hpp`.
+  - `sgl::ShapeMeshCache3d` haelt identische Beschreibungen als identisches
+    `shared_ptr<Mesh>`, CPU-seitig und ohne GL-Handles.
+  - `sgl::engine::ShapeRenderer` mit den Fabriken `rectangle`, `circle`,
+    `ellipse`, `polygon`, `spline`; Material optional.
+  - `ExtractSystem`: `makeShapeRecord()`, Observer fuer Komponente und Transform,
+    Slot-Verwaltung, statischer und dynamischer Pfad, Diagnose
+    `shapeMeshCacheSize()` und `staticEntityCount()`.
+  - `tests/test_shape_renderer.cpp` (`[engine][extract][shapes]`,
+    `[engine][rendersystem][shapes]`).
+  - `examples/3d/3d_ecs.cpp` zeichnet jetzt statische Formen: zwei Kreise mit
+    identischer Beschreibung (ein Mesh, eine Pool-Range) und ein Catmull-Rom-
+    Streifen, alle flach auf dem Boden.
+
+- **T08/T09 Draw-Gruppen auf GPU-Bereiche abgebildet und messbar gemacht:**
+  - `sgl::DrawRangeInfo3d` und `sgl::GetRender3dDrawRanges()` liefern pro Gruppe
+    die Index-Range (`firstIndex`/`indexCount`), die Vertex-Range (`baseVertex`)
+    und den Instanzbereich (`instanceOffset`/`instanceCount`) des letzten Frames,
+    dazu Mesh- und Material-AssetId.
+  - `RecordDrawRanges()` fuellt sie im Neuaufbau und im Frame-Layout-Trefferpfad.
+  - Getestet: Engine-Gruppen (Mesh/Material) entsprechen genau den GPU-Gruppen, die
+    Instanzbereiche decken den Instanzblock lueckenlos ab, die Ranges stimmen mit
+    `GetRender3dMeshCacheInfo()` ueberein, Gruppen desselben Meshes teilen ihre
+    Geometrie-Range.
+  - Erkenntnis: der Frame-Layout-Schluessel enthaelt Batch-Id, -Revision und
+    Instanzanzahl. Ein pro Frame neu gebauter dynamischer Batch erzwingt daher
+    einen Layout-Neuaufbau; Treffer liefern persistente Batches.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][drawranges]`,
+    `[render3d][cache][drawranges][hit]`).
+
+### Umgesetzt in der sechsten Runde
+
+- **T07/T09 Gruppen-Hinweise der Engine bis in die Draw-Calls:**
+  - `sgl::engine::ExtractSystem` fuehrt eine Gruppen-Registry pro
+    Mesh/Material-Kombination (`DrawGroupKey`, `groupIndexFor()`,
+    `groupHintCount()`, `pruneGroupIndices()`). Die Nummer ist stabil: eine neue
+    Kombination bekommt eine neue Nummer am Ende, bestehende bleiben unangetastet,
+    statische Hinweise verschieben also nicht, wenn eine dynamische Gruppe
+    hinzukommt.
+  - `RenderInstanceRecord::group` und `DrawGroup::group` tragen den Hinweis,
+    `Batch3d::addInstance(..., u32 group)` und `sgl::kNoDrawGroup3d` geben ihn an
+    den Renderer weiter (`sgl::engine::kNoDrawGroup` ist derselbe Sentinel, per
+    `static_assert` gesichert).
+  - `BuildFrameData()` folgt den Hinweisen: hint-belegte Instanzen werden nach
+    Hinweis sortiert statt nach Objektadresse, Instanzen ohne Hinweis (direkte
+    Batches, 3D-Text) folgen in kanonischer Zeigerreihenfolge, und eine
+    Draw-Gruppe endet an jeder Gruppen- **und** Mesh-/Materialgrenze.
+  - `CommandGroup::group` und `DrawRangeInfo3d::group` machen die Zuordnung
+    sichtbar; `RenderSystem::collectText3d()` reicht denselben Hinweis weiter.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][grouphint]`,
+    `[engine][rendersystem][grouphint]`).
+
+- **T04/T05 Bytegrenze der persistenten Instanzpuffer:**
+  - `Render3dSettings::maxInstanceBytes` (Standard `0` = unbegrenzt) begrenzt die
+    GPU-Bytes der persistenten Instanz-SSBOs; die Grenze gilt fuer Matrizen und
+    Kommandos zusammen (`ClampInstanceCapacity()`).
+  - `EnsurePersistentInstanceBuffers()` wachst wie bisher verdoppelnd, gibt
+    ueberschuessige Kapazitaet aber zurueck, sobald die Frame-Daten sie nicht mehr
+    brauchen. Braucht ein Frame mehr, ueberschreiten die Puffer die Grenze
+    voruebergehend.
+  - `Render3dStats::instanceBytes` (`instBytes=`).
+  - `tests/test_render_cache.cpp` (`[render3d][cache][instancebytes]`).
+
+- **T36 Regressionstests der Zeichen-API:**
+  - `tests/test_draw_api.cpp` (`[drawapi][2d]`, `[drawapi][3d]`,
+    `[drawapi][empty]`): entartete Rechtecke, Kreise, Ellipsen, Polygone ohne oder
+    mit identischen Punkten, Linien ohne Dicke, Splines mit zu wenigen Punkten,
+    leerer Text, Texturen mit ungueltiger Quelle, Meshes ohne Geometrie, Primitive
+    mit Segmentzahl 1, Null-Skalierung, leere Frames und Batches nach `clear()`.
+  - Kein Aufruf bricht ab. Instanzen ohne Geometrie erreichen den Frame nicht, und
+    die 2D-Statistik entspricht genau dem eingereichten Batch.
+  - Dabei behoben: ein leerer 3D-Frame setzte `Render3dStats` und die
+    Draw-Bereiche nicht zurueck, sondern meldete die des vorherigen Frames.
+  - Dabei behoben: der 2D-`GpuTimer` war `thread_local` und benutzte nach einer
+    Fensterneuanlage die Query-Namen des zersterten Kontexts
+    (`GL_INVALID_OPERATION`, 56 Meldungen im vollen Lauf). Er ist jetzt Mitglied
+    von `Render2dDevice` und damit pro Kontext zu Hause.
+
+### Umgesetzt in der siebenten Runde
+
+- **T19/T20 Linienstil in der oeffentlichen API:**
+  - `include/sgl/LineStyle.hpp`: `LineCap` (Butt, Square, Round), `LineJoin`
+    (Miter, Bevel, Round) und `LineStyle` (Breite, Cap, Join, `miterLimit`,
+    `dashed`, `dashLength`, `gapLength`). Erreichbar ueber
+    `sgl/Render2d.hpp`, `sgl/StaticBatch2d.hpp` und `sgl/ShapeMeshes.hpp`.
+  - Breite <= 1 bleibt `GL_LINES` ohne Cap, Join oder Masche; erst ab Breite > 1
+    wird der Zug als Dreiecksstreifen expandiert.
+  - `LineStyle`-Ueberladungen stehen neben den bestehenden
+    `f32 thickness`-Ueberladungen und haben bewusst keinen Standardwert, damit
+    dreistellige Aufrufe nicht mehrdeutig werden.
+  - Kantenglaettung kommt aus MSAA; ein Distanz-Shader fuer Linien ist nicht
+    vorgesehen.
+  - `tests/test_line_style.cpp` (`[lines][style]`, `[lines][style][staticbatch]`).
+
+- **Gemeinsame Strich-Tessellation (`sgl::detail`):**
+  - `src/gl/StrokeTessellate.hpp` und `src/gl/StrokeTessellate.cpp` mit
+    `StrokeGeometry`, `TessellateStroke(points, closed, style, out)`,
+    `IsThinStroke()` und `WithWidth()`.
+  - Duplikatfreie Pfade, Miter ueber die Winkelhalbierende mit
+    `miterLimit`-Uebergang zum Bevel, geteilte Aussenseite bei Bevel und Round,
+    Sonderfall Kehre (~180 Grad), Segmente als Streifen, Bevel als Dreieck,
+    Round als Kreisbogen (maximal 15 Grad pro Segment), Caps als Halbkreis,
+    Strichmuster nach Bogenlaenge mit Nahtzusammenfassung bei geschlossenen
+    Zuegen.
+  - `src/gl/Render2d.cpp` (dynamisch) und `src/gl/ShapeMeshes.cpp` (statisch)
+    nutzen denselben Tessellator, damit statische und dynamische Linien gleich
+    aussehen.
+
+- **T18/T26 Statische Linien als 3D-Meshes:**
+  - `BuildLineMesh(from, to, style)`, `BuildPolylineMesh(points, style, closed)`
+    und `BuildSplineStrokeMesh(points, style, catmullRom, segmentsPerCurve)`:
+    dieselbe Kurve wie `BuildSplineMesh`, aber als expandierter Linienzug statt
+    als Band mit Bogenlaengen-UVs.
+  - `ShapeDescription` ersetzt `thickness` durch `LineStyle style` und kennt
+    `closed` und `stroked`; `ShapeKind3d` bekommt `Line` und `Polyline`.
+    `ShapeMeshCache3d::KeyHash` mischt die Stilfelder einzeln, damit gleicher
+    Umriss mit anderem Stil nicht dasselbe Mesh wird.
+  - ECS-Fabriken `engine::ShapeRenderer::line`, `polyline` und `splineStroke`;
+    die Records laufen wie jede andere Form durch `makeShapeRecord()`, den
+    Form-Mesh-Cache und den Geometrie-Pool.
+  - `StaticBatch2d` speichert den Stil pro Kommando und kennt neu
+    `addPolygonOutline` (`Command::Type::PolygonOutline`).
+  - `tests/test_shape_meshes.cpp` (`[shapes][meshbuilder][lines]`,
+    `[shapes][meshbuilder][lines][polygon]`, `[shapes][meshbuilder][lines][spline]`)
+    und `tests/test_shape_renderer.cpp` (`[engine][extract][lines]`,
+    `[engine][rendersystem][lines]`).
+
+- **T04/T05 Szenenwechsel-Dauerlauf gegen die Pool-Grenzen:**
+  - `tests/test_render_cache.cpp` (`[render3d][cache][churn]`): 60 Frames, 48
+    verschiedene Meshes, pro Frame 8 Instanzen aus einer gleitenden Fensterfolge.
+  - Der Pool bleibt bei `maxPoolMeshes` (lebende Meshes eines Frames duerfen die
+    Grenze voruebergehend ueberschreiten), die Kapazitaet bleibt nahe
+    `maxPoolBytes`, pro Frame passiert hoechstens ein Neuaufbau, und nach der
+    Karenzzeit bleibt genau ein Eintrag.
+  - Erkenntnis: die Compaction greift bei diesem Dauerlauf nicht - der Pool bleibt
+    klein genug, dass weder die Fragmentierungsregel noch die Bytegrenze
+    anschlagen. Compaction ist weiterhin nur im Bytegrenzen-Test abgedeckt.
+
+- **T07/T09 Gruppennummern sind ueber Szenenwechsel stabil:**
+  - `tests/test_shape_renderer.cpp` (`[engine][rendersystem][groups]`): bestehende
+    Mesh/Material-Paare behalten ihre Gruppennummer, wenn eine Entity verschwindet
+    und eine andere mit derselben Beschreibung dazukommt; ein neues Paar bekommt
+    eine neue Nummer, ohne dass die bestehenden wandern.
+  - Erkenntnis: die Hinweise senken die Batch-Layout-Rebuilds nicht, weil der
+    Layout-Schluessel aus Batch-Id, Revision und Instanzanzahl besteht. Stabil ist
+    die Draw-Reihenfolge: die GPU-Bereiche in `GetRender3dDrawRanges()` bleiben
+    denselben Gruppen zugeordnet.
+
+- **T31/T32 Material- und Form-Aenderung getrennt gemessen:**
+  - `tests/test_shape_renderer.cpp` (`[engine][rendersystem][material]`): eine
+    Material-Aenderung erhoeht nur `materialUploads`; `geometryPoolMeshes`,
+    `geometryPoolAppends` und `geometryPoolUpdates` bleiben gleich.
+  - Der Linien-Stil-Test zeigt die Gegenseite: eine Stil-Aenderung erzeugt genau
+    eine neue Pool-Range ohne Pool-Neuaufbau.
+
+- **T27–T30 Primitive, Formen und Meshes in getrennten Draw-Gruppen:**
+  - `tests/test_shape_renderer.cpp` (`[engine][rendersystem][batchsplit]`): zwei
+    Wuerfel, eine Kugel mit eigener Segmentzahl, ein Rechteck, eine geschlossene
+    Polylinie und ein eigenes Mesh-Asset ergeben sechs Instanzen in genau funf
+    Draw-Bereichen mit funf Pool-Meshes (`Cube`, `Sphere`, `rectangle`,
+    `polyline`, `custom triangle`).
+  - Beide Wuerfel teilen das Primitive-Cache-Mesh und eine Gruppe
+    (`instanceCount == 2`), die Kugel trifft genau `GetPrimitiveMesh3d(Sphere,
+    12, 6)`, und `ExtractSystem::groupCount()` ist gleich der Anzahl der
+    GPU-Bereiche.
+  - Erkenntnis: eine eigene `PrimitiveBatch3d`-Klasse ist nicht noetig -
+    unterschiedliche Meshes trennen die Draw-Calls bereits. Der
+    Frame-Layout-Treffer umgeht `EnsureMeshes()` ganz, zaehlt also keine
+    `geometryPoolCacheHits`; getestet wird der Treffer ueber
+    `frameLayoutCacheHits`.
+
+- **Beispiele mit Linienstil und Linien-Meshes:**
+  - `examples/2d/2d_ecs.cpp`: Gratlinie mit `LineJoin::Round`, gestrichelte
+    Weglinie (`LineCap::Round`, `dashLength`/`gapLength`) und Polygon-Umriss
+    (`addPolygonOutline`) im statischen 2D-Batch.
+  - `examples/3d/3d_ecs.cpp`: Levelrand als geschlossene Polylinie
+    (`LineJoin::Round`), zwei Leitlinien mit Strichmuster (ein Mesh, eine
+    Pool-Range, zwei Instanzen) und eine Catmull-Rom-Kurve als `splineStroke`.
+
+### Umgesetzt in der achten Runde
+
+- **T04/T05 geplanter Compaction-Zeitpunkt des Geometrie-Pools:**
+  - `Render3dSettings::poolCompactionFrames` (Standard 240, 0 = nur nach
+    Fragmentierungsregel oder Bytegrenze): alle so vielen Frames wird der Pool
+    kompakt neu aufgebaut, wenn mindestens ein Viertel des Raums tot ist und der
+    tote Raum eine Mindestgroesse hat (256 Vertex- oder 512 Index-Elemente).
+  - `GeometryPool3d::compactions`/`lastCompaction` zaehlen diese Neuaufbauten und
+    merken sich den Zeitpunkt, damit das Intervall nicht pro Frame neu beginnt.
+  - `RebuildPool()` gibt Kapazitaet zurueck: liegt sie mehr als das Doppelte ueber
+    dem kompakten Inhalt (plus 1024 Elemente Headroom), sinkt sie auf den Inhalt
+    plus Headroom. Bisher blieb die Kapazitaet auf dem Hochstand stehen.
+  - Statistik: `geometryPoolCompactions`, `compact=` in `FormatRender3dStats()`.
+  - `tests/test_render_cache.cpp` (`[render3d][cache][compaction]`): Phase A ohne
+    Intervall laesst den Pool ueber 32 Frames wachsen (nur ein Neuaufbau, viele
+    Anhaengungen), Phase B mit Intervall 8 verdichtet regelmaessig - jeder
+    Neuaufbau ist ein Intervall-Compaction - und die Kapazitaet bleibt deutlich
+    unter der ohne Intervall.
+
+- **T34/T35/T36 mit geladenen Assets (`tests/test_draw_assets.cpp`):**
+  - `[drawapi][assets][model]`: `character.glb` durch einen persistenten
+    `Batch3d`. Erster Frame: ein Pool-Neuaufbau, keine Cache-Treffer. Danach:
+    keine Rebuilds, keine Anhaengungen, keine Updates, dafuer
+    `frameLayoutCacheHits`; `geometryPoolMeshes` ist genau die Anzahl der
+    Modell-Meshes, und jeder Draw-Bereich liegt auf einem Modell-Mesh.
+  - `[drawapi][assets][model][ecs]`: `zombie.fbx` (mehrere Meshes) als statische
+    ECS-Instanzen, zwei Instanzen pro Modell-Mesh. Der Pool waechst pro Mesh,
+    nicht pro Instanz (`geometryPoolMeshes == Anzahl Modell-Meshes` bei acht
+    Instanzen), der dynamische Batch bleibt leer.
+  - `[drawapi][assets][text3d]`: 3D-Text aus der eingebetteten Schrift
+    (`GetDefaultFontData()`). Derselbe Text an zwei Entities: ein Mesh-Cache-
+    Eintrag, zwei Instanzen, ein Pool-Mesh. Ein geaenderter Text haengt genau ein
+    Mesh an, ohne den Pool neu aufzubauen; entfaellt die Entity, verschwindet das
+    Mesh nach der Karenzzeit (`geometryPoolEvictions`).
+
+- **Statischer 3D-Text im persistenten Batch:**
+  - `RenderSystem::collectStaticText3d()` sammelt `Text3d`-Entities mit
+    `StaticRender` und haelt ihre Meshes per `shared_ptr` am Leben; die Signatur
+    aus Mesh, Material, Transform und Anzahl entscheidet, ob der persistente
+    Batch neu gebaut wird.
+  - `rebuildStaticBatch3d()` fuegt die Textinstanzen denselben Sortier- und
+    Gruppenlauf an wie die statischen ECS-Records: gleiche Instanzplaetze,
+    gleiche Delta-Uploads, gleiche Gruppenreihenfolge. `collectText3d()`
+    uebernimmt nur noch dynamische Texte.
+  - `tests/test_render_system_text3d.cpp` (`[engine][rendersystem][text3d][static]`):
+    statischer und dynamischer Text trennen sich in die beiden Batches,
+    unveraenderte Frames bauen den Batch nicht erneut auf, ein geaenderter Text
+    erhoeht `staticBatchRebuilds()` genau um eins.
+  - `examples/3d/3d_ecs.cpp`: der 3D-Text traegt jetzt `StaticRender`.
+
+- **Frame-Einstellungen erreichen die Engine:**
+  - `RenderSystem::onRender()` uebernimmt `graph.getSettings()` als Basis, bevor
+    Kamera und Lichter aus der Szene gefuellt werden. Pool-Einstellungen aus
+    `graph.beginFrame(settings)` (`meshGraceFrames`, `maxPoolMeshes`,
+    `maxPoolBytes`, `poolCompactionFrames`) galten bisher nur fuer direkt
+    eingereichte Batches.
+
+- **Inhaltart pro Draw-Gruppe (`sgl/RenderContent.hpp`):**
+  - `RenderContentKind`: `Unknown`, `Primitive`, `Shape`, `MeshAsset`, `Text`.
+  - `Batch3d::Instance::kind` und `addInstance(..., group, kind)`,
+    `CommandGroup::kind`, `DrawRangeInfo3d::contentKind`: der Hinweis reicht von
+    der Extraktion bis in die GPU-Diagnose.
+  - Engine-seitig: `RenderInstanceRecord::kind` und `DrawGroup::kind`;
+    `ExtractSystem` setzt `MeshAsset` (MeshRenderer), `Primitive`
+    (PrimitiveRenderer) und `Shape` (ShapeRenderer), `RenderSystem` setzt `Text`.
+  - Der Frame-Content-Key mischt die Inhalte der Instanzen: eine geaenderte
+    Inhaltart verwirft das gecachte Frame-Layout.
+  - Tests: `[engine][rendersystem][contentkind]` (Engine-Gruppen und
+    GPU-Bereiche mit Primitive, Form, Mesh-Asset und Text), `[drawapi][kind]`
+    (direkte Instanzen, ohne Hinweis `Unknown`), und
+    `[engine][rendersystem][batchsplit]` prueft den Inhalt jeder Gruppe mit.
+
+### Umgesetzt in der neunten Runde
+
+- **T27–T30 Kachelebene als ein persistentes Mesh:**
+  - `ShapeKind3d::Tilemap`, `ShapeTile` (Zielrechteck, `uvMin`, `uvMax`) und
+    `ShapeDescription::tiles`; Kacheln gehoeren zu `operator==` und zum
+    Form-Hash, gleiche Kacheln sind dieselbe Beschreibung.
+  - `BuildTilemapMesh(tiles)`: vier Vertexe und sechs Indizes pro Kachel, die
+    Kachel-UVs bleiben die Quellen-UVs, Kacheln ohne Flaeche entfallen.
+    `MakeShapeTiles(origin, tileSize, columns, rows, sources, textureSize)`
+    uebersetzt einen row-major Kachelplan in normalisierte UVs.
+  - ECS: `engine::ShapeRenderer::tilemap(tiles, material)`. Die Albedo-Textur
+    kommt aus dem Material, die Ebene ist eine Pool-Range und wird ueber
+    Instanzen vervielfaeltigt - `StaticBatch2d::addTilemap` bleibt der
+    Kommando-Pfad fuer 2D-Ebenen.
+  - `RenderContentKind::Textured` kennzeichnet solche Gruppen.
+  - Tests: `[shapes][meshbuilder][tilemap]` und
+    `[engine][rendersystem][tilemap]` (eine Ebene, zwei Instanzen, ein Pool-Mesh,
+    eine Draw-Gruppe, 24 Indizes, Frame-Layout-Treffer ohne Pool-Aenderung,
+    neue Kachel = ein Append).
+
+- **T19/T20 duenne Linien als echte Linien im 3D-Pfad:**
+  - `BuildLineSegmentsMesh()` und `BuildPolylineSegmentsMesh()`: ein Vertex pro
+    Punkt, je zwei Indizes pro Segment, entartete Segmente entfallen.
+  - `BuildShapeMesh3d()` waehlt nach Stil: Breite <= 1 ergibt eine Linienliste
+    (`line segments`, `polyline segments`, `spline segments`), Breite > 1 bleibt
+    das Maschenband mit Cap, Join und Strichmuster.
+  - Duennes Strichmuster bleibt eine Linienliste: `BuildDashedSegmentsMesh()`
+    zerlegt die Punktkette nach Bogenlaenge in Striche, wie der 2D-Tessellator.
+  - `RenderContentKind::Line` traegt die Topologie von der Extraktion bis in die
+    Draw-Gruppe. Linien-Instanzen sortieren ans Ende, ihre Gruppen schliessen die
+    Kommandoliste ab, `lineCommandStart` (Frame und Frame-Layout) merkt die
+    Grenze: der Bindless-Pfad zeichnet in zwei Aufrufen (`GL_TRIANGLES`, dann
+    `GL_LINES`), der klassische Pfad und die Schattenpaelle waehlen pro Gruppe.
+  - Eine Draw-Gruppe endet auch an der Inhaltart, damit dasselbe Mesh als Flaeche
+    und als Linienzug getrennt gezeichnet wird.
+  - Tests: `[shapes][meshbuilder][segments]` und
+    `[engine][rendersystem][lines][thin]`.
+
+### Umgesetzt in der zehnten Runde
+
+- **MeshFont als Datei-Asset (T02, T36):**
+  - Test `[drawapi][assets][text3d][file]`: `.sglfont` aus der eingebetteten
+    Schrift backen (`saveBinary`), mit `Font3d::FromFile` laden und ueber
+    `AssetRegistry` mit stabiler AssetId fuehren.
+  - Die geladene Font laeuft wie jedes andere Asset durch den persistenten
+    Textpfad: ein Mesh-Cache-Eintrag, ein Pool-Mesh, Frame-Layout-Treffer ohne
+    Pool-Aenderung.
+
+- **T34 Compaction-Bilanz pro Puffer in Bytes:**
+  - Die Intervall-Entscheidung gewichtet toten und lebenden Raum pro Puffer in
+    Bytes (`deadVertexBytes` gegen `liveVertexBytes`, `deadIndexBytes` gegen
+    `liveIndexBytes`), mit 16 KiB Untergrenze pro Puffer.
+  - Ein dichter Index-Puffer ueberdeckt einen fragmentierten Vertex-Puffer nicht
+    und umgekehrt; verdichtet wird weiterhin gemeinsam in einem `RebuildPool()`.
+  - Test `[render3d][cache][compaction][balance]`: 570 tote Indizes verdichten
+    nicht (alte Indexregel haette verdichtet), 19200 tote Vertex-Bytes
+    verdichten; Kapazitaet wird zurueckgegeben. Der bestehende
+    Compaction-Test bleibt mit gleicher Frequenz gruen.
+
+- **T31 Draw-Modus und Schattenentscheidung in der Diagnose:**
+  - `RenderDrawMode3d` (`Triangles`, `Lines`) in `sgl/Render3d.hpp`;
+    `DrawRangeInfo3d::drawMode` und `DrawRangeInfo3d::castsShadow` kommen aus
+    der Draw-Gruppe des Frames.
+  - Linien schreiben Tiefen nur, wenn ihr Material Schatten wirft
+    (`Material::setCastsShadow` -> `CommandGroup::castsShadow` ->
+    Schattenpass).
+  - Tests: `[engine][rendersystem][lines][thin]` (Draw-Modus und
+    Schattenentscheidung pro Bereich) und
+    `[drawapi][assets][text3d][file]` (Text-Bereich mit `Triangles`).
+
+### Verifikation
+
+- `cmake --build cmake-build-debug` erfolgreich.
+- `ctest --test-dir cmake-build-debug --output-on-failure` erfolgreich.
+- Gezielte Tests:
+  - `[engine][inputsystem]`: bestanden.
+  - `[window][mainwindow]`: bestanden.
+  - `[meshfont][binary]`: bestanden.
+  - `[engine][rendersystem]`: bestanden.
+  - `[engine][extract]`: bestanden.
+  - `[render2d][staticbatch]`: bestanden.
+  - `[render2d][appendbatch]`: bestanden.
+  - `[render3d][textmesh][cache]`: bestanden.
+  - `[render3d][primitivecache]`: bestanden.
+  - `[render3d][cache][material]`: bestanden.
+  - `[engine][rendersystem][text3d]`: bestanden.
+  - `[engine][rendersystem][static2d]`: bestanden.
+  - `[engine][rendersystem][staticbatch3d]`: bestanden.
+  - `[engine][extract][assetids]`: bestanden.
+  - `[engine][rendersystem][drawgroups]`: bestanden.
+  - `[render3d][cache]` (inklusive `[staticbatch]`, `[material]`, `[batchlayout]`,
+    `[info]`, `[framelayout]`, `[poolgrowth]`, `[assetids]` und `[assetrebind]`):
+    bestanden.
+  - `[render2d][staticbatch][tilemap]` und `[render2d][staticbatch][raster]`:
+    bestanden.
+  - `[render3d][cache][instancebuffer]` und
+    `[engine][rendersystem][instancecache]`: bestanden.
+  - `[render3d][primitive]`, `[engine][extract][primitive]`,
+    `[engine][rendersystem][primitive]`: bestanden.
+  - `[engine][instancebuffer],[engine][drawgroups],[engine][slots],[assets][registry],[render3d][cache][persistent]`: bestanden.
+  - `[render2d][cache]`: bestanden.
+  - `[render3d][cache][eviction]`: bestanden.
+  - `[shapes][meshbuilder]`: bestanden.
+  - `[render3d][cache][slotupload]`: bestanden.
+  - `[render3d][cache][poolcap]`: bestanden.
+  - `[render3d][cache][poolbytes]`: bestanden.
+  - `[render3d][cache][drawranges]` und `[render3d][cache][drawranges][hit]`:
+    bestanden.
+  - `[engine][extract][shapes]` und `[engine][rendersystem][shapes]`: bestanden.
+  - `[grouphint]` (`[render3d][cache][grouphint]` und
+    `[engine][rendersystem][grouphint]`): bestanden.
+  - `[render3d][cache][instancebytes]`: bestanden.
+  - `[drawapi]` (`[drawapi][2d]`, `[drawapi][3d]`, `[drawapi][empty]`): bestanden.
+  - `[lines]` (`[lines][style]`, `[lines][style][staticbatch]`): bestanden.
+  - `[shapes][meshbuilder]` inklusive Linien, Polylinien und Spline-Linienzuege:
+    bestanden.
+  - `[engine][extract][lines]`, `[engine][rendersystem][lines]`,
+    `[engine][rendersystem][material]`, `[engine][rendersystem][groups]`:
+    bestanden.
+  - `[render3d][cache][churn]`: bestanden.
+  - `[engine][rendersystem][batchsplit]`: bestanden.
+  - `[render3d][cache][compaction]`: bestanden.
+  - `[drawapi][assets]` (`[drawapi][assets][model]`,
+    `[drawapi][assets][model][ecs]`, `[drawapi][assets][text3d]`): bestanden.
+  - `[engine][rendersystem][text3d]` und
+    `[engine][rendersystem][text3d][static]`: bestanden.
+  - `[engine][rendersystem][contentkind]` und `[drawapi][kind]`: bestanden.
+  - `[shapes][meshbuilder][tilemap]` und `[engine][rendersystem][tilemap]`:
+    bestanden.
+  - `[shapes][meshbuilder][segments]` und `[engine][rendersystem][lines][thin]`:
+    bestanden.
+  - `[render3d][cache][compaction][balance]` und
+    `[drawapi][assets][text3d][file]`: bestanden.
+  - Voller Lauf: 357 Testfaelle, 314 bestanden, 43 uebersprungen (nur
+    DISPLAY-abhaengige X11-Tests), 9762 Assertions ohne Fehlschlag und ohne
+    OpenGL-Fehler.
+
+### Noch offen
+
+Alle 38 Aufgaben des Plans haben einen umgesetzten Status. Die folgenden Punkte
+sind bewusste Grenzen und optionale Erweiterungen, keine offenen Aufgaben:
+
+- T04/T05: AssetIds sind in den GPU-Cache-Eintraegen, in der Diagnose und als
+  zweiter Index (`byAsset`, `materialAssets`) nutzbar. Karenzzeit
+  (`meshGraceFrames`), Eviction (`PrunePool()`), Obergrenzen der Anzahl
+  (`maxPoolMeshes`) und der Bytes (`maxPoolBytes`) samt Compaction und das
+  Aufraeumen des AssetId-Index sind umgesetzt, ebenso die Bytegrenze der
+  persistenten Instanzpuffer (`maxInstanceBytes`, `instBytes=`), der
+  Szenenwechsel-Dauerlauf (`[render3d][cache][churn]`) und der geplante
+  Compaction-Zeitpunkt (`poolCompactionFrames`, `compact=`) samt
+  Kapazitaetsrueckgabe in `RebuildPool()` sind umgesetzt. Die Compaction-Entscheidung
+  ist jetzt pro Puffer in Bytes gewichtet (16-KiB-Untergrenze pro Puffer;
+  `[render3d][cache][compaction][balance]`): ein dichter Index-Puffer ueberdeckt
+  einen fragmentierten Vertex-Puffer nicht und umgekehrt.
+- T07/T09: statische ECS-Records laufen über einen persistenten `Batch3d`, dessen
+  Layout-Cache, den Frame-Layout-Cache und persistente Instanz-SSBOs; eine
+  unveränderte Szene lädt keine Instanzdaten mehr hoch, und eine geaenderte
+  Instanz lädt nur ihre Matrix nach (`setInstanceTransform`, `slotUpload=`).
+  Engine-Gruppen (`groupCount()`) und Renderer-Gruppen (`stats.batches`) sind
+  getestet, ebenso die getrennten `baseVertex`-Ranges der Meshes und die Abbildung
+  auf `glDrawElementsBaseVertex`-Bereiche (`GetRender3dDrawRanges()`). Die
+  Engine-Gruppen bestimmen jetzt die Reihenfolge: stabile Gruppen-Hinweise
+  (`groupIndexFor()`, `addInstance(..., group)`, `DrawRangeInfo3d::group`) ersetzen
+  die Sortierung nach Objektadresse. Offen: Hinweise sind eine Reihenfolge, keine
+  Kommandouebernahme; eine direkte Uebernahme der Engine-Kommandos in den Frame ist
+  weiterhin moeglich.
+- T34/T35: Der Geometrie-Pool wächst inkrementell, Mesh-Ranges bleiben über
+  Karenzzeiten stabil und werden danach freigegeben. Der Dauerlauf ueber 60 Frames
+  mit 48 verschiedenen Meshes haelt den Pool bei `maxPoolMeshes` und die
+  Kapazitaet nahe `maxPoolBytes`; der Compaction-Zeitpunkt verdichtet toten Raum
+  zusaetzlich (`[render3d][cache][compaction]`). Model- und Font-Assets sind
+  getestet: ein geladenes Modell wird einmal hochgeladen und danach nur aus dem
+  Pool gezeichnet (`[drawapi][assets][model]`, `[drawapi][assets][model][ecs]`),
+  ebenso der 3D-Text der eingebetteten Schrift (`[drawapi][assets][text3d]`) und
+  eine gebackene MeshFont-Datei als geladenes Asset mit Registry-AssetId
+  (`[drawapi][assets][text3d][file]`).
+- T19/T20: Linienstil ist oeffentlich (`LineStyle`, `LineCap`, `LineJoin`,
+  `miterLimit`, Strichmuster) und wirkt in der dynamischen 2D-API, in
+  `StaticBatch2d` und in den statischen Form-Meshes. Duenne Linien bleiben
+  `GL_LINES`, dicke werden uiber denselben Tessellator expandiert; Kantenglaettung
+  kommt aus MSAA. Im 3D-Pfad sind duenne Linien jetzt Linienlisten
+  (`BuildLineSegmentsMesh`, `BuildPolylineSegmentsMesh`, `RenderContentKind::Line`)
+  und werden mit `GL_LINES` gezeichnet, duennes Strichmuster bleibt eine
+  Segmentkette. Offen: Distanz-Shader oder MSAA-unabhaengige AA fuer Linien ist
+  weiterhin nicht vorgesehen.
+- T18–T26: `StaticBatch2d` baut Kachelplaene, Farb-Raster und statische Formen;
+  der 2D-Renderer haelt GPU-Geometrie pro Batch, der Per-Frame-Geometrie-Ring ist
+  fuer 2D ersetzt. Linien und Polylinien haben Stile bis in die statischen
+  Kommandos (`addPolygonOutline`). Offen: Shape-/Line-/Textured-/Text-Batches im
+  Renderer weiter trennen.
+- T25/T26: statische Formen sind als `sgl::Mesh` gebaut, gecacht
+  (`ShapeMeshCache3d`) und ueber die ECS-Komponente `ShapeRenderer` instanziiert.
+  Linien sind persistente Form-Meshes (`BuildLineMesh`, `BuildPolylineMesh`,
+  `BuildSplineStrokeMesh`, `BuildLineSegmentsMesh`, `BuildPolylineSegmentsMesh`,
+  `ShapeRenderer::line`, `polyline`, `splineStroke`). Kachelplaene sind jetzt ein
+  Mesh pro Ebene (`ShapeKind3d::Tilemap`, `BuildTilemapMesh`, `MakeShapeTiles`,
+  `ShapeRenderer::tilemap`). Offen: Farb-Raster bleiben 2D-Kommandos, weil sie
+  Vertex-Farben brauchen.
+- T27–T30: PrimitiveCache3d ist getestet und ueber `GetPrimitiveMesh3d()`
+  oeffentlich; `PrimitiveRenderer` ist in ExtractSystem/RenderSystem integriert.
+  Die Trennung von Primitiven, Formen und Mesh-Assets ist gemessen: sechs
+  Instanzen werden zu funf Draw-Bereichen mit funf Pool-Meshes, gleiche
+  Primitivart und gleiche Formbeschreibung verschmelzen, `groupCount()`
+  entspricht der Anzahl der Bereiche. Eine eigene `PrimitiveBatch3d`-Klasse ist
+  damit nicht noetig. Die Inhaltart ist sichtbar und wirkt: `RenderContentKind`
+  (`Primitive`, `Shape`, `MeshAsset`, `Text`, `Textured`, `Line`) steckt in den
+  Engine-Gruppen (`DrawGroup::kind`) und in den GPU-Bereichen
+  (`DrawRangeInfo3d::contentKind`); `Textured` kennzeichnet Kachelebenen, `Line`
+  entscheidet ueber den Draw-Modus. Der Draw-Modus ist jetzt selbst ablesbar:
+  `RenderDrawMode3d` (`Triangles`, `Lines`) und `DrawRangeInfo3d::drawMode` nennen
+  ihn pro Bereich, `DrawRangeInfo3d::castsShadow` die Schattenentscheidung des
+  Materials.
+- T36: Die Zeichen-API ist headless regressionsgetestet: entartete 2D-Formen,
+  Linien, Splines, Polygone, leerer Text, ungueltige Texturquellen, Meshes ohne
+  Geometrie, Primitive mit Segmentzahl 1, Null-Skalierung, leere Frames und
+  geleerte Batches (`tests/test_draw_api.cpp`). Kein Aufruf bricht ab, und die
+  Statistik passt zum Eingereichten. Die Asset-Faelle sind ebenfalls getestet:
+  geladene Modell-Meshes, 3D-Text der eingebetteten Schrift und eine gebackene
+  MeshFont-Datei als geladenes Font-Asset mit `AssetRegistry`-Handle
+  (`tests/test_draw_assets.cpp`).
+- README: Single-Window-Architektur, statische/dynamische Renderpfade,
+  ExtractSystem/InstanceBuffer/DrawGroups, 2D-Geometrie-Cache, Karenzzeit und
+  Pool-Grenze, Delta-Instanz-Uploads und Formen (`ShapeMeshes`, `ShapeRenderer`)
+  sind beschrieben.

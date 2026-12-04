@@ -7,6 +7,7 @@
 #include <sgl/Log.hpp>
 #include <sgl/engine/FrameGraph.hpp>
 #include <sgl/engine/InputMap.hpp>
+#include <sgl/engine/InputSystem.hpp>
 #include <sgl/scene/Scene.hpp>
 
 namespace sgl {
@@ -54,7 +55,7 @@ App::App(std::unique_ptr<Window> window, const Config& config) noexcept
         try {
             m_scene = std::make_unique<scene::Scene>("Scene");
             m_frameGraph = std::make_unique<engine::FrameGraph>();
-            m_inputMap = std::make_unique<engine::InputMap>();
+            m_inputSystem = std::make_unique<engine::InputSystem>();
         } catch (...) {
             SLOGE << "App: Scene konnte nicht angelegt werden";
             m_exitRequested = true;
@@ -63,6 +64,22 @@ App::App(std::unique_ptr<Window> window, const Config& config) noexcept
 }
 
 App::~App() = default;
+
+engine::InputMap* App::getInputMap() noexcept {
+    return m_inputSystem ? &m_inputSystem->map() : nullptr;
+}
+
+const engine::InputMap* App::getInputMap() const noexcept {
+    return m_inputSystem ? &m_inputSystem->map() : nullptr;
+}
+
+engine::InputSystem* App::getInputSystem() noexcept {
+    return m_inputSystem.get();
+}
+
+const engine::InputSystem* App::getInputSystem() const noexcept {
+    return m_inputSystem.get();
+}
 
 void App::requestExit() noexcept {
     m_exitRequested = true;
@@ -89,7 +106,13 @@ void App::run(AppState& state) {
         PollEvents();
         if (m_exitRequested || m_window->isCloseRequested())
             break;
-        if (m_inputMap != nullptr) m_inputMap->update(*m_window);
+        if (m_inputSystem != nullptr) {
+            if (m_scene != nullptr) {
+                m_inputSystem->update(m_window.get(), m_scene->world);
+            } else {
+                m_inputSystem->update(m_window.get());
+            }
+        }
 
         const f64 now = GetTime();
         f64 delta = now - lastTime;

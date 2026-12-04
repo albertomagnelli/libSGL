@@ -17,6 +17,7 @@ add_executable(sgl_tests
     test_app.cpp
     test_physics.cpp
     test_resources.cpp
+    test_asset_registry.cpp
     test_postprocess.cpp
     test_glstate.cpp
     test_textlayout.cpp
@@ -28,14 +29,28 @@ add_executable(sgl_tests
     test_audio_mixer.cpp
     test_framebuffer.cpp
     test_render3d.cpp
+    test_render_cache.cpp
     test_sky.cpp
     test_framegraph.cpp
     test_renderqueue.cpp
     test_scene.cpp
     test_render_components.cpp
+    test_render_instance.cpp
     test_render_system.cpp
+    test_render_system_static.cpp
+    test_extract_system.cpp
+    test_static_batch2d.cpp
+    test_shape_meshes.cpp
+    test_shape_renderer.cpp
+    test_text_mesh_cache.cpp
+    test_primitive_cache.cpp
+    test_primitive_renderer.cpp
+    test_render_system_text3d.cpp
+    test_render_system_static2d.cpp
     test_render_sort.cpp
     test_inputmap.cpp
+    test_input_system.cpp
+    test_main_window.cpp
     test_audio_system.cpp
     test_physics_system.cpp
     test_tilemap_collider.cpp
@@ -52,6 +67,9 @@ add_executable(sgl_tests
     test_shader_cache.cpp
     test_model_arena.cpp
     test_events.cpp
+    test_draw_api.cpp
+    test_draw_assets.cpp
+    test_line_style.cpp
 )
 
 target_link_libraries(sgl_tests PRIVATE sgl::sgl sgl_catch2)

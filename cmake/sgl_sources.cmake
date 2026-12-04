@@ -34,12 +34,17 @@ set(SGL_SOURCES
     src/gl/Tilemap.cpp
     src/gl/Render2d.cpp
     src/gl/Render3d.cpp
+    src/gl/ShapeMeshes.cpp
+    src/gl/StaticBatch2d.cpp
+    src/gl/StrokeTessellate.cpp
     src/gl/SkyDome.cpp
     src/gl/ShaderCache.cpp
     src/engine/FrameGraph.cpp
     src/engine/RenderSystem.cpp
+    src/engine/ExtractSystem.cpp
     src/engine/RenderSort.cpp
     src/engine/InputMap.cpp
+    src/engine/InputSystem.cpp
     src/engine/AudioSystem.cpp
     src/engine/PhysicsSystem.cpp
     src/engine/TilemapCollider.cpp

@@ -146,11 +146,13 @@ void Material::updateSize() noexcept {
 void Material::setAlbedo(const Color& color) {
   m_albedoMap = MakeColorImage(color);
   updateSize();
+  markChanged();
 }
 
 void Material::setAlbedo(const Image& image) {
   m_albedoMap = ToRgb(image, "Albedo");
   updateSize();
+  markChanged();
 }
 
 bool Material::isAlbedoConstant() const noexcept { return IsConstant(m_albedoMap); }
@@ -159,10 +161,12 @@ bool Material::isAlbedoConstant() const noexcept { return IsConstant(m_albedoMap
 
 void Material::setMetallic(const f32 value) {
   m_metallicMap = MakeScalarImage(value);
+  markChanged();
 }
 
 void Material::setMetallic(const Image& image, const i32 channel) {
   m_metallicMap = ToGray(image, channel, "Metallic");
+  markChanged();
 }
 
 f32 Material::getMetallicValue() const noexcept { return FirstValue(m_metallicMap); }
@@ -173,10 +177,12 @@ bool Material::isMetallicConstant() const noexcept { return IsConstant(m_metalli
 
 void Material::setRoughness(const f32 value) {
   m_roughnessMap = MakeScalarImage(value);
+  markChanged();
 }
 
 void Material::setRoughness(const Image& image, const i32 channel) {
   m_roughnessMap = ToGray(image, channel, "Roughness");
+  markChanged();
 }
 
 f32 Material::getRoughnessValue() const noexcept { return FirstValue(m_roughnessMap); }
@@ -187,10 +193,12 @@ bool Material::isRoughnessConstant() const noexcept { return IsConstant(m_roughn
 
 void Material::setAmbientOcclusion(const f32 value) {
   m_ambientOcclusionMap = MakeScalarImage(value);
+  markChanged();
 }
 
 void Material::setAmbientOcclusion(const Image& image, const i32 channel) {
   m_ambientOcclusionMap = ToGray(image, channel, "AmbientOcclusion");
+  markChanged();
 }
 
 f32 Material::getAmbientOcclusionValue() const noexcept { return FirstValue(m_ambientOcclusionMap); }
@@ -202,6 +210,7 @@ bool Material::isAmbientOcclusionConstant() const noexcept { return IsConstant(m
 void Material::setNormal(const Image& image) {
   m_normalMap = ToRgb(image, "Normal");
   m_hasNormalMap = true;
+  markChanged();
 }
 
 void Material::setNormal(const vec3& normal) {
@@ -210,6 +219,7 @@ void Material::setNormal(const vec3& normal) {
 
   m_normalMap = MakeNormalImage(unit);
   m_hasNormalMap = true;
+  markChanged();
 }
 
 bool Material::isNormalConstant() const noexcept { return IsConstant(m_normalMap); }
@@ -218,10 +228,12 @@ bool Material::isNormalConstant() const noexcept { return IsConstant(m_normalMap
 
 void Material::setHeight(const f32 value) {
   m_heightMap = MakeScalarImage(value);
+  markChanged();
 }
 
 void Material::setHeight(const Image& image, const i32 channel) {
   m_heightMap = ToGray(image, channel, "Height");
+  markChanged();
 }
 
 f32 Material::getHeightValue() const noexcept { return FirstValue(m_heightMap); }
@@ -232,10 +244,12 @@ bool Material::isHeightConstant() const noexcept { return IsConstant(m_heightMap
 
 void Material::setEmissive(const Color& color) {
   m_emissiveMap = MakeColorImage(color);
+  markChanged();
 }
 
 void Material::setEmissive(const Image& image) {
   m_emissiveMap = ToRgb(image, "Emissive");
+  markChanged();
 }
 
 bool Material::isEmissiveConstant() const noexcept { return IsConstant(m_emissiveMap); }

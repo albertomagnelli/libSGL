@@ -1,8 +1,10 @@
 #include <sgl/engine/RenderSystem.hpp>
 
+#include <sgl/engine/RenderInstance.hpp>
 #include <sgl/engine/RenderSort.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -32,6 +34,27 @@ const Camera* FindPrimaryCamera(const scene::Scene& scene, const bool is3d) {
 vec2 ViewportSize() {
     return vec2(static_cast<f32>(std::max(GetScreenWidth(), 1)),
                 static_cast<f32>(std::max(GetScreenHeight(), 1)));
+}
+
+bool SameMatrix(const mat4& a, const mat4& b) {
+    constexpr f32 kEpsilon = 1e-5f;
+    for (i32 column = 0; column < 4; ++column) {
+        for (i32 row = 0; row < 4; ++row) {
+            if (std::abs(a[column][row] - b[column][row]) > kEpsilon) return false;
+        }
+    }
+    return true;
+}
+
+// Standardmaterial fuer 3D-Text ohne eigenes Material. Die gemeinsame Instanz
+// haelt den Material-Cache klein.
+std::shared_ptr<Material>& DefaultTextMaterial(std::shared_ptr<Material>& material) {
+    if (!material) {
+        material = std::make_shared<Material>();
+        material->setAlbedo(Color{240, 240, 240, 255});
+        material->setRoughness(0.7f);
+    }
+    return material;
 }
 
 }  // namespace
@@ -75,46 +98,163 @@ void RenderSystem::collectLights(const scene::Scene& scene) {
 }
 
 void RenderSystem::collectMeshes(scene::Scene& scene) {
-    struct MeshDraw {
-        const Mesh* mesh{nullptr};
-        mat4 transform{1.0f};
-        const Material* material{nullptr};
-    };
+    m_extract.onExtract(scene);
+
+    // Statische Texte zuerst: sie gehoeren zum persistenten Batch und sind Teil
+    // seiner Aenderungserkennung.
+    collectStaticText3d(scene);
+
+    const mat4 view = m_settings.camera.viewMatrix();
+    rebuildStaticBatch3d(view);
 
     std::vector<MeshDraw> draws;
     std::vector<MeshSortKey> keys;
+    draws.reserve(m_extract.dynamicCount());
+    keys.reserve(m_extract.dynamicCount());
 
-    const mat4 view = m_settings.camera.viewMatrix();
-    scene.world.each(
-        [&](flecs::entity entity, MeshRenderer& renderer, scene::Transform& transform) {
-            (void)entity;
-            if (!renderer.visible || !renderer.mesh) return;
+    const auto addRecord = [&](const RenderInstanceRecord& record) {
+        if (record.mesh == nullptr) return;
 
-            const Material* material = renderer.material ? renderer.material.get() : nullptr;
-            if (material == nullptr) {
-                const auto& meshMaterial = renderer.mesh->getMaterial();
-                material = meshMaterial ? meshMaterial.get() : nullptr;
-            }
+        const vec3 worldPosition(record.transform[3]);
+        const f32 viewDepth = (view * vec4(worldPosition, 1.0f)).z;
+        const bool transparent = record.material != nullptr && record.material->isTransparent();
 
-            const vec3 worldPosition(transform.world[3]);
-            const f32 viewDepth = (view * vec4(worldPosition, 1.0f)).z;
+        draws.push_back(MeshDraw{record.mesh, record.material, record.transform, record.meshId,
+                                 record.materialId, record.group, record.kind});
+        keys.push_back(MeshSortKey{transparent, viewDepth});
+    };
 
-            draws.push_back(MeshDraw{renderer.mesh.get(), transform.world, material});
-            keys.push_back(MeshSortKey{material != nullptr && material->isTransparent(),
-                                       viewDepth});
-        });
+    for (const RenderInstanceRecord& record : m_extract.dynamicBuffer().records()) {
+        addRecord(record);
+    }
 
     m_batch3d.clear();
     BeginBatch3d(&m_batch3d);
     for (const std::size_t index : SortMeshIndices(keys)) {
         const MeshDraw& draw = draws[index];
-        if (draw.material != nullptr) {
-            DrawMesh(*draw.mesh, draw.transform, *draw.material);
-        } else {
-            DrawMesh(*draw.mesh, draw.transform);
+        m_batch3d.addInstance(*draw.mesh, draw.transform, draw.material, draw.meshId,
+                              draw.materialId, draw.group, draw.kind);
+    }
+
+    collectText3d(scene);
+    EndBatch3d();
+}
+
+void RenderSystem::rebuildStaticBatch3d(const mat4& view) {
+    if (m_staticBatchValid && m_staticBatchRevision == m_extract.staticRevision() &&
+        m_staticTextSignature == m_staticTextSignatureCached &&
+        SameMatrix(m_staticBatchView, view)) {
+        return;
+    }
+
+    std::vector<MeshDraw> draws;
+    std::vector<MeshSortKey> keys;
+    draws.reserve(m_extract.staticCount() + m_staticTextDraws.size());
+    keys.reserve(m_extract.staticCount() + m_staticTextDraws.size());
+
+    const auto addDraw = [&](const MeshDraw& draw) {
+        if (draw.mesh == nullptr) return;
+
+        const vec3 worldPosition(draw.transform[3]);
+        const f32 viewDepth = (view * vec4(worldPosition, 1.0f)).z;
+        const bool transparent = draw.material != nullptr && draw.material->isTransparent();
+
+        draws.push_back(draw);
+        keys.push_back(MeshSortKey{transparent, viewDepth});
+    };
+
+    for (const RenderInstanceRecord& record : m_extract.staticRecords()) {
+        if (record.mesh == nullptr) continue;
+
+        addDraw(MeshDraw{record.mesh, record.material, record.transform, record.meshId,
+                         record.materialId, record.group, record.kind});
+    }
+
+    // Statische Texte laufen ueber denselben persistenten Batch: gleiche
+    // Instanzplaetze, gleiche Delta-Uploads, gleiche Gruppenreihenfolge.
+    for (const MeshDraw& draw : m_staticTextDraws) {
+        addDraw(draw);
+    }
+
+    m_staticBatch3d.clear();
+    for (const std::size_t index : SortMeshIndices(keys)) {
+        const MeshDraw& draw = draws[index];
+        m_staticBatch3d.addInstance(*draw.mesh, draw.transform, draw.material, draw.meshId,
+                                    draw.materialId, draw.group, draw.kind);
+    }
+
+    m_staticBatchValid = true;
+    m_staticBatchRevision = m_extract.staticRevision();
+    m_staticTextSignatureCached = m_staticTextSignature;
+    m_staticBatchView = view;
+    ++m_staticBatchRebuilds;
+}
+
+void RenderSystem::collectStaticText3d(scene::Scene& scene) {
+    m_staticTextDraws.clear();
+    m_staticTextMeshes.clear();
+
+    scene.world.each([&](flecs::entity entity, Text3d& text, scene::Transform& transform) {
+        if (!entity.has<StaticRender>()) return;
+        if (!text.visible || text.text.empty() || text.size <= 0.0f || text.depth <= 0.0f ||
+            !text.font) {
+            return;
+        }
+
+        const std::shared_ptr<Mesh> mesh =
+            m_textCache.getShared(*text.font, text.text, text.size, text.depth, text.quality);
+        if (mesh == nullptr || mesh->getIndices().empty()) return;
+
+        const Material* material = text.material.get();
+        if (material == nullptr) material = DefaultTextMaterial(m_defaultTextMaterial).get();
+
+        m_staticTextMeshes.push_back(mesh);
+        m_staticTextDraws.push_back(MeshDraw{mesh.get(), material, transform.world, AssetId{},
+                                             AssetId{}, m_extract.groupIndexFor(mesh.get(), material),
+                                             RenderContentKind::Text});
+    });
+
+    // Signatur der statischen Textinstanzen: Mesh, Material, Transform und Anzahl.
+    // Aendert sich nichts, bleibt der persistente Batch unveraendert.
+    constexpr u64 kPrime = 0x9E3779B97F4A7C15ull;
+    const auto mix = [](u64 hash, u64 value) { return (hash ^ value) * kPrime; };
+
+    u64 signature = static_cast<u64>(m_staticTextDraws.size());
+    for (const MeshDraw& draw : m_staticTextDraws) {
+        signature = mix(signature, reinterpret_cast<u64>(draw.mesh));
+        signature = mix(signature, reinterpret_cast<u64>(draw.material));
+        signature = mix(signature, static_cast<u64>(draw.group));
+        for (i32 column = 0; column < 4; ++column) {
+            for (i32 row = 0; row < 4; ++row) {
+                signature = mix(signature, std::bit_cast<u32>(draw.transform[column][row]));
+            }
         }
     }
-    EndBatch3d();
+    m_staticTextSignature = signature;
+}
+
+void RenderSystem::collectText3d(scene::Scene& scene) {
+    scene.world.each([&](flecs::entity entity, Text3d& text, scene::Transform& transform) {
+        // Statische Texte sitzen bereits im persistenten Batch.
+        if (entity.has<StaticRender>()) return;
+        if (!text.visible || text.text.empty() || text.size <= 0.0f || text.depth <= 0.0f ||
+            !text.font) {
+            return;
+        }
+
+        const std::shared_ptr<Mesh> mesh =
+            m_textCache.getShared(*text.font, text.text, text.size, text.depth, text.quality);
+        if (mesh == nullptr || mesh->getIndices().empty()) return;
+
+        const Material* material = text.material.get();
+        if (material == nullptr) material = DefaultTextMaterial(m_defaultTextMaterial).get();
+
+        // Derselbe Gruppen-Hinweis wie die ECS-Instanzen: auch der Text laeuft ueber
+        // die Gruppenreihenfolge der Extraktion, nicht ueber eine eigene Sortierung.
+        m_batch3d.addInstance(*mesh, transform.world, material, AssetId{}, AssetId{},
+                              m_extract.groupIndexFor(mesh.get(), material),
+                              RenderContentKind::Text);
+    });
 }
 
 void RenderSystem::collectSprites(scene::Scene& scene) {
@@ -182,18 +322,25 @@ std::shared_ptr<Texture2d> RenderSystem::getOrCreateTexture(const Image& image) 
 
 void RenderSystem::onRender(scene::Scene& scene, FrameGraph& graph) {
     scene.updateTransforms();
+    m_static2d.build();
+
+    // Die Einstellungen des Frames sind die Basis: Kamera und Lichter kommen aus
+    // der Szene dazu, Pool- und Pfad-Einstellungen des Aufrufers bleiben erhalten.
+    m_settings = graph.getSettings();
 
     collectCameras(scene, graph.getViewport());
     collectLights(scene);
     collectMeshes(scene);
     collectSprites(scene);
-    // Text landet im gleichen 2D-Batch, nach den Sprites.
-    BeginBatch2d(&m_batch2d);
+    // Text landet im gleichen 2D-Batch, nach den Sprites, ohne sie zu loeschen.
+    AppendBatch2d(&m_batch2d);
     collectText(scene);
     EndBatch2d();
 
     graph.setSettings(m_settings);
+    if (!m_staticBatch3d.isEmpty()) graph.submit3d(m_staticBatch3d);
     if (!m_batch3d.isEmpty()) graph.submit3d(m_batch3d);
+    if (!m_static2d.batch().isEmpty()) graph.submit2d(m_static2d.batch(), m_view2d);
     if (!m_batch2d.isEmpty()) graph.submit2d(m_batch2d, m_view2d);
 }
 

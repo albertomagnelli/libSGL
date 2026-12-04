@@ -186,6 +186,22 @@ WindowHints GetDefaultWindowHints();
 [[nodiscard]] std::expected<std::unique_ptr<Window>, Error> CreateWindow(
     i32 width, i32 height, std::string_view title, i32 samples = 4);
 
+// ─── Single-Window-Fassade ───────────────────────────────────────────────────
+//
+// Zielarchitektur: genau ein Fenster, ein OpenGL-Kontext, eine Input-Quelle.
+// CreateMainWindow erzeugt das Fenster und haelt es als Eigentum der Bibliothek.
+// GetMainWindow() ist das globale Handle fuer Renderer, Input und ECS-Systeme.
+// Aeltere Beispiele duerfen weiterhin CreateWindow()/InitWindow() verwenden;
+// GetMainWindow() faellt in diesem Fall auf das aktuelle Fenster zurueck.
+
+[[nodiscard]] std::expected<Window*, Error> CreateMainWindow(const WindowHints& hints);
+[[nodiscard]] std::expected<Window*, Error> CreateMainWindow(
+    i32 width, i32 height, std::string_view title, i32 samples = 4);
+
+[[nodiscard]] Window* GetMainWindow() noexcept;
+[[nodiscard]] bool HasMainWindow() noexcept;
+void DestroyMainWindow() noexcept;
+
 // ─── Freie Fensterfunktionen (raylib-aehnlich) ──────────────────────────────
 //
 // Arbeiten auf g_actualWindow (Eingabefokus), sonst auf GetCurrentWindow()

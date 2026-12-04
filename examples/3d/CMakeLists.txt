@@ -1,4 +1,5 @@
 sgl_add_example(sgl_example_3d_scratch 3d_scratch.cpp)
+sgl_add_example(sgl_example_3d_ecs 3d_ecs.cpp)
 sgl_add_example(sgl_example_3d_shadow 3d_shadow.cpp)
 sgl_add_example(sgl_example_3d_primitives 3d_primitives.cpp)
 sgl_add_example(sgl_example_3d_point_lights 3d_point_lights.cpp)

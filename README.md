@@ -30,6 +30,172 @@ int main() {
 Mehr zu Fenstern, Scene/flecs, Events, Physik und Assets:
 [`docs/engine/quickstart.md`](docs/engine/quickstart.md).
 
+## Single-Window- und ECS-Renderarchitektur
+
+Die Zielarchitektur für Spiele und Beispiele ist: genau ein Fenster, genau ein
+OpenGL-Kontext, ein globales Fenster-Handle und eine zentrale Input-Quelle.
+
+```cpp
+auto main = sgl::CreateMainWindow(1280, 720, "Game");
+sgl::Window* window = *main;
+
+sgl::Scene scene("Game");
+sgl::engine::FrameGraph graph;
+
+sgl::engine::RegisterInputSystem(scene.world, scene);
+sgl::engine::RegisterRenderSystem(scene.world, scene, graph);
+```
+
+`sgl::engine::InputSystem` liest Rohinput aus dem Hauptfenster und schreibt den
+ECS-Singleton `sgl::engine::InputState`. Gameplay-Systeme lesen nur diesen
+Zustand und rufen nicht verstreut `IsKeyDown()` oder `GetMouseDelta()` auf.
+ECS-Komponenten enthalten weiterhin keine VAOs, VBOs, FBOs oder rohen
+GL-Handles.
+
+Der `RenderSystem` nutzt intern ein `ExtractSystem`. Dieses übersetzt
+`MeshRenderer`/`Transform` in `RenderInstanceRecord`, trennt statische und
+dynamische Instanzen, verwaltet Instanz-Slots über eine Free-List und baut
+Draw-Gruppen nach Mesh/Material. Statische Records werden nur bei `RenderDirty`
+oder Strukturänderung neu aufgebaut; dynamische Records entstehen pro Frame.
+
+Statische 2D-Formen können mit `sgl::StaticBatch2d` einmal gebaut und dann pro
+Frame als `Batch2d` eingereicht werden; der `RenderSystem` besitzt dafür einen
+eigenen Bau (`renderSystem.staticBatch2d()`). Große Flächen entstehen daraus aus
+einem einzigen Bau: `addTilemap()` legt einen Kachelplan (Textur, Rastermaße,
+Kacheln) an, `addRaster()` setzt CPU-Pixel als Rechtecke, wobei identische Farben
+einer Zeile zusammengefasst werden. Auch die statische 3D-Szene läuft
+persistent: `renderSystem.staticBatch3d()` wird nur bei Änderung einer statischen
+Instanz oder der Kamera neu gebaut (`renderSystem.staticBatchRebuilds()` zählt
+die Rebuilds), dynamische Instanzen entstehen pro Frame neu. Statischer 3D-Text
+wird als `sgl::engine::Text3d` gesetzt; der `RenderSystem` cacht das erzeugte
+Mesh intern in `sgl::TextMeshCache3d` und zeichnet es als normales 3D-Mesh.
+Einheitsprimitive ohne eigenes Mesh-Asset stehen als `sgl::engine::PrimitiveRenderer`
+bereit; `sgl::GetPrimitiveMesh3d()` liefert dafür pro Typ und Segmentzahl ein
+stabiles CPU-Mesh aus dem Primitive-Cache.
+
+Für Diagnose zeigt `sgl::FormatRender3dStats(sgl::GetLastRender3dStats())`
+Draw-Calls, Instanzen, Geometrie-Pool-Rebuilds, Cache-Hits, Pool-Revision,
+Pool-Anhängungen und -Updates, Pool-Verdrängungen (`evict=`), allokierte Pool-Bytes (`poolBytes=`), Material-Uploads, Instanz-Uploads, Instanz-Slot-Uploads (`slotUpload=`), Batch-Layout-
+und Frame-Layout-Rebuilds/-Cache-Hits als kompakte HUD-Zeile. Ein Rebind zaehlt, wenn ein GPU-Eintrag dank seiner
+Asset-ID auf ein neues Objekt umziehen konnte, ohne Daten neu hochzuladen. Für Detailansichten
+liefern `sgl::GetRender3dMeshCacheInfo()` und `sgl::GetRender3dMaterialCacheInfo()`
+die einzelnen Cache-Einträge (Revision, `baseVertex`, Bounds, Asset-ID,
+Material-ID, letzte Verwendung, Anzahl gültiger Maps) – ohne GL-Handles preiszugeben.
+`sgl::GetRender3dDrawRanges()` zeigt zusätzlich, worauf die Draw-Gruppen des letzten
+Frames abgebildet wurden: Index-Range, Vertex-Range und Instanzbereich pro Gruppe,
+dazu der Draw-Modus (`DrawRangeInfo3d::drawMode`: `Triangles` oder `Lines`) und ob
+die Gruppe in die Schattenpässe gezeichnet wird (`DrawRangeInfo3d::castsShadow`,
+folgt dem Material).
+
+Der Geometrie-Pool wächst inkrementell: neue Meshes werden in freien Pufferbereich
+angehängt, geänderte Meshes nur in ihrer eigenen Range neu geladen, und die Range
+eines lebenden Meshes (`baseVertex`, `firstIndex`) bleibt stabil. Zieht ein Mesh-
+oder Materialobjekt um, findet der Asset-ID-Index den bestehenden Eintrag wieder,
+sodass Range und GPU-Material ohne neuen Upload erhalten bleiben. Ein Mesh, das in
+einem Frame fehlt, bleibt `Render3dSettings::meshGraceFrames` Frames lang erhalten
+(Standard 120, `0` entfernt sofort) und wird erst danach freigegeben; die
+Karenzzeit verhindert, dass kurze Szenenwechsel die Ranges ständig neu aufbauen.
+`Render3dSettings::maxPoolMeshes` begrenzt zusätzlich die Anzahl der Ranges
+(Standard `0` = unbegrenzt): Überschüssige Einträge weichen in der Reihenfolge
+ihrer letzten Verwendung, Einträge des aktuellen Frames bleiben erhalten.
+`Render3dSettings::maxPoolBytes` begrenzt die GPU-Bytes des Pools; das Wachstum
+der Puffer bleibt bei der Grenze stehen, toter Raum wird durch einen kompakten
+Neuaufbau zurückgewonnen (`poolBytes=` in der HUD-Zeile). Zusätzlich verdichtet
+`Render3dSettings::poolCompactionFrames` den Pool zu einem gesetzten Zeitpunkt
+(Standard 240 Frames, `0` = nur bei Fragmentierung oder Bytegrenze): Die Bilanz
+wird pro Puffer in Bytes gewichtet – ein Vertex-Puffer mit deutlich toten Bytes
+entscheidet allein, ein dichter Index-Puffer überdeckt ihn nicht und umgekehrt;
+unter 16 KiB toten Bytes pro Puffer bleibt der Pool unangetastet. Verdichtet wird
+kompakt in einem Neuaufbau, und die Pufferkapazität gibt den nicht mehr
+gebrauchten Bereich zurück (`compact=`).
+Ebenso begrenzt
+`Render3dSettings::maxInstanceBytes` die GPU-Bytes der persistenten
+Instanzpuffer (Matrizen und Kommandos zusammen); die Kapazität weicht der Grenze,
+sobald die Frame-Daten sie nicht mehr braucht, und überschreitet sie nur
+vorübergehend, wenn ein Frame mehr Instanzen verlangt (`instBytes=`).
+Das Frame-Layout
+(Sortierung, Draw-Gruppen, indirekte Kommandos, Instanzmatrizen) wird nur neu
+gebaut, wenn Batches, Mesh-Daten oder Materialien sich ändern. Weil die
+Instanzdaten zusätzlich in persistenten SSBOs liegen, entfällt bei einer
+unveränderten Szene auch der Instanz-Upload. Ändert sich nur eine Instanzmatrix,
+lädt der Renderer nur diese nach: `Batch3d::setInstanceTransform(index, matrix)`
+setzt sie, der Vergleich mit dem CPU-Spiegel der persistenten Puffer lädt die
+geänderten Matrizen in zusammenhängenden Läufen nach (`slotUpload=`). Ein Frame
+ohne eingereichte Batches meldet eigene null-Werte, nicht die des vorherigen
+Frames.
+
+Die Draw-Reihenfolge kommt aus der Extraktion: `ExtractSystem` vergibt pro
+Mesh-/Material-Kombination eine stabile Gruppennummer (`groupIndexFor()`), die
+`Batch3d::addInstance(mesh, transform, material, meshId, materialId, group)` bis in
+den Renderer trägt. `sgl::engine::kNoDrawGroup` und `sgl::kNoDrawGroup3d` sind
+derselbe Sentinel für Instanzen ohne Hinweis. Der Renderer folgt den Hinweisen,
+statt hint-belegte Instanzen nach Objektadresse zu sortieren; Instanzen ohne
+Hinweis (direkt eingereichte Batches, 3D-Text) zeichnen danach. Eine neue Gruppe
+verschiebt keine bestehende, und `sgl::GetRender3dDrawRanges()` ordnet jede
+Engine-Gruppe ihrem GPU-Bereich zu (`DrawRangeInfo3d::group`). Jede Gruppe kennt
+zudem ihren Inhalt: `sgl::RenderContentKind` (`Primitive`, `Shape`, `MeshAsset`,
+`Text`, `Textured`, `Line`) steckt in `DrawGroup::kind` der Engine und in
+`DrawRangeInfo3d::contentKind` des Renderers. `Textured` kennzeichnet eine
+texturierte Kachelebene, `Line` eine Linienliste: der Renderer zeichnet solche
+Gruppen mit `GL_LINES` statt `GL_TRIANGLES`. `Text3d` mit
+`sgl::engine::StaticRender` läuft wie eine statische Mesh-Instanz über den
+persistenten Batch, Texte ohne Marker über den dynamischen.
+
+Der 2D-Renderer hält pro `Batch2d` eigene GPU-Puffer (VAO/VBO/EBO) und lädt nur
+dann neu hoch, wenn sich der Inhalt des Batches ändert; ein identisch neu gebauter
+Batch trifft den Cache. `sgl::FormatRender2dStats(sgl::GetLastRender2dStats())`
+zeigt Draw-Calls, Uploads und Cache-Treffer. Statische 2D-Formen sind zusätzlich
+als 3D-Mesh verfügbar: `sgl::BuildRectangleMesh()`, `sgl::BuildCircleMesh()`,
+`sgl::BuildEllipseMesh()`, `sgl::BuildPolygonMesh()` (mit Löchern) und
+`sgl::BuildSplineMesh()` (Bézier oder Catmull-Rom als Streifen mit Dicke) liefern
+ein normales `sgl::Mesh` in der Ebene `z = 0`, das über den Geometrie-Pool einmal
+hochgeladen und über Instanzen vervielfältigt wird. `sgl::ShapeDescription`
+beschreibt eine Form rein auf der CPU; `sgl::BuildShapeMesh3d()` baut sie, und
+`sgl::ShapeMeshCache3d` hält identische Beschreibungen als identisches Mesh. Als
+ECS-Komponente steht dafür `sgl::engine::ShapeRenderer` bereit
+(`ShapeRenderer::rectangle(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`,
+`spline(...)`, `line(...)`, `polyline(...)`, `splineStroke(...)`,
+`tilemap(...)`): der
+`ExtractSystem` holt das Mesh aus dem Form-Cache, die Komponente selbst enthält
+weder Mesh noch GL-Handle. Ein Kachelplan ist eine Ebene aus einem Mesh:
+`sgl::MakeShapeTiles(origin, tileSize, columns, rows, sources, textureSize)`
+übersetzt ihn in `sgl::ShapeTile`-Einträge mit normalisierten UVs,
+`sgl::BuildTilemapMesh()` baut daraus ein Mesh mit eigenen UVs pro Kachel, und
+`ShapeRenderer::tilemap(tiles, material)` instanziiert es - die Albedo-Textur
+kommt aus dem Material, die Ebene ist eine Pool-Range und wird über Instanzen
+vervielfältigt. `sgl::StaticBatch2d::addTilemap()` bleibt der Kommando-Pfad für
+Ebenen in der 2D-Ebene.
+
+Linien haben einen eigenen Stil: `sgl::LineStyle` (Breite, `LineCap`, `LineJoin`,
+`miterLimit`, `dashed`, `dashLength`, `gapLength`) ist über `sgl/Render2d.hpp`,
+`sgl/StaticBatch2d.hpp` und `sgl/ShapeMeshes.hpp` erreichbar und als
+Überladung neben jeder `f32 thickness`-Variante von `DrawLine`, `DrawPolyline`,
+`DrawBezierSpline`, `DrawCatmullRomSpline` und den Outline-Zeichenfunktionen
+vorhanden. Breite ≤ 1 bleibt `GL_LINES` ohne Cap und Join; ab Breite > 1 wird der
+Zug als Dreiecksstreifen expandiert, mit Miter-, Bevel- oder Round-Join, Butt-,
+Square- oder Round-Cap und Strichmuster nach Bogenlänge. Kantenglättung kommt aus
+MSAA. Dieselbe Tessellation (`sgl::detail::TessellateStroke`) nutzen die
+statischen Linien-Meshes `sgl::BuildLineMesh()`, `sgl::BuildPolylineMesh()` und
+`sgl::BuildSplineStrokeMesh()`, die Linien zu persistentem 3D-Mesh machen. Im
+3D-Pfad braucht eine dünne Linie kein schmales Maschenband: `sgl::BuildLineSegmentsMesh()`
+und `sgl::BuildPolylineSegmentsMesh()` liefern eine Linienliste (ein Vertex pro
+Punkt, zwei Indizes pro Segment), `sgl::BuildShapeMesh3d()` wählt sie automatisch,
+sobald die Breite ≤ 1 ist, und `RenderContentKind::Line` sorgt dafür, dass der
+Renderer sie mit `GL_LINES` zeichnet. Feinere Linien als eine Bildschirmzeile sind
+auch im 3D-Pfad eine Stilfrage, keine Geometriefrage.
+
+Beispiele:
+
+- `examples/2d/2d_ecs.cpp` – 2D-Szene mit statischem `StaticBatch2d`-Hintergrund,
+  HUD, `InputSystem`, `RenderSystem`, `FrameGraph` und Render-Metriken.
+- `examples/3d/3d_ecs.cpp` – 3D-Szene mit statischem Boden, statischen Formen
+  (Kreise, Spline-Band) und Level-Linien (Polylinie, gestrichelte Leitlinien,
+  Spline-Linienzug), `Text3d`-3D-Text, Spieler, vielen Cube-Instanzen,
+  Kamera-/Spieler-Systemen, HUD und Render-Metriken.
+
+Der aktuelle Umsetzungsstand und die offenen GPU-/Extract-Aufgaben stehen in
+[`plaene/rendering-architecture-implementation-notes.md`](plaene/rendering-architecture-implementation-notes.md).
+
 Der OpenGL-Loader in `include/sgl/GL.hpp` / `src/gl/GL.cpp` verwendet `sgl::GetProcAddress()` und
 lädt einen OpenGL-4.6-Core-Kontext. In Debug-Builds wird automatisch ein Debug-Kontext angefordert
 und der OpenGL-Debug-Callback installiert; Meldungen erscheinen über den sgl-Logger. In Release-

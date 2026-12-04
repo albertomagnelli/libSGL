@@ -20,6 +20,7 @@ namespace sgl {
 namespace {
 
 std::once_flag g_defaultFontOnce;
+std::unique_ptr<Window> g_mainWindowOwned;
 
 Window* ActiveWindow() {
     if (g_actualWindow != nullptr) return g_actualWindow;
@@ -106,6 +107,7 @@ Window::~Window() {
     if (detail::GetCurrentWindow() == this) {
         detail::SetCurrentWindow(nullptr);
     }
+    detail::ClearMainWindowIf(this);
 }
 
 void Window::makeContextCurrent() {
@@ -550,6 +552,65 @@ std::expected<std::unique_ptr<Window>, Error> CreateWindow(const i32 width, cons
     hints.contextVersionMajor = 3;
     hints.contextVersionMinor = 3;
     return InitWindow(hints);
+}
+
+std::expected<Window*, Error> CreateMainWindow(const WindowHints& hints) {
+    if (Window* existing = detail::GetMainWindow()) {
+        return existing;
+    }
+
+    auto created = InitWindow(hints);
+    if (!created) {
+        return std::unexpected(std::move(created).error());
+    }
+
+    Window* raw = created->get();
+    g_mainWindowOwned = std::move(*created);
+    detail::SetMainWindow(raw);
+    return raw;
+}
+
+std::expected<Window*, Error> CreateMainWindow(const i32 width, const i32 height,
+                                               const std::string_view title,
+                                               const i32 samples) {
+    WindowHints hints;
+    hints.width = width;
+    hints.height = height;
+    hints.title = std::string(title);
+    hints.samples = samples;
+    hints.contextVersionMajor = 4;
+    hints.contextVersionMinor = 6;
+    hints.contextProfile = ContextProfile::Core;
+    hints.contextForwardCompat = false;
+
+    if (auto result = CreateMainWindow(hints)) {
+        return result;
+    }
+
+    // Aeltere/Software-Treiber bieten oft nur OpenGL 3.3.
+    hints.contextVersionMajor = 3;
+    hints.contextVersionMinor = 3;
+    return CreateMainWindow(hints);
+}
+
+Window* GetMainWindow() noexcept {
+    return detail::GetMainWindow();
+}
+
+bool HasMainWindow() noexcept {
+    return detail::GetMainWindow() != nullptr;
+}
+
+void DestroyMainWindow() noexcept {
+    if (g_mainWindowOwned) {
+        g_mainWindowOwned.reset();
+        return;
+    }
+
+    if (Window* window = detail::GetMainWindow()) {
+        window->setCloseRequested(true);
+        detail::SetMainWindow(nullptr);
+    }
 }
 
 bool IsWindowReady() { return ActiveWindow() != nullptr; }

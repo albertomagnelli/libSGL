@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cctype>
@@ -47,24 +48,54 @@ struct Batch3dAccess {
         return batch.m_instances;
     }
 
-    static void AddMesh(Batch3d& batch, const Mesh& mesh, const mat4& transform) {
+    static void AddMesh(Batch3d& batch, const Mesh& mesh, const mat4& transform,
+                        const AssetId meshId = {}, const AssetId materialId = {},
+                        const u32 group = kNoDrawGroup3d,
+                        const RenderContentKind kind = RenderContentKind::Unknown) {
         Batch3d::Instance instance;
         instance.mesh = &mesh;
         instance.transform = transform;
         instance.material = mesh.getMaterial().get();
+        instance.meshId = meshId;
+        instance.materialId = materialId;
+        instance.group = group;
+        instance.kind = kind;
         batch.m_instances.push_back(instance);
+        ++batch.m_revision;
     }
 
     static void AddMaterial(Batch3d& batch, const Mesh& mesh, const mat4& transform,
-                            const Material& material) {
+                            const Material& material, const AssetId meshId = {},
+                            const AssetId materialId = {}, const u32 group = kNoDrawGroup3d,
+                            const RenderContentKind kind = RenderContentKind::Unknown) {
         Batch3d::Instance instance;
         instance.mesh = &mesh;
         instance.transform = transform;
         instance.material = &material;
+        instance.meshId = meshId;
+        instance.materialId = materialId;
+        instance.group = group;
+        instance.kind = kind;
         batch.m_instances.push_back(instance);
+        ++batch.m_revision;
+    }
+
+    // Ersetzt nur die Transform-Matrix einer Instanz. Instanzmenge und
+    // Einfuegereihenfolge bleiben gleich, damit der Renderer die betroffenen
+    // Instanzdaten gezielt nachladen kann.
+    static bool SetTransform(Batch3d& batch, const std::size_t index, const mat4& transform) {
+        if (index >= batch.m_instances.size()) return false;
+
+        Batch3d::Instance& instance = batch.m_instances[index];
+        if (std::memcmp(&instance.transform, &transform, sizeof(mat4)) == 0) return false;
+
+        instance.transform = transform;
+        ++batch.m_revision;
+        return true;
     }
 
     static void AddColored(Batch3d& batch, const Mesh& mesh, const mat4& transform,
+
                            const Color color, const f32 metallic, const f32 roughness) {
         Batch3d::Instance instance;
         instance.mesh = &mesh;
@@ -74,10 +105,12 @@ struct Batch3dAccess {
         instance.overrideMaterial.metallic = metallic;
         instance.overrideMaterial.roughness = roughness;
         batch.m_instances.push_back(instance);
+        ++batch.m_revision;
     }
 
     static const Mesh* AddTextMesh(Batch3d& batch, Mesh mesh) {
         batch.m_textMeshes.push_back(std::make_unique<Mesh>(std::move(mesh)));
+        ++batch.m_revision;
         return batch.m_textMeshes.back().get();
     }
 };
@@ -98,7 +131,7 @@ bool     g_warnedNoCollection = false;
 
 // ─── GPU-Ressourcen ─────────────────────────────────────────────────────────
 
-struct MeshEntry3d {
+struct GpuMesh3d {
     u32         firstIndex{0};
     u32         indexCount{0};
     i32         baseVertex{0};
@@ -107,18 +140,80 @@ struct MeshEntry3d {
     std::size_t vertexCount{0};
     const void* indexData{nullptr};
     std::size_t indexCountCpu{0};
+    u64         revision{0};
+    AssetId     assetId{};
+
+    // Frame, in dem das Mesh zuletzt in einem Frame vorkam. Der Pool benutzt ihn
+    // fuer die Karenzzeit, bevor er die Range endgueltig freigibt.
+    u64         lastUse{0};
 };
 
 struct GeometryPool3d {
     u32 vao{0};
     u32 vbo{0};
     u32 ebo{0};
-    std::vector<const Mesh*> order;
-    std::unordered_map<const Mesh*, MeshEntry3d> meshes;
+
+    // CPU-Spiegel der GPU-Puffer. Die Range eines Meshes bleibt erhalten, solange
+    // das Mesh im Pool lebt: neue Meshes werden in freien Raum angehaengt,
+    // vorhandene nur bei geaenderten Daten neu hochgeladen.
+    std::vector<MeshVertex> vertices;
+    std::vector<u32>        indices;
+    std::size_t             vertexCapacity{0};
+    std::size_t             indexCapacity{0};
+
+    // Harte Obergrenze fuer die GPU-Bytes des Pools (0 = unbegrenzt). Sie begrenzt
+    // das Wachstum der Kapazitaet und zwingt toten Raum in einen kompakten
+    // Neuaufbau.
+    std::size_t             maxBytes{0};
+
+    std::unordered_map<const Mesh*, GpuMesh3d> meshes;
+
+    // Zweiter Index: AssetId -> Meshzeiger. Ueber ihn findet der Pool seinen
+    // Eintrag wieder, wenn das Mesh-Objekt umgezogen ist, die Daten aber dieselben
+    // geblieben sind.
+    std::unordered_map<AssetId, const Mesh*, AssetIdHash> byAsset;
+
+    u64 rebuilds{0};
+    u64 appends{0};
+    u64 updates{0};
+    u64 rebinds{0};
+    u64 evictions{0};
+    u64 cacheHits{0};
+    u64 revision{0};
+
+    // Compaction aus dem Intervall (poolCompactionFrames), also ein Neuaufbau trotz
+    // fehlender Fragmentierungsregel. `lastCompaction` haelt den Frame dieses
+    // Zeitpunkts, damit das Intervall nicht pro Frame neu beginnt.
+    u64 compactions{0};
+    u64 lastCompaction{0};
+
+    // Zaehlt EnsureMeshes-Aufrufe; die Karenzzeit der Pool-Eintraege daran fest.
+    u64 frame{0};
 };
+
+// GPU-Raum des Pools: allokierte Kapazitaet, genutzter Range-Bereich (inklusive
+// toter Raum aus Entfernungen) und tatsaechlich lebende Mesh-Daten.
+std::size_t PoolCapacityBytes(const GeometryPool3d& pool) {
+    return pool.vertexCapacity * sizeof(MeshVertex) + pool.indexCapacity * sizeof(u32);
+}
+
+std::size_t PoolUsedBytes(const GeometryPool3d& pool) {
+    return pool.vertices.size() * sizeof(MeshVertex) + pool.indices.size() * sizeof(u32);
+}
+
+std::size_t PoolLiveBytes(const GeometryPool3d& pool) {
+    std::size_t vertices = 0;
+    std::size_t indices = 0;
+    for (const auto& [mesh, entry] : pool.meshes) {
+        vertices += entry.vertexCount;
+        indices += entry.indexCountCpu;
+    }
+    return vertices * sizeof(MeshVertex) + indices * sizeof(u32);
+}
 
 struct GpuMaterial3d {
     u64 id{0};
+    AssetId assetId{};
     Texture2d albedo;
     Texture2d metallic;
     Texture2d roughness;
@@ -249,13 +344,121 @@ struct FrameBuffers3d {
 
 struct FrameData;
 
+// Wiederverwendbares CPU-Layout eines Batches: Zeiger auf die Instanzen in der
+// Einfuegereihenfolge des Batches. Es gilt nur, solange Batch-Id, Revision und
+// Instanzanzahl unveraendert bleiben.
+struct BatchLayout3d {
+    u64                                batchId{0};
+    u64                                revision{0};
+    std::size_t                        instanceCount{0};
+    std::vector<const Batch3d::Instance*> instances;
+};
+
+struct MaterialBinding {
+    MaterialRecord     record{};
+    const GpuMaterial3d* gpu{nullptr};
+};
+
+struct CommandGroup {
+    const Mesh*          mesh{nullptr};
+    const Material*      material{nullptr};
+    Batch3d::MaterialOverride overrideMaterial{};
+    u32                  firstCommand{0};
+    u32                  commandCount{0};
+    bool                 castsShadow{true};
+    u32                  group{kNoDrawGroup3d};
+    RenderContentKind    kind{RenderContentKind::Unknown};
+    MaterialBinding      binding{};
+};
+
+// Fertiges Frame-Layout: Sortierung, Draw-Gruppen, indirekte Kommandos und
+// Instanztransformationen. Es wiederverwendet alles, was sich ohne Aenderung
+// der eingereichten Batches, der Mesh-Daten und der Materialien ergibt.
+struct FrameLayout3d {
+    u64  contentKey{0};
+    u64  poolRevision{0};
+    bool valid{false};
+
+    // Aufteilung der Kommandoliste in Dreiecke und Linien (siehe FrameData).
+    u32  lineCommandStart{0};
+
+    std::vector<const Batch3d::Instance*> sorted;
+    std::vector<const Mesh*>              uniqueMeshes;
+    std::vector<CommandGroup>             groups;
+    std::vector<MaterialRecord>           materials;
+    std::vector<DrawElementsIndirectCommand> commands;
+    std::vector<vec4>                     boundsMin;
+    std::vector<vec4>                     boundsMax;
+    std::vector<u32>                      commandMaterial;
+    std::vector<uvec4>                    commandInfo;
+    std::vector<mat4>                     instanceMatrices;
+    std::vector<u32>                      instanceCommands;
+};
+
 struct Render3dDevice {
     u64 contextId{0};
 
     GeometryPool3d pool;
-    std::unordered_map<const Material*, GpuMaterial3d> materials;
+
+    // Frames, die ein Pool-Eintrag ohne Verwendung überleben darf. 0 = sofort
+    // entfernen, sobald das Mesh in einem Frame fehlt.
+    u64 meshGraceFrames{120};
+
+    // Harte Obergrenze fuer Pool-Eintraege. 0 = unbegrenzt.
+    std::size_t maxPoolMeshes{0};
+
+    // Intervall fuer den gezielten Compaction-Zeitpunkt: alle so vielen Frames wird
+    // der Pool verdichtet, wenn toter Raum steht. 0 = nur bei Fragmentierung oder
+    // Byte-Grenze.
+    u64 poolCompactionFrames{240};
+
+    // Harte Obergrenze fuer die GPU-Bytes der persistenten Instanzpuffer. 0 = unbegrenzt.
+    std::size_t maxInstanceBytes{0};
+
+    // Draw-Bereiche des letzten Frames (Diagnose fuer die Draw-Gruppen der Engine).
+    std::vector<DrawRangeInfo3d> lastDrawRanges;
+
+    // GPU-Materialien liegen auf dem Heap: ihre Adresse bleibt stabil, auch wenn ein
+    // Eintrag auf einen neuen Objektzeiger umgehaengt wird. Caches duerfen daher auf
+    // sie zeigen.
+    std::unordered_map<const Material*, std::unique_ptr<GpuMaterial3d>> materials;
+
+    // AssetId -> Materialzeiger: damit ein GPU-Material wieder gefunden wird, wenn
+    // das Material-Objekt umgezogen ist, seine Revision aber gleich geblieben ist.
+    std::unordered_map<AssetId, const Material*, AssetIdHash> materialAssets;
     Texture2d white;
     Texture2d flatNormal;
+
+    u64 materialUploads{0};
+    u64 materialRebinds{0};
+    u64 instanceUploads{0};
+
+    std::unordered_map<const Batch3d*, BatchLayout3d> batchLayouts;
+    u64 batchLayoutRebuilds{0};
+    u64 batchLayoutCacheHits{0};
+
+    FrameLayout3d frameLayout;
+    u64           frameLayoutRebuilds{0};
+    u64           frameLayoutCacheHits{0};
+
+    // Persistente Instanzdaten: bleibt das Frame-Layout unveraendert, liegen die
+    // Instanzmatrizen und -kommandos schon auf der GPU und muessen nicht erneut
+    // hochgeladen werden.
+    u32        persistentInstanceMatrices{0};
+    u32        persistentInstanceCommands{0};
+    std::size_t instanceMatrixCapacity{0};
+    std::size_t instanceCommandCapacity{0};
+    u64        persistentInstanceKey{0};
+    u64        persistentInstanceRevision{0};
+    bool       persistentInstanceValid{false};
+    u64        instanceUploadSkips{0};
+
+    // CPU-Spiegel der persistenten Instanzdaten. Er zeigt, was wirklich auf der
+    // GPU liegt, und erlaubt es, nach einer Einzel-Aenderung nur die betroffenen
+    // Instanzen nachzuladen.
+    std::vector<mat4> persistentMatrixData;
+    std::vector<u32>  persistentCommandData;
+    u64               instanceSlotUploads{0};
 
     Bindless3d bindless;
     bool       bindlessActive{false};
@@ -291,21 +494,6 @@ struct Render3dDevice {
     PostPipeline postPipeline;
 };
 
-struct MaterialBinding {
-    MaterialRecord     record{};
-    const GpuMaterial3d* gpu{nullptr};
-};
-
-struct CommandGroup {
-    const Mesh*          mesh{nullptr};
-    const Material*      material{nullptr};
-    Batch3d::MaterialOverride overrideMaterial{};
-    u32                  firstCommand{0};
-    u32                  commandCount{0};
-    bool                 castsShadow{true};
-    MaterialBinding      binding{};
-};
-
 struct FrameData {
     std::vector<mat4>        instanceMatrices;
     std::vector<u32>         instanceCommands;
@@ -320,6 +508,14 @@ struct FrameData {
     std::vector<const Mesh*> uniqueMeshes;
     std::vector<const Batch3d::Instance*> sorted;
     std::unordered_set<const Mesh*> meshSet;
+
+    // Erste Kommandozeile, die mit GL_LINES gezeichnet wird. Linien-Gruppen stehen
+    // am Ende der Kommandoliste, damit ein Bindless-Frame mit zwei Aufrufen auskommt.
+    u32 lineCommandStart{0};
+
+    // Schluessel des Frame-Layouts: er entscheidet, ob die persistenten
+    // Instanzdaten dieses Frames wiederverwendet werden duerfen.
+    u64 contentKey{0};
 };
 
 // ─── Shader-Quellen ─────────────────────────────────────────────────────────
@@ -1067,14 +1263,48 @@ void EnsureSharedTextures(Render3dDevice& device) {
     device.flatNormal = MakeTexture(flat, false);
 }
 
-GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material) {
-    const auto found = device.materials.find(&material);
-    if (found != device.materials.end() && found->second.id == material.getId()) {
-        return found->second;
+// GpuMaterial3d ist ein Aggregate: erst leer anlegen, dann verschieben.
+std::unique_ptr<GpuMaterial3d> MakeGpuMaterial(GpuMaterial3d gpu) {
+    auto pointer = std::make_unique<GpuMaterial3d>();
+    *pointer = std::move(gpu);
+    return pointer;
+}
+
+GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material,
+                              const AssetId materialId = {}) {
+    auto found = device.materials.find(&material);
+
+    // Der Zeiger ist neu, die AssetId aber bekannt: das Material-Objekt ist
+    // umgezogen. Der GPU-Eintrag wird uebernommen, statt Texturen neu zu erzeugen.
+    if (found == device.materials.end() && materialId.isValid()) {
+        const auto byAsset = device.materialAssets.find(materialId);
+        if (byAsset != device.materialAssets.end() && byAsset->second != &material) {
+            auto node = device.materials.extract(byAsset->second);
+            if (!node.empty()) {
+                // Das Heap-Objekt wandert unveraendert auf den neuen Zeiger: alle
+                // Caches, die auf seine GPU-Daten zeigen, bleiben gueltig.
+                std::unique_ptr<GpuMaterial3d> pointer = std::move(node.mapped());
+                found = device.materials.insert_or_assign(&material, std::move(pointer)).first;
+                ++device.materialRebinds;
+            }
+        }
     }
+
+    // Dasselbe Material (gleiche AssetId, gleiche Revision) ist bereits auf der GPU.
+    const bool sameAsset = found != device.materials.end() &&
+                           (!materialId.isValid() || found->second->assetId == materialId);
+    if (sameAsset && found->second->id == material.getId()) {
+        if (materialId.isValid()) device.materialAssets.insert_or_assign(materialId, &material);
+        return *found->second;
+    }
+
+    const AssetId storedId = materialId.isValid() ? materialId
+                               : (found != device.materials.end() ? found->second->assetId
+                                                                  : AssetId{});
 
     GpuMaterial3d gpu;
     gpu.id = material.getId();
+    gpu.assetId = storedId;
     try {
         gpu.albedo = MakeTexture(material.getAlbedoMap(), true);
         gpu.metallic = MakeTexture(material.getMetallicMap(), false);
@@ -1106,8 +1336,20 @@ GpuMaterial3d& EnsureMaterial(Render3dDevice& device, const Material& material) 
         gpu.emissiveHandle = HandleFor(device, gpu.emissive);
     }
 
-    auto [entry, inserted] = device.materials.insert_or_assign(&material, std::move(gpu));
-    return entry->second;
+    ++device.materialUploads;
+
+    if (found != device.materials.end()) {
+        // Gleicher Zeiger, neue Revision: das Heap-Objekt bleibt erhalten, damit
+        // Caches, die auf es zeigen, gueltig bleiben.
+        *found->second = std::move(gpu);
+        if (storedId.isValid()) device.materialAssets.insert_or_assign(storedId, &material);
+        return *found->second;
+    }
+
+    auto [entry, inserted] =
+        device.materials.insert_or_assign(&material, MakeGpuMaterial(std::move(gpu)));
+    if (storedId.isValid()) device.materialAssets.insert_or_assign(storedId, &material);
+    return *entry->second;
 }
 
 Aabb MeshBounds(const Mesh& mesh) {
@@ -1153,27 +1395,97 @@ void CreatePoolObjects(GeometryPool3d& pool) {
     attribute(5, 4, GL_FLOAT, MeshVertex::BoneWeightsOffset(), false);
 }
 
-void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes) {
+void UploadPoolBuffers(GeometryPool3d& pool) {
+    glNamedBufferData(pool.vbo, static_cast<GLsizeiptr>(pool.vertexCapacity * sizeof(MeshVertex)),
+                      nullptr, GL_DYNAMIC_DRAW);
+    if (!pool.vertices.empty()) {
+        glNamedBufferSubData(pool.vbo, 0,
+                             static_cast<GLsizeiptr>(pool.vertices.size() * sizeof(MeshVertex)),
+                             pool.vertices.data());
+    }
+
+    glNamedBufferData(pool.ebo, static_cast<GLsizeiptr>(pool.indexCapacity * sizeof(u32)),
+                      nullptr, GL_DYNAMIC_DRAW);
+    if (!pool.indices.empty()) {
+        glNamedBufferSubData(pool.ebo, 0,
+                             static_cast<GLsizeiptr>(pool.indices.size() * sizeof(u32)),
+                             pool.indices.data());
+    }
+}
+
+// Zielkapazitaet eines Puffers, begrenzt durch pool.maxBytes. `otherBytes` ist der
+// Raum, den der andere Puffer schon belegt. Die Kapazitaet darf nie unter die
+// tatsaechlich bentigte Groesse fallen: braucht der Frame mehr als die Grenze,
+// ueberschreitet der Pool sie voruebergehend.
+std::size_t ClampPoolGrowth(const GeometryPool3d& pool, const std::size_t targetItems,
+                            const std::size_t neededItems, const std::size_t itemSize,
+                            const std::size_t otherBytes) {
+    if (pool.maxBytes == 0u) return targetItems;
+    if (otherBytes >= pool.maxBytes) return neededItems;
+
+    const std::size_t roomItems = (pool.maxBytes - otherBytes) / itemSize;
+    return std::max(neededItems, std::min(targetItems, roomItems));
+}
+
+// Sorgt fuer genug GPU-Raum. Waechst die Kapazitaet, muessen die Spiegel komplett
+// hochgeladen werden; sonst reicht spaeter ein Bereich fuer das neue Mesh.
+bool GrowPoolCapacity(GeometryPool3d& pool, const std::size_t vertexCount,
+                      const std::size_t indexCount) {
+    bool grew = false;
+
+    if (vertexCount > pool.vertexCapacity) {
+        const std::size_t target =
+            std::max(vertexCount, std::max<std::size_t>(pool.vertexCapacity * 2u, 4096u));
+        pool.vertexCapacity = ClampPoolGrowth(pool, target, vertexCount, sizeof(MeshVertex),
+                                             pool.indexCapacity * sizeof(u32));
+        grew = true;
+    }
+    if (indexCount > pool.indexCapacity) {
+        const std::size_t target =
+            std::max(indexCount, std::max<std::size_t>(pool.indexCapacity * 2u, 4096u));
+        pool.indexCapacity = ClampPoolGrowth(pool, target, indexCount, sizeof(u32),
+                                            pool.vertexCapacity * sizeof(MeshVertex));
+        grew = true;
+    }
+
+    if (grew) UploadPoolBuffers(pool);
+    return grew;
+}
+
+void RegisterPoolAsset(GeometryPool3d& pool, const Mesh* mesh, const AssetId assetId) {
+    if (!assetId.isValid()) return;
+    pool.byAsset.insert_or_assign(assetId, mesh);
+}
+
+void UnregisterPoolAsset(GeometryPool3d& pool, const Mesh* mesh, const AssetId assetId) {
+    if (!assetId.isValid()) return;
+    const auto found = pool.byAsset.find(assetId);
+    if (found != pool.byAsset.end() && found->second == mesh) pool.byAsset.erase(found);
+}
+
+void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes,
+                 const std::vector<AssetId>& meshIds) {
     CreatePoolObjects(pool);
+    ++pool.revision;
 
-    std::vector<MeshVertex> vertices;
-    std::vector<u32> indices;
-
-    pool.order.clear();
+    pool.vertices.clear();
+    pool.indices.clear();
     pool.meshes.clear();
-    pool.order.reserve(meshes.size());
+    pool.byAsset.clear();
 
-    for (const Mesh* mesh : meshes) {
-        if (mesh == nullptr || mesh->getVertices().empty()) continue;
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const Mesh* mesh = meshes[index];
+        if (mesh == nullptr || mesh->getVertices().empty() || mesh->getIndices().empty()) continue;
 
-        const u32 vertexOffset = static_cast<u32>(vertices.size());
-        const u32 indexOffset = static_cast<u32>(indices.size());
+        const std::size_t vertexOffset = pool.vertices.size();
+        const std::size_t indexOffset = pool.indices.size();
 
-        vertices.insert(vertices.end(), mesh->getVertices().begin(), mesh->getVertices().end());
-        indices.insert(indices.end(), mesh->getIndices().begin(), mesh->getIndices().end());
+        pool.vertices.insert(pool.vertices.end(), mesh->getVertices().begin(),
+                             mesh->getVertices().end());
+        pool.indices.insert(pool.indices.end(), mesh->getIndices().begin(), mesh->getIndices().end());
 
-        MeshEntry3d entry;
-        entry.firstIndex = indexOffset;
+        GpuMesh3d entry;
+        entry.firstIndex = static_cast<u32>(indexOffset);
         entry.indexCount = static_cast<u32>(mesh->getIndices().size());
         entry.baseVertex = static_cast<i32>(vertexOffset);
         entry.bounds = MeshBounds(*mesh);
@@ -1181,63 +1493,364 @@ void RebuildPool(GeometryPool3d& pool, const std::vector<const Mesh*>& meshes) {
         entry.vertexCount = mesh->getVertices().size();
         entry.indexData = mesh->getIndices().data();
         entry.indexCountCpu = mesh->getIndices().size();
+        entry.revision = pool.revision;
+        entry.assetId = index < meshIds.size() ? meshIds[index] : AssetId{};
+        entry.lastUse = pool.frame;
 
-        pool.order.push_back(mesh);
         pool.meshes.emplace(mesh, entry);
+        RegisterPoolAsset(pool, mesh, entry.assetId);
     }
 
-    glNamedBufferData(pool.vbo,
-                      static_cast<GLsizeiptr>(vertices.size() * sizeof(MeshVertex)),
-                      vertices.empty() ? nullptr : vertices.data(), GL_DYNAMIC_DRAW);
-    glNamedBufferData(pool.ebo,
-                      static_cast<GLsizeiptr>(indices.size() * sizeof(u32)),
-                      indices.empty() ? nullptr : indices.data(), GL_DYNAMIC_DRAW);
+    // Die Kapazitaet bleibt erhalten, damit kompakter Raum nicht sofort wieder
+    // eine Neuallokierung ausloest. Ist sie aber deutlich groesser als der
+    // kompakte Inhalt, gibt sie den GPU-Raum zurueck - sonst blieb die Kapazitaet
+    // auf dem bisherigen Hochstand stehen. Eine gesetzte Obergrenze fuehrt sie
+    // zusätzlich auf die Grenze zurueck, soweit die Daten es erlauben.
+    pool.vertexCapacity = std::max(pool.vertices.size(), pool.vertexCapacity);
+    pool.indexCapacity = std::max(pool.indices.size(), pool.indexCapacity);
+
+    constexpr std::size_t kCompactionHeadroom = 1024u;
+    if (pool.vertexCapacity > (pool.vertices.size() + kCompactionHeadroom) * 2u)
+        pool.vertexCapacity = pool.vertices.size() + kCompactionHeadroom;
+    if (pool.indexCapacity > (pool.indices.size() + kCompactionHeadroom) * 2u)
+        pool.indexCapacity = pool.indices.size() + kCompactionHeadroom;
+
+    if (pool.maxBytes != 0u) {
+        const std::size_t indexBytes = pool.indexCapacity * sizeof(u32);
+        if (pool.maxBytes > indexBytes) {
+            pool.vertexCapacity =
+                std::max(pool.vertices.size(),
+                         std::min(pool.vertexCapacity, (pool.maxBytes - indexBytes) / sizeof(MeshVertex)));
+        }
+
+        const std::size_t vertexBytes = pool.vertexCapacity * sizeof(MeshVertex);
+        if (pool.maxBytes > vertexBytes) {
+            pool.indexCapacity = std::max(pool.indices.size(),
+                                          std::min(pool.indexCapacity,
+                                                   (pool.maxBytes - vertexBytes) / sizeof(u32)));
+        }
+    }
+
+    UploadPoolBuffers(pool);
 }
 
-void EnsureMeshes(Render3dDevice& device, const std::vector<const Mesh*>& meshes) {
+void AppendPoolMesh(GeometryPool3d& pool, const Mesh& mesh, const AssetId assetId) {
+    const std::size_t vertexOffset = pool.vertices.size();
+    const std::size_t indexOffset = pool.indices.size();
+
+    pool.vertices.insert(pool.vertices.end(), mesh.getVertices().begin(), mesh.getVertices().end());
+    pool.indices.insert(pool.indices.end(), mesh.getIndices().begin(), mesh.getIndices().end());
+
+    const bool grew = GrowPoolCapacity(pool, pool.vertices.size(), pool.indices.size());
+    if (!grew) {
+        if (!mesh.getVertices().empty()) {
+            glNamedBufferSubData(pool.vbo, static_cast<GLintptr>(vertexOffset * sizeof(MeshVertex)),
+                                 static_cast<GLsizeiptr>(mesh.getVertices().size() * sizeof(MeshVertex)),
+                                 mesh.getVertices().data());
+        }
+        if (!mesh.getIndices().empty()) {
+            glNamedBufferSubData(pool.ebo, static_cast<GLintptr>(indexOffset * sizeof(u32)),
+                                 static_cast<GLsizeiptr>(mesh.getIndices().size() * sizeof(u32)),
+                                 mesh.getIndices().data());
+        }
+    }
+
+    GpuMesh3d entry;
+    entry.firstIndex = static_cast<u32>(indexOffset);
+    entry.indexCount = static_cast<u32>(mesh.getIndices().size());
+    entry.baseVertex = static_cast<i32>(vertexOffset);
+    entry.bounds = MeshBounds(mesh);
+    entry.vertexData = mesh.getVertices().data();
+    entry.vertexCount = mesh.getVertices().size();
+    entry.indexData = mesh.getIndices().data();
+    entry.indexCountCpu = mesh.getIndices().size();
+    entry.revision = pool.revision;
+    entry.assetId = assetId;
+    entry.lastUse = pool.frame;
+
+    pool.meshes.insert_or_assign(&mesh, entry);
+    RegisterPoolAsset(pool, &mesh, assetId);
+    ++pool.appends;
+}
+
+// Gleiche Groesse, neue Daten: nur die Range des Meshes wird neu geladen.
+void UpdatePoolMesh(GeometryPool3d& pool, const Mesh& mesh, GpuMesh3d& entry) {
+    if (entry.vertexCount != 0u) {
+        glNamedBufferSubData(pool.vbo,
+                             static_cast<GLintptr>(static_cast<std::size_t>(entry.baseVertex) *
+                                                   sizeof(MeshVertex)),
+                             static_cast<GLsizeiptr>(entry.vertexCount * sizeof(MeshVertex)),
+                             mesh.getVertices().data());
+    }
+    if (entry.indexCountCpu != 0u) {
+        glNamedBufferSubData(pool.ebo, static_cast<GLintptr>(entry.firstIndex * sizeof(u32)),
+                             static_cast<GLsizeiptr>(entry.indexCountCpu * sizeof(u32)),
+                             mesh.getIndices().data());
+    }
+
+    entry.vertexData = mesh.getVertices().data();
+    entry.indexData = mesh.getIndices().data();
+    entry.bounds = MeshBounds(mesh);
+    entry.revision = pool.revision;
+    entry.lastUse = pool.frame;
+    ++pool.updates;
+}
+
+// Ein Frame ohne das Mesh: der Eintrag ueberlebt die Karenzzeit, danach wird
+// seine Range freigegeben. Der Meshzeiger wird dabei nie dereferenziert.
+std::size_t PrunePool(Render3dDevice& device, const std::vector<const Mesh*>& meshes,
+                      const std::vector<AssetId>& meshIds) {
     GeometryPool3d& pool = device.pool;
+    ++pool.frame;
 
-    // Der Pool enthaelt nur noch die Meshes des aktuellen Frames. Frueher
-    // wurden Meshes ueber Frames hinweg akkumuliert; dadurch hielten die
-    // rohen Zeiger auch nach dem Ende ihrer Lebensdauer (Textmeshes,
-    // temporaere Meshes) und RebuildPool konnte sie dereferenzieren.
-    bool rebuild = pool.order.size() != meshes.size();
-    if (!rebuild) {
-        for (std::size_t i = 0; i < meshes.size(); ++i) {
-            if (pool.order[i] != meshes[i]) {
-                rebuild = true;
-                break;
+    const std::unordered_set<const Mesh*> live(meshes.begin(), meshes.end());
+
+    // AssetIds dieses Frames. Ein Pool-Eintrag mit einer dieser IDs bleibt erhalten,
+    // auch wenn sein Meshzeiger nicht mehr lebt: er wird auf den neuen Zeiger
+    // umgehaengt, statt die Geometrie neu hochzuladen.
+    std::unordered_map<AssetId, const Mesh*, AssetIdHash> liveAssets;
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const AssetId assetId = index < meshIds.size() ? meshIds[index] : AssetId{};
+        if (assetId.isValid() && meshes[index] != nullptr)
+            liveAssets.try_emplace(assetId, meshes[index]);
+    }
+
+    std::size_t evicted = 0;
+    for (auto entry = pool.meshes.begin(); entry != pool.meshes.end();) {
+        const bool keepPointer = live.contains(entry->first);
+        const bool keepAsset =
+            entry->second.assetId.isValid() && liveAssets.contains(entry->second.assetId);
+
+        if (keepPointer || keepAsset) {
+            entry->second.lastUse = pool.frame;
+            ++entry;
+            continue;
+        }
+
+        if (pool.frame - entry->second.lastUse <= device.meshGraceFrames) {
+            ++entry;
+            continue;
+        }
+
+        UnregisterPoolAsset(pool, entry->first, entry->second.assetId);
+        entry = pool.meshes.erase(entry);
+        ++pool.evictions;
+        ++evicted;
+    }
+
+    // Harte Grenzen: der Pool darf nicht unbegrenzt wachsen. Ueberzaehlige Eintraege
+    // und Byte-Druck werden nach Alter aufgeloeset, zunaechst die am laengsten
+    // ungenutzten Eintraege. Eintraege, die dieser Frame braucht, bleiben immer
+    // erhalten - braucht der Frame mehr, als die Grenzen erlauben, ueberschreiten
+    // sie den Pool voruebergehend.
+    const bool bounded = device.maxPoolMeshes != 0u || pool.maxBytes != 0u;
+    if (!bounded) return evicted;
+
+    struct Candidate {
+        u64         lastUse;
+        std::size_t bytes;
+        const Mesh* mesh;
+    };
+
+    std::vector<Candidate> candidates;
+    candidates.reserve(pool.meshes.size());
+    for (const auto& entry : pool.meshes) {
+        if (live.contains(entry.first)) continue;
+        if (entry.second.assetId.isValid() && liveAssets.contains(entry.second.assetId)) continue;
+
+        candidates.push_back({entry.second.lastUse,
+                              entry.second.vertexCount * sizeof(MeshVertex) +
+                                  entry.second.indexCountCpu * sizeof(u32),
+                              entry.first});
+    }
+    if (candidates.empty()) return evicted;
+
+    std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) {
+        if (a.lastUse != b.lastUse) return a.lastUse < b.lastUse;
+        return std::less<const Mesh*>{}(a.mesh, b.mesh);
+    });
+
+    std::size_t excessMeshes = 0u;
+    if (device.maxPoolMeshes != 0u && pool.meshes.size() > device.maxPoolMeshes)
+        excessMeshes = pool.meshes.size() - device.maxPoolMeshes;
+
+    std::size_t liveBytes = PoolLiveBytes(pool);
+    auto excessBytes = [&]() -> std::size_t {
+        if (pool.maxBytes == 0u || liveBytes <= pool.maxBytes) return 0u;
+        return liveBytes - pool.maxBytes;
+    };
+
+    for (const Candidate& candidate : candidates) {
+        if (excessMeshes == 0u && excessBytes() == 0u) break;
+
+        const auto entry = pool.meshes.find(candidate.mesh);
+        if (entry == pool.meshes.end()) continue;
+
+        UnregisterPoolAsset(pool, entry->first, entry->second.assetId);
+        pool.meshes.erase(entry);
+        ++pool.evictions;
+        ++evicted;
+
+        if (excessMeshes != 0u) --excessMeshes;
+        liveBytes -= candidate.bytes;
+    }
+
+    return evicted;
+}
+
+void EnsureMeshes(Render3dDevice& device, const std::vector<const Mesh*>& meshes,
+                  const std::vector<AssetId>& meshIds) {
+    GeometryPool3d& pool = device.pool;
+    CreatePoolObjects(pool);
+    PrunePool(device, meshes, meshIds);
+
+    // Erster Frame: der Pool wird einmalig gefuert.
+    if (pool.meshes.empty()) {
+        if (meshes.empty()) return;
+        RebuildPool(pool, meshes, meshIds);
+        ++pool.rebuilds;
+        return;
+    }
+
+    std::vector<std::pair<const Mesh*, AssetId>> appended;
+    std::vector<std::pair<const Mesh*, AssetId>> relocated;
+    std::vector<const Mesh*> updated;
+
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const Mesh* mesh = meshes[index];
+        if (mesh == nullptr || mesh->getVertices().empty() || mesh->getIndices().empty()) continue;
+
+        const AssetId assetId = index < meshIds.size() ? meshIds[index] : AssetId{};
+
+        auto found = pool.meshes.find(mesh);
+        if (found == pool.meshes.end()) {
+            // Der Zeiger ist neu, die AssetId kann aber einen bestehenden Eintrag
+            // beschreiben: das Mesh-Objekt ist umgezogen.
+            const auto byAsset =
+                assetId.isValid() ? pool.byAsset.find(assetId) : pool.byAsset.end();
+            if (byAsset != pool.byAsset.end()) {
+                const auto old = pool.meshes.find(byAsset->second);
+                if (old != pool.meshes.end()) {
+                    GpuMesh3d entry = old->second;
+                    UnregisterPoolAsset(pool, old->first, entry.assetId);
+                    pool.meshes.erase(old);
+
+                    const bool sameData = entry.vertexData == mesh->getVertices().data() &&
+                                          entry.indexData == mesh->getIndices().data();
+                    const bool sameSize = entry.vertexCount == mesh->getVertices().size() &&
+                                          entry.indexCountCpu == mesh->getIndices().size();
+
+                    if (sameSize) {
+                        entry.assetId = assetId;
+                        pool.meshes.insert_or_assign(mesh, entry);
+                        RegisterPoolAsset(pool, mesh, assetId);
+                        ++pool.rebinds;
+
+                        if (!sameData) updated.push_back(mesh);
+                        continue;
+                    }
+                }
             }
+
+            appended.emplace_back(mesh, assetId);
+            continue;
+        }
+
+        if (assetId.isValid()) {
+            found->second.assetId = assetId;
+            RegisterPoolAsset(pool, mesh, assetId);
+        }
+
+        const GpuMesh3d& entry = found->second;
+        const bool sameData = entry.vertexData == mesh->getVertices().data() &&
+                              entry.indexData == mesh->getIndices().data();
+        if (sameData) continue;
+
+        const bool sameSize = entry.vertexCount == mesh->getVertices().size() &&
+                              entry.indexCountCpu == mesh->getIndices().size();
+        if (sameSize) {
+            updated.push_back(mesh);
+        } else {
+            relocated.emplace_back(mesh, assetId);
         }
     }
 
-    if (!rebuild) {
-        for (const Mesh* mesh : meshes) {
-            if (mesh == nullptr) {
-                rebuild = true;
-                break;
-            }
-
-            const auto found = pool.meshes.find(mesh);
-            if (found == pool.meshes.end()) {
-                rebuild = true;
-                break;
-            }
-
-            const MeshEntry3d& entry = found->second;
-            if (entry.vertexData != mesh->getVertices().data() ||
-                entry.vertexCount != mesh->getVertices().size() ||
-                entry.indexData != mesh->getIndices().data() ||
-                entry.indexCountCpu != mesh->getIndices().size()) {
-                rebuild = true;
-                break;
-            }
-        }
+    std::size_t liveVertices = 0;
+    std::size_t liveIndices = 0;
+    for (const auto& [mesh, entry] : pool.meshes) {
+        liveVertices += entry.vertexCount;
+        liveIndices += entry.indexCountCpu;
     }
 
-    if (!rebuild) return;
+    // Liegt deutlich mehr toter als lebender Raum im Pool, wird er kompakt neu
+    // aufgebaut. Sonst bleibt die Geometrie der anderen Meshes unangetastet.
+    const bool fragmented = pool.vertices.size() > liveVertices * 2u + 4096u ||
+                            pool.indices.size() > liveIndices * 2u + 4096u;
 
-    RebuildPool(pool, meshes);
+    // Byte-Grenze: die Eintraege passen in die Grenze, der genutzte Bereich
+    // (inklusive toter Raum) nicht. Compaction holt den toten Raum zurueck.
+    const std::size_t liveBytes = liveVertices * sizeof(MeshVertex) + liveIndices * sizeof(u32);
+    const bool overCap = pool.maxBytes != 0u && PoolUsedBytes(pool) > pool.maxBytes &&
+                         liveBytes <= pool.maxBytes;
+
+    // Gezielter Compaction-Zeitpunkt: unabhaengig von der Fragmentierungsregel wird
+    // der Pool verdichtet, wenn toter Raum steht und das Intervall um ist. Der
+    // toter Raum bleibt sonst bis zur naechsten Fragmentierung stehen.
+    bool scheduled = false;
+    if (device.poolCompactionFrames != 0u &&
+        pool.frame >= pool.lastCompaction + device.poolCompactionFrames) {
+        const std::size_t deadVertices =
+            pool.vertices.size() > liveVertices ? pool.vertices.size() - liveVertices : 0u;
+        const std::size_t deadIndices =
+            pool.indices.size() > liveIndices ? pool.indices.size() - liveIndices : 0u;
+
+        // Bilanz pro Puffer in Bytes: ein Vertex kostet ein Vielfaches eines
+        // Index, deshalb wird jeder Puffer nach seinen eigenen Bytes bewertet.
+        // Ein dichter Index-Puffer ueberdeckt einen fragmentierten Vertex-Puffer
+        // nicht und umgekehrt.
+        const std::size_t deadVertexBytes = deadVertices * sizeof(MeshVertex);
+        const std::size_t deadIndexBytes = deadIndices * sizeof(u32);
+        const std::size_t liveVertexBytes = liveVertices * sizeof(MeshVertex);
+        const std::size_t liveIndexBytes = liveIndices * sizeof(u32);
+
+        // Ab einem Viertel toter Bytes lohnt sich der Neuaufbau; unter der
+        // Byte-Untergrenze bleibt auch ein deutlicher Anteil toten Raums stehen.
+        constexpr std::size_t kCompactionMinDeadBytes = 16u * 1024u;
+        const bool vertexWorth = deadVertexBytes >= kCompactionMinDeadBytes &&
+                                 deadVertexBytes * 4u >= liveVertexBytes;
+        const bool indexWorth = deadIndexBytes >= kCompactionMinDeadBytes &&
+                                deadIndexBytes * 4u >= liveIndexBytes;
+        scheduled = vertexWorth || indexWorth;
+    }
+
+    if (fragmented || overCap || scheduled) {
+        RebuildPool(pool, meshes, meshIds);
+        ++pool.rebuilds;
+        if (scheduled) {
+            ++pool.compactions;
+            pool.lastCompaction = pool.frame;
+        }
+        return;
+    }
+
+    if (appended.empty() && updated.empty() && relocated.empty()) {
+        ++pool.cacheHits;
+        return;
+    }
+
+    ++pool.revision;
+
+    for (const auto& [mesh, assetId] : relocated) {
+        const auto found = pool.meshes.find(mesh);
+        if (found != pool.meshes.end()) UnregisterPoolAsset(pool, mesh, found->second.assetId);
+        pool.meshes.erase(mesh);
+    }
+    for (const Mesh* mesh : updated) {
+        const auto found = pool.meshes.find(mesh);
+        if (found != pool.meshes.end()) UpdatePoolMesh(pool, *mesh, found->second);
+    }
+    for (const auto& [mesh, assetId] : appended) AppendPoolMesh(pool, *mesh, assetId);
+    for (const auto& [mesh, assetId] : relocated) AppendPoolMesh(pool, *mesh, assetId);
 }
 
 void EnsureFrameBuffers(Render3dDevice& device) {
@@ -1553,7 +2166,7 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
     MaterialBinding binding;
 
     if (instance.material != nullptr) {
-        GpuMaterial3d& gpu = EnsureMaterial(device, *instance.material);
+        GpuMaterial3d& gpu = EnsureMaterial(device, *instance.material, instance.materialId);
         binding.gpu = &gpu;
 
         binding.record.albedoHandle = SplitHandle(gpu.albedoHandle);
@@ -1595,6 +2208,7 @@ MaterialBinding MakeBinding(Render3dDevice& device, const Batch3d::Instance& ins
 }
 
 void ClearFrameData(FrameData& frame) {
+    frame.contentKey = 0u;
     frame.instanceMatrices.clear();
     frame.instanceCommands.clear();
     frame.boundsMin.clear();
@@ -1610,6 +2224,101 @@ void ClearFrameData(FrameData& frame) {
     frame.meshSet.clear();
 }
 
+u64 MixHash(const u64 hash, const u64 value) {
+    return (hash ^ value) * 1099511628211ull;
+}
+
+// Schluessel fuer das Frame-Layout: Identitaet und Aenderungsstand jedes
+// eingereichten Batches, die Mesh-Daten, die Material-Revisionen und der
+// Bindless-Zustand. Bleibt der Schluessel gleich, ist das komplette Frame-Layout
+// (Sortierung, Gruppen, indirekte Kommandos, Instanzmatrizen) identisch.
+u64 ComputeFrameContentKey(const Render3dDevice& device, std::span<const Batch3d*> batches,
+                           const std::vector<const Mesh*>& meshes,
+                           const std::vector<AssetId>& meshIds,
+                           const std::vector<const Material*>& materials) {
+    u64 hash = 1469598103934665603ull;
+
+    hash = MixHash(hash, static_cast<u64>(batches.size()));
+    for (const Batch3d* batch : batches) {
+        if (batch == nullptr) {
+            hash = MixHash(hash, 0u);
+            continue;
+        }
+        hash = MixHash(hash, batch->getId());
+        hash = MixHash(hash, batch->getRevision());
+        hash = MixHash(hash, static_cast<u64>(batch->getInstanceCount()));
+
+        // Der Inhalt der Instanzen ist Teil des Layouts: die Draw-Bereiche des
+        // Frames tragen ihn.
+        u64 kinds = 0u;
+        for (const Batch3d::Instance& instance : detail::Batch3dAccess::Instances(*batch)) {
+            kinds = MixHash(kinds, static_cast<u64>(instance.kind));
+        }
+        hash = MixHash(hash, kinds);
+    }
+
+    hash = MixHash(hash, device.bindlessActive ? 1u : 0u);
+
+    for (std::size_t index = 0; index < meshes.size(); ++index) {
+        const Mesh* mesh = meshes[index];
+        hash = MixHash(hash, reinterpret_cast<u64>(mesh->getVertices().data()));
+        hash = MixHash(hash, static_cast<u64>(mesh->getVertices().size()));
+        hash = MixHash(hash, reinterpret_cast<u64>(mesh->getIndices().data()));
+        hash = MixHash(hash, static_cast<u64>(mesh->getIndices().size()));
+
+        if (index < meshIds.size() && meshIds[index].isValid()) {
+            hash = MixHash(hash, static_cast<u64>(meshIds[index].index));
+            hash = MixHash(hash, static_cast<u64>(meshIds[index].generation));
+        }
+    }
+
+    for (const Material* material : materials) {
+        hash = MixHash(hash, reinterpret_cast<u64>(material));
+        hash = MixHash(hash, material->getId());
+    }
+
+    return hash;
+}
+
+// Haelt die Draw-Bereiche des Frames als Diagnose: pro Gruppe die Range des Meshes
+// im Geometrie-Pool und der Bereich der Instanzmatrizen in diesem Frame. Die
+// Engine-Draw-Gruppen lassen sich damit gegen die Bereiche auf der GPU pruefen.
+void RecordDrawRanges(Render3dDevice& device, const FrameData& frame) {
+    device.lastDrawRanges.clear();
+    device.lastDrawRanges.reserve(frame.commands.size());
+
+    const std::size_t groupCount = std::min({frame.commands.size(), frame.groups.size(),
+                                             frame.commandInfo.size()});
+
+    for (std::size_t index = 0; index < groupCount; ++index) {
+        const DrawElementsIndirectCommand& command = frame.commands[index];
+        const CommandGroup& group = frame.groups[index];
+        const uvec4& info = frame.commandInfo[index];
+
+        DrawRangeInfo3d range;
+        range.mesh = group.mesh;
+        range.material = group.material;
+        range.group = group.group;
+        range.contentKind = group.kind;
+        range.drawMode =
+            group.kind == RenderContentKind::Line ? RenderDrawMode3d::Lines
+                                                  : RenderDrawMode3d::Triangles;
+        range.castsShadow = group.castsShadow;
+
+        const auto meshEntry = device.pool.meshes.find(group.mesh);
+        if (meshEntry != device.pool.meshes.end()) range.meshId = meshEntry->second.assetId;
+        if (group.binding.gpu != nullptr) range.materialId = group.binding.gpu->assetId;
+
+        range.firstIndex = command.firstIndex;
+        range.indexCount = command.indexCount;
+        range.baseVertex = command.baseVertex;
+        range.instanceOffset = info.z;
+        range.instanceCount = info.y;
+
+        device.lastDrawRanges.push_back(range);
+    }
+}
+
 void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
                     FrameData& frame) {
     ClearFrameData(frame);
@@ -1622,39 +2331,158 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
     frame.sorted.reserve(totalInstances);
     for (const Batch3d* batch : batches) {
         if (batch == nullptr) continue;
-        for (const Batch3d::Instance& instance : detail::Batch3dAccess::Instances(*batch)) {
+
+        const auto& instances = detail::Batch3dAccess::Instances(*batch);
+        const auto found = device.batchLayouts.find(batch);
+
+        const bool reusable = found != device.batchLayouts.end() &&
+                              found->second.batchId == batch->getId() &&
+                              found->second.revision == batch->getRevision() &&
+                              found->second.instanceCount == instances.size();
+
+        if (reusable) {
+            ++device.batchLayoutCacheHits;
+            frame.sorted.insert(frame.sorted.end(), found->second.instances.begin(),
+                                found->second.instances.end());
+            continue;
+        }
+
+        BatchLayout3d layout;
+        layout.batchId = batch->getId();
+        layout.revision = batch->getRevision();
+        layout.instanceCount = instances.size();
+        layout.instances.reserve(instances.size());
+        for (const Batch3d::Instance& instance : instances) {
             if (instance.mesh != nullptr && !instance.mesh->getVertices().empty() &&
                 !instance.mesh->getIndices().empty()) {
-                frame.sorted.push_back(&instance);
+                layout.instances.push_back(&instance);
             }
+        }
+
+        ++device.batchLayoutRebuilds;
+        const BatchLayout3d& stored =
+            device.batchLayouts.insert_or_assign(batch, std::move(layout)).first->second;
+        frame.sorted.insert(frame.sorted.end(), stored.instances.begin(),
+                            stored.instances.end());
+    }
+
+    // Batches, die in diesem Frame nicht eingereicht wurden, brauchen kein Layout
+    // mehr. Das haelt den Cache an die lebenden Batches angepasst.
+    for (auto entry = device.batchLayouts.begin(); entry != device.batchLayouts.end();) {
+        const bool live = std::find(batches.begin(), batches.end(), entry->first) != batches.end();
+        if (live) {
+            ++entry;
+        } else {
+            entry = device.batchLayouts.erase(entry);
         }
     }
 
-    // Nach Mesh und Material sortieren, damit gleiche Meshes zusammenliegen
-    // und als ein Instanz-Draw zusammengefasst werden koennen.
-    std::ranges::stable_sort(
-        frame.sorted,
-                     [](const Batch3d::Instance* a, const Batch3d::Instance* b) {
-                         if (a->mesh != b->mesh) {
-                             return std::less<const Mesh*>{}(a->mesh, b->mesh);
-                         }
-                         if (a->material != b->material) {
-                             return std::less<const Material*>{}(a->material, b->material);
-                         }
-                         if (a->material == nullptr) {
-                             return OverrideHash(a->overrideMaterial) <
-                                    OverrideHash(b->overrideMaterial);
-                         }
-                         return false;
-                     });
-
+    // Mesh- und Materialliste in kanonischer Reihenfolge: sie ist die Basis
+    // fuer den Geometrie-Pool und fuer den Schluessel des Frame-Layouts.
+    std::unordered_map<const Mesh*, AssetId> meshAssetIds;
     for (const Batch3d::Instance* instance : frame.sorted) {
         if (frame.meshSet.insert(instance->mesh).second) {
             frame.uniqueMeshes.push_back(instance->mesh);
         }
+        if (instance->meshId.isValid()) meshAssetIds.try_emplace(instance->mesh, instance->meshId);
+    }
+    std::ranges::sort(frame.uniqueMeshes, [](const Mesh* a, const Mesh* b) {
+        return std::less<const Mesh*>{}(a, b);
+    });
+
+    std::vector<AssetId> meshIds;
+    meshIds.reserve(frame.uniqueMeshes.size());
+    for (const Mesh* mesh : frame.uniqueMeshes) {
+        const auto found = meshAssetIds.find(mesh);
+        meshIds.push_back(found != meshAssetIds.end() ? found->second : AssetId{});
     }
 
-    EnsureMeshes(device, frame.uniqueMeshes);
+    std::vector<const Material*> uniqueMaterials;
+    std::unordered_set<const Material*> materialSet;
+    for (const Batch3d::Instance* instance : frame.sorted) {
+        if (instance->material != nullptr && materialSet.insert(instance->material).second) {
+            uniqueMaterials.push_back(instance->material);
+        }
+    }
+    std::ranges::sort(uniqueMaterials, [](const Material* a, const Material* b) {
+        return std::less<const Material*>{}(a, b);
+    });
+
+    const u64 contentKey = ComputeFrameContentKey(device, batches, frame.uniqueMeshes, meshIds,
+                                                  uniqueMaterials);
+    FrameLayout3d& frameLayout = device.frameLayout;
+    frame.contentKey = contentKey;
+
+    // Unveraenderte Szene: Sortierung, Gruppen, Kommandos und Instanzmatrizen
+    // sind bereits gebaut und duerfen unveraendert uebernommen werden.
+    if (frameLayout.valid && frameLayout.contentKey == contentKey &&
+        frameLayout.poolRevision == device.pool.revision) {
+        ++device.frameLayoutCacheHits;
+
+        // Auch ohne Neuaufbau altert der Pool: Eintraege, deren Mesh nicht mehr
+        // im Frame liegt, verlieren ihre Karenzzeit.
+        PrunePool(device, frame.uniqueMeshes, meshIds);
+
+        frame.sorted           = frameLayout.sorted;
+        frame.uniqueMeshes     = frameLayout.uniqueMeshes;
+        frame.groups           = frameLayout.groups;
+        frame.materials        = frameLayout.materials;
+        frame.commands         = frameLayout.commands;
+        frame.boundsMin        = frameLayout.boundsMin;
+        frame.boundsMax        = frameLayout.boundsMax;
+        frame.commandMaterial  = frameLayout.commandMaterial;
+        frame.commandInfo      = frameLayout.commandInfo;
+        frame.instanceMatrices = frameLayout.instanceMatrices;
+        frame.instanceCommands = frameLayout.instanceCommands;
+        frame.lineCommandStart = frameLayout.lineCommandStart;
+        frame.visible.assign(frame.instanceMatrices.size(), 0u);
+        RecordDrawRanges(device, frame);
+        return;
+    }
+
+    EnsureMeshes(device, frame.uniqueMeshes, meshIds);
+
+    // Die Extraktion reicht ihre Draw-Gruppen als Hinweis ein. Haben alle Instanzen
+    // einen Hinweis, ist die Hinweisreihenfolge die Draw-Reihenfolge: der Renderer
+    // sortiert dann nicht mehr nach Objektadresse. Instanzen ohne Hinweis (direkt
+    // eingereichte Batches, Text) folgen in kanonischer Zeigerreihenfolge.
+    bool grouped = true;
+    for (const Batch3d::Instance* instance : frame.sorted) {
+        if (instance->group == kNoDrawGroup3d) {
+            grouped = false;
+            break;
+        }
+    }
+
+    // Sortieren: entweder nach Gruppenhinweis der Extraktion, oder nach Mesh und
+    // Material, damit gleiche Meshes zusammenliegen und als ein Instanz-Draw
+    // zusammengefasst werden koennen.
+    std::ranges::stable_sort(
+        frame.sorted,
+        [grouped](const Batch3d::Instance* a, const Batch3d::Instance* b) {
+            // Linien-Instanzen stehen am Ende der Liste: sie werden mit GL_LINES
+            // gezeichnet und brauchen einen zusammenhaengenden Block Kommandos.
+            const bool aLine = a->kind == RenderContentKind::Line;
+            const bool bLine = b->kind == RenderContentKind::Line;
+            if (aLine != bLine) return !aLine;
+
+            const bool aGrouped = a->group != kNoDrawGroup3d;
+            const bool bGrouped = b->group != kNoDrawGroup3d;
+            if (aGrouped != bGrouped) return aGrouped;
+            if (aGrouped && bGrouped) return a->group < b->group;
+
+            if (a->mesh != b->mesh) {
+                return std::less<const Mesh*>{}(a->mesh, b->mesh);
+            }
+            if (a->material != b->material) {
+                return std::less<const Material*>{}(a->material, b->material);
+            }
+            if (a->material == nullptr) {
+                return OverrideHash(a->overrideMaterial) <
+                       OverrideHash(b->overrideMaterial);
+            }
+            return false;
+        });
 
     std::size_t instanceIndex = 0;
     std::size_t current = 0;
@@ -1666,13 +2494,20 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
         const auto sameGroup = [first](const Batch3d::Instance* other) {
             if (first->mesh != other->mesh) return false;
             if (first->material != other->material) return false;
+            // Ein Mesh kann als Flaeche und als Linienzug eingereicht werden: die
+            // Draw-Gruppe endet an der Inhaltart, weil sie den Draw-Modus bestimmt.
+            if (first->kind != other->kind) return false;
             if (first->material == nullptr) {
                 return OverrideHash(first->overrideMaterial) == OverrideHash(other->overrideMaterial);
             }
             return true;
         };
 
-        while (end < frame.sorted.size() && sameGroup(frame.sorted[end])) ++end;
+        // Eine Draw-Gruppe endet an jeder Gruppen- und an jeder Mesh-/Materialgrenze.
+        while (end < frame.sorted.size() && frame.sorted[end]->group == first->group &&
+               sameGroup(frame.sorted[end])) {
+            ++end;
+        }
 
         const auto meshEntry = device.pool.meshes.find(first->mesh);
         if (meshEntry == device.pool.meshes.end()) {
@@ -1687,6 +2522,8 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
         CommandGroup group;
         group.mesh = first->mesh;
         group.material = first->material;
+        group.group = first->group;
+        group.kind = first->kind;
         group.castsShadow = first->material == nullptr || first->material->castsShadow();
         if (first->material == nullptr) group.overrideMaterial = first->overrideMaterial;
         group.firstCommand = commandIndex;
@@ -1698,7 +2535,7 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
         const std::size_t materialIndex = frame.materials.size();
         frame.materials.push_back(group.binding.record);
 
-        const MeshEntry3d& entry = meshEntry->second;
+        const GpuMesh3d& entry = meshEntry->second;
 
         DrawElementsIndirectCommand command;
         command.indexCount = entry.indexCount;
@@ -1726,9 +2563,212 @@ void BuildFrameData(Render3dDevice& device, std::span<const Batch3d*> batches,
 
     frame.visible.resize(frame.instanceMatrices.size(), 0);
     frame.commandMaterial.resize(frame.commands.size(), 0);
+
+    // Linien-Gruppen bilden den Abschluss der Kommandoliste: ab hier zeichnet der
+    // Renderer mit GL_LINES statt GL_TRIANGLES.
+    frame.lineCommandStart = static_cast<u32>(frame.commands.size());
+    for (std::size_t i = frame.groups.size(); i > 0; --i) {
+        if (frame.groups[i - 1].kind != RenderContentKind::Line) break;
+        frame.lineCommandStart = frame.groups[i - 1].firstCommand;
+    }
+
+    // Gleiche Batches, Mesh-Daten und Materialien ergeben dasselbe Layout. Der
+    // Pool-Revision wird mitgespeichert, damit ein Pool-Rebuild das Layout verwirft.
+    ++device.frameLayoutRebuilds;
+    frameLayout.contentKey = contentKey;
+    frameLayout.poolRevision = device.pool.revision;
+    frameLayout.valid = true;
+    frameLayout.sorted = frame.sorted;
+    frameLayout.uniqueMeshes = frame.uniqueMeshes;
+    frameLayout.groups = frame.groups;
+    frameLayout.materials = frame.materials;
+    frameLayout.commands = frame.commands;
+    frameLayout.boundsMin = frame.boundsMin;
+    frameLayout.boundsMax = frame.boundsMax;
+    frameLayout.commandMaterial = frame.commandMaterial;
+    frameLayout.commandInfo = frame.commandInfo;
+    frameLayout.instanceMatrices = frame.instanceMatrices;
+    frameLayout.instanceCommands = frame.instanceCommands;
+    frameLayout.lineCommandStart = frame.lineCommandStart;
+
+    RecordDrawRanges(device, frame);
 }
 
 // ─── Culling ────────────────────────────────────────────────────────────────
+
+// Begrenzt die Elemente eines persistenten Instanz-Puffers an der Bytegrenze. Die
+// Grenze gilt fuer beide persistenten Puffer zusammen, deshalb geht der Bedarf des
+// anderen Puffers in die Rechnung ein. Die Kapazitaet bleibt nie unter der
+// tatsaechlich bentigten Anzahl: braucht ein Frame mehr, ueberschreiten die Puffer
+// die Grenze voruebergehend.
+std::size_t ClampInstanceCapacity(const std::size_t desired, const std::size_t needed,
+                                  const std::size_t elementBytes, const std::size_t otherBytes,
+                                  const std::size_t maxBytes) {
+    if (maxBytes == 0u) return desired;
+
+    const std::size_t budget = maxBytes > otherBytes ? maxBytes - otherBytes : 0u;
+    const std::size_t maxCount = budget / elementBytes;
+    if (maxCount == 0u) return std::max(desired, needed);
+
+    return std::max(needed, std::min(desired, maxCount));
+}
+
+std::size_t PersistentInstanceBytes(const Render3dDevice& device) {
+    return device.instanceMatrixCapacity * sizeof(mat4) +
+           device.instanceCommandCapacity * sizeof(u32);
+}
+
+// Haelt die Instanzdaten ausserhalb des Per-Frame-Rings. Ein Frame mit gleichem
+// Layout kann sie unveraendert weiterverwenden.
+void EnsurePersistentInstanceBuffers(Render3dDevice& device, const FrameData& frame) {
+    if (device.persistentInstanceMatrices == 0) {
+        glCreateBuffers(1, &device.persistentInstanceMatrices);
+        glCreateBuffers(1, &device.persistentInstanceCommands);
+
+        // Unmittelbar Speicher anlegen: ein SSBO ohne Data Store darf nicht gebunden
+        // werden.
+        device.instanceMatrixCapacity = ClampInstanceCapacity(
+            256u, frame.instanceMatrices.size(), sizeof(mat4),
+            device.instanceCommandCapacity * sizeof(u32), device.maxInstanceBytes);
+        device.instanceCommandCapacity = ClampInstanceCapacity(
+            64u, frame.instanceCommands.size(), sizeof(u32),
+            device.instanceMatrixCapacity * sizeof(mat4), device.maxInstanceBytes);
+        glNamedBufferData(device.persistentInstanceMatrices,
+                          static_cast<GLsizeiptr>(device.instanceMatrixCapacity * sizeof(mat4)),
+                          nullptr, GL_DYNAMIC_DRAW);
+        glNamedBufferData(device.persistentInstanceCommands,
+                          static_cast<GLsizeiptr>(device.instanceCommandCapacity * sizeof(u32)),
+                          nullptr, GL_DYNAMIC_DRAW);
+    }
+
+    const std::size_t matrixCount = frame.instanceMatrices.size();
+    const std::size_t commandCount = frame.instanceCommands.size();
+
+    if (matrixCount > device.instanceMatrixCapacity) {
+        device.instanceMatrixCapacity = ClampInstanceCapacity(
+            std::max(matrixCount, std::max<std::size_t>(device.instanceMatrixCapacity * 2u, 256u)),
+            matrixCount, sizeof(mat4), device.instanceCommandCapacity * sizeof(u32),
+            device.maxInstanceBytes);
+        glNamedBufferData(device.persistentInstanceMatrices,
+                          static_cast<GLsizeiptr>(device.instanceMatrixCapacity * sizeof(mat4)),
+                          nullptr, GL_DYNAMIC_DRAW);
+    }
+    if (commandCount > device.instanceCommandCapacity) {
+        device.instanceCommandCapacity = ClampInstanceCapacity(
+            std::max(commandCount, std::max<std::size_t>(device.instanceCommandCapacity * 2u, 64u)),
+            commandCount, sizeof(u32), device.instanceMatrixCapacity * sizeof(mat4),
+            device.maxInstanceBytes);
+        glNamedBufferData(device.persistentInstanceCommands,
+                          static_cast<GLsizeiptr>(device.instanceCommandCapacity * sizeof(u32)),
+                          nullptr, GL_DYNAMIC_DRAW);
+    }
+
+    // Ueberschuessige Kapazitaet der Bytegrenze zurueckgeben, sobald der Frame sie
+    // nicht mehr braucht.
+    if (device.maxInstanceBytes != 0u) {
+        if (device.instanceMatrixCapacity > matrixCount &&
+            PersistentInstanceBytes(device) > device.maxInstanceBytes) {
+            const std::size_t shrunk = ClampInstanceCapacity(
+                device.instanceMatrixCapacity, matrixCount, sizeof(mat4),
+                device.instanceCommandCapacity * sizeof(u32), device.maxInstanceBytes);
+            if (shrunk < device.instanceMatrixCapacity) {
+                device.instanceMatrixCapacity = shrunk;
+                glNamedBufferData(device.persistentInstanceMatrices,
+                                  static_cast<GLsizeiptr>(shrunk * sizeof(mat4)), nullptr,
+                                  GL_DYNAMIC_DRAW);
+            }
+        }
+        if (device.instanceCommandCapacity > commandCount &&
+            PersistentInstanceBytes(device) > device.maxInstanceBytes) {
+            const std::size_t shrunk = ClampInstanceCapacity(
+                device.instanceCommandCapacity, commandCount, sizeof(u32),
+                device.instanceMatrixCapacity * sizeof(mat4), device.maxInstanceBytes);
+            if (shrunk < device.instanceCommandCapacity) {
+                device.instanceCommandCapacity = shrunk;
+                glNamedBufferData(device.persistentInstanceCommands,
+                                  static_cast<GLsizeiptr>(shrunk * sizeof(u32)), nullptr,
+                                  GL_DYNAMIC_DRAW);
+            }
+        }
+    }
+
+    if (matrixCount != 0u) {
+        glNamedBufferSubData(device.persistentInstanceMatrices, 0,
+                             static_cast<GLsizeiptr>(matrixCount * sizeof(mat4)),
+                             frame.instanceMatrices.data());
+    }
+    if (commandCount != 0u) {
+        glNamedBufferSubData(device.persistentInstanceCommands, 0,
+                             static_cast<GLsizeiptr>(commandCount * sizeof(u32)),
+                             frame.instanceCommands.data());
+    }
+
+    device.persistentInstanceKey = frame.contentKey;
+    device.persistentInstanceRevision = device.pool.revision;
+    device.persistentInstanceValid = true;
+
+    // Der CPU-Spiegel beschreibt, was jetzt in den persistenten Puffern steht.
+    device.persistentMatrixData = frame.instanceMatrices;
+    device.persistentCommandData = frame.instanceCommands;
+}
+
+// Laedt gezielt die Instanzmatrizen nach, deren Inhalt sich geaendert hat.
+// Voraussetzung ist, dass die Zuordnung der Instanzen zu den Draw-Kommandos
+// unveraendert ist: dann bleiben Gruppen, Kommandos und Pufferpositionen gleich
+// und nur die betroffenen Matrizen muessen in den bestehenden Puffer geschrieben
+// werden. Aendert sich die Zuordnung, hilft nur ein kompletter Upload.
+bool UploadInstanceDelta(Render3dDevice& device, const FrameData& frame) {
+    if (!device.persistentInstanceValid || device.persistentInstanceMatrices == 0u) return false;
+
+    const std::size_t matrixCount  = frame.instanceMatrices.size();
+    const std::size_t commandCount = frame.instanceCommands.size();
+
+    if (matrixCount == 0u) return false;
+    if (matrixCount != device.persistentMatrixData.size()) return false;
+    if (commandCount != device.persistentCommandData.size()) return false;
+    if (frame.instanceCommands != device.persistentCommandData) return false;
+    if (matrixCount > device.instanceMatrixCapacity) return false;
+    if (commandCount > device.instanceCommandCapacity) return false;
+
+    std::size_t changed = 0u;
+    std::size_t runStart = matrixCount;  // kein offener Block geaenderter Instanzen
+
+    // zusammenhaengende Blocks geaenderter Instanzen in einem Upload schreiben
+    const auto flushRun = [&](std::size_t end) {
+        glNamedBufferSubData(device.persistentInstanceMatrices,
+                             static_cast<GLintptr>(runStart * sizeof(mat4)),
+                             static_cast<GLsizeiptr>((end - runStart) * sizeof(mat4)),
+                             frame.instanceMatrices.data() + runStart);
+        for (std::size_t i = runStart; i < end; ++i) {
+            device.persistentMatrixData[i] = frame.instanceMatrices[i];
+        }
+        runStart = matrixCount;
+    };
+
+    for (std::size_t i = 0; i < matrixCount; ++i) {
+        const bool differs =
+            std::memcmp(&frame.instanceMatrices[i], &device.persistentMatrixData[i], sizeof(mat4)) != 0;
+        if (differs) {
+            if (runStart == matrixCount) runStart = i;
+            ++changed;
+        } else if (runStart != matrixCount) {
+            flushRun(i);
+        }
+    }
+    if (runStart != matrixCount) flushRun(matrixCount);
+
+    if (changed == 0u) {
+        // Layout-Schluessel anders, Instanzdaten gleich (z. B. nur Material
+        // geaendert): es ist kein Instanz-Upload noetig.
+        ++device.instanceUploadSkips;
+    } else {
+        device.instanceSlotUploads += static_cast<u64>(changed);
+    }
+
+    device.persistentInstanceKey = frame.contentKey;
+    device.persistentInstanceRevision = device.pool.revision;
+    return true;
+}
 
 void UploadFrameBuffers(Render3dDevice& device, const FrameData& frame) {
     FrameBuffers3d& buffers = device.buffers;
@@ -1746,10 +2786,34 @@ void UploadFrameBuffers(Render3dDevice& device, const FrameData& frame) {
         buffers.frameSlots[slotIndex] = &slot;
     };
 
-    upload(buffers.instanceMatricesRing, frame.instanceMatrices.size() * sizeof(mat4),
-           frame.instanceMatrices.data(), false, buffers.instanceMatrices, 0);
-    upload(buffers.instanceCommandsRing, frame.instanceCommands.size() * sizeof(u32),
-           frame.instanceCommands.data(), false, buffers.instanceCommands, 1);
+    // Gleiches Layout und unveraenderte Pool-Revision: die Instanzdaten liegen
+    // bereits auf der GPU. Culling und Shader lesen sie unveraendert.
+    const bool reuseInstances = device.persistentInstanceValid &&
+                                device.persistentInstanceMatrices != 0u &&
+                                device.persistentInstanceCommands != 0u &&
+                                device.persistentInstanceKey == frame.contentKey &&
+                                device.persistentInstanceRevision == device.pool.revision &&
+                                frame.instanceMatrices.size() <= device.instanceMatrixCapacity &&
+                                frame.instanceCommands.size() <= device.instanceCommandCapacity;
+
+    if (reuseInstances) {
+        ++device.instanceUploadSkips;
+        buffers.instanceMatrices = device.persistentInstanceMatrices;
+        buffers.instanceCommands = device.persistentInstanceCommands;
+    } else if (UploadInstanceDelta(device, frame)) {
+        // Nur geaenderte Instanzen sind nachgeladen worden; der Puffer bleibt der
+        // gleiche und wird weiter verwendet.
+        buffers.instanceMatrices = device.persistentInstanceMatrices;
+        buffers.instanceCommands = device.persistentInstanceCommands;
+    } else {
+        upload(buffers.instanceMatricesRing, frame.instanceMatrices.size() * sizeof(mat4),
+               frame.instanceMatrices.data(), false, buffers.instanceMatrices, 0);
+        device.instanceUploads += static_cast<u64>(frame.instanceMatrices.size());
+        upload(buffers.instanceCommandsRing, frame.instanceCommands.size() * sizeof(u32),
+               frame.instanceCommands.data(), false, buffers.instanceCommands, 1);
+        EnsurePersistentInstanceBuffers(device, frame);
+    }
+
     upload(buffers.boundsMinRing, frame.boundsMin.size() * sizeof(vec4),
            frame.boundsMin.data(), false, buffers.boundsMin, 2);
     upload(buffers.boundsMaxRing, frame.boundsMax.size() * sizeof(vec4),
@@ -2067,16 +3131,38 @@ void BindFrameBuffers(const FrameBuffers3d& buffers) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, buffers.materials);
 }
 
-void DrawIndirect(const FrameBuffers3d& buffers, const u32 first, const u32 count) {
+void DrawIndirect(const FrameBuffers3d& buffers, const u32 first, const u32 count,
+                  const GLenum mode = GL_TRIANGLES) {
     if (count == 0) return;
 
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, buffers.commands);
     const auto offset = reinterpret_cast<const void*>(
         static_cast<std::uintptr_t>(first) * sizeof(DrawElementsIndirectCommand));
 
-    glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, offset,
+    glMultiDrawElementsIndirect(mode, GL_UNSIGNED_INT, offset,
                                 static_cast<GLsizei>(count),
                                 sizeof(DrawElementsIndirectCommand));
+}
+
+GLenum DrawModeOf(const CommandGroup& group) {
+    return group.kind == RenderContentKind::Line ? GL_LINES : GL_TRIANGLES;
+}
+
+// Bindless-Zeichenpfad: ein Aufruf fuer die Dreiecke, ein zweiter fuer den
+// Linienblock am Ende der Kommandoliste.
+void DrawIndirectGroups(const FrameBuffers3d& buffers, const FrameData& frame,
+                        Render3dStats& stats) {
+    const u32 total = static_cast<u32>(frame.commands.size());
+    const u32 lineStart = std::min(frame.lineCommandStart, total);
+
+    if (lineStart > 0u) {
+        DrawIndirect(buffers, 0u, lineStart, GL_TRIANGLES);
+        ++stats.drawCalls;
+    }
+    if (total > lineStart) {
+        DrawIndirect(buffers, lineStart, total - lineStart, GL_LINES);
+        ++stats.drawCalls;
+    }
 }
 
 bool HasSky(const Render3dSettings& settings) {
@@ -2333,7 +3419,7 @@ void RenderShadowPass(Render3dDevice& device, FrameData& frame,
         if (command.instanceCount == 0 || command.indexCount == 0) continue;
 
         shader.setUniform("uCommandIndex", group.firstCommand);
-        DrawIndirect(device.buffers, group.firstCommand, 1);
+        DrawIndirect(device.buffers, group.firstCommand, 1, DrawModeOf(group));
         ++stats.drawCalls;
     }
 
@@ -2422,7 +3508,7 @@ void RenderPointShadowPass(
                 const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
                 if (command.instanceCount == 0 || command.indexCount == 0) continue;
                 shader.setUniform("uCommandIndex", group.firstCommand);
-                DrawIndirect(device.buffers, group.firstCommand, 1);
+                DrawIndirect(device.buffers, group.firstCommand, 1, DrawModeOf(group));
                 ++stats.drawCalls;
             }
         }
@@ -2512,8 +3598,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
     shader.use();
 
     if (device.bindlessActive) {
-        DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
-        stats.drawCalls += 1;
+        DrawIndirectGroups(device.buffers, frame, stats);
     } else {
         for (const CommandGroup& group : frame.groups) {
             const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2521,7 +3606,7 @@ void RenderForward(Render3dDevice& device, FrameData& frame, const Render3dSetti
 
             BindClassicMaterial(shader, device, group.binding);
             shader.setUniform("uCommandIndex", group.firstCommand);
-            DrawIndirect(device.buffers, group.firstCommand, 1);
+            DrawIndirect(device.buffers, group.firstCommand, 1, DrawModeOf(group));
         }
         stats.drawCalls += frame.groups.size();
     }
@@ -2565,8 +3650,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
     shader.use();
 
     if (device.bindlessActive) {
-        DrawIndirect(device.buffers, 0, static_cast<u32>(frame.commands.size()));
-        stats.drawCalls += 1;
+        DrawIndirectGroups(device.buffers, frame, stats);
     } else {
         for (const CommandGroup& group : frame.groups) {
             const DrawElementsIndirectCommand& command = frame.commands[group.firstCommand];
@@ -2574,7 +3658,7 @@ void DrawGeometryPass(Render3dDevice& device, FrameData& frame,
 
             BindClassicMaterial(shader, device, group.binding);
             shader.setUniform("uCommandIndex", group.firstCommand);
-            DrawIndirect(device.buffers, group.firstCommand, 1);
+            DrawIndirect(device.buffers, group.firstCommand, 1, DrawModeOf(group));
         }
         stats.drawCalls += frame.groups.size();
     }
@@ -2682,11 +3766,38 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     Render3dDevice* device = DeviceForCurrentContext();
     if (device == nullptr) return stats;
 
+    device->meshGraceFrames = settings.meshGraceFrames;
+    device->maxPoolMeshes = settings.maxPoolMeshes;
+    device->pool.maxBytes = settings.maxPoolBytes;
+    device->poolCompactionFrames = settings.poolCompactionFrames;
+    device->maxInstanceBytes = settings.maxInstanceBytes;
+
     // Letztes GPU-Ergebnis übernehmen (1–3 Frames Verzögerung, kein Stall).
     f32 resolvedGpuMs = 0.0f;
     device->frameTimer.resolve(resolvedGpuMs);
     stats.gpuTimeMs = device->frameTimer.getLastMilliseconds();
     device->textureBinds = 0;
+    stats.geometryPoolRebuilds = device->pool.rebuilds;
+    stats.geometryPoolCacheHits = device->pool.cacheHits;
+    stats.geometryPoolMeshes = static_cast<u64>(device->pool.meshes.size());
+    stats.geometryPoolRevision = device->pool.revision;
+    stats.geometryPoolAppends = device->pool.appends;
+    stats.geometryPoolUpdates = device->pool.updates;
+    stats.geometryPoolRebinds = device->pool.rebinds;
+    stats.geometryPoolEvictions = device->pool.evictions;
+    stats.geometryPoolCompactions = device->pool.compactions;
+    stats.geometryPoolBytes = static_cast<u64>(PoolCapacityBytes(device->pool));
+    stats.instanceBytes = static_cast<u64>(PersistentInstanceBytes(*device));
+    stats.materialUploads = device->materialUploads;
+    stats.materialRebinds = device->materialRebinds;
+    stats.materialCacheSize = static_cast<u64>(device->materials.size());
+    stats.instanceUploads = device->instanceUploads;
+    stats.instanceUploadSkips = device->instanceUploadSkips;
+    stats.instanceSlotUploads = device->instanceSlotUploads;
+    stats.batchLayoutRebuilds = device->batchLayoutRebuilds;
+    stats.batchLayoutCacheHits = device->batchLayoutCacheHits;
+    stats.frameLayoutRebuilds = device->frameLayoutRebuilds;
+    stats.frameLayoutCacheHits = device->frameLayoutCacheHits;
     const GLStateStats stateBefore = GetGLState().getStats();
 
     EnsureFrameBuffers(*device);
@@ -2717,6 +3828,27 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     const bool timed = settings.gpuTiming && device->frameTimer.begin();
 
     UploadFrameBuffers(*device, frame);
+    stats.geometryPoolRebuilds = device->pool.rebuilds;
+    stats.geometryPoolCacheHits = device->pool.cacheHits;
+    stats.geometryPoolMeshes = static_cast<u64>(device->pool.meshes.size());
+    stats.geometryPoolRevision = device->pool.revision;
+    stats.geometryPoolAppends = device->pool.appends;
+    stats.geometryPoolUpdates = device->pool.updates;
+    stats.geometryPoolRebinds = device->pool.rebinds;
+    stats.geometryPoolEvictions = device->pool.evictions;
+    stats.geometryPoolCompactions = device->pool.compactions;
+    stats.geometryPoolBytes = static_cast<u64>(PoolCapacityBytes(device->pool));
+    stats.instanceBytes = static_cast<u64>(PersistentInstanceBytes(*device));
+    stats.materialUploads = device->materialUploads;
+    stats.materialRebinds = device->materialRebinds;
+    stats.materialCacheSize = static_cast<u64>(device->materials.size());
+    stats.instanceUploads = device->instanceUploads;
+    stats.instanceUploadSkips = device->instanceUploadSkips;
+    stats.instanceSlotUploads = device->instanceSlotUploads;
+    stats.batchLayoutRebuilds = device->batchLayoutRebuilds;
+    stats.batchLayoutCacheHits = device->batchLayoutCacheHits;
+    stats.frameLayoutRebuilds = device->frameLayoutRebuilds;
+    stats.frameLayoutCacheHits = device->frameLayoutCacheHits;
 
     const f32 aspect = static_cast<f32>(width) / static_cast<f32>(height);
     mat4 view;
@@ -2913,11 +4045,32 @@ mat4 BoxTransform(const vec3 center, const vec3 size) {
 
 // ─── Batch3d ────────────────────────────────────────────────────────────────
 
+Batch3d::Batch3d() {
+    static u64 nextId = 0u;
+    m_id = ++nextId;
+}
+
 Batch3d::~Batch3d() = default;
 
 void Batch3d::clear() {
     m_instances.clear();
     m_textMeshes.clear();
+    ++m_revision;
+}
+
+void Batch3d::addInstance(const Mesh& mesh, const mat4& transform, const Material* material,
+                          const AssetId meshId, const AssetId materialId, const u32 group,
+                          const RenderContentKind kind) {
+    if (material != nullptr) {
+        detail::Batch3dAccess::AddMaterial(*this, mesh, transform, *material, meshId, materialId,
+                                           group, kind);
+        return;
+    }
+    detail::Batch3dAccess::AddMesh(*this, mesh, transform, meshId, materialId, group, kind);
+}
+
+bool Batch3d::setInstanceTransform(const std::size_t index, const mat4& transform) {
+    return detail::Batch3dAccess::SetTransform(*this, index, transform);
 }
 
 Batch3d& GetDefaultBatch3d() {
@@ -2963,6 +4116,14 @@ void Render3d::endFrame() {
 
     if (!m_frameBatches.empty() || HasSky(m_frameSettings)) {
         m_stats = RenderFrame(m_frameBatches, m_frameSettings);
+    } else {
+        // Ein Frame ohne Batches und ohne Sky zeichnet nichts. Statistik und
+        // Draw-Bereiche des vorherigen Frames duerfen nicht als Ergebnis dieses
+        // Frames weitergegeben werden.
+        m_stats = {};
+        if (Render3dDevice* device = DeviceForCurrentContext(); device != nullptr) {
+            device->lastDrawRanges.clear();
+        }
     }
 
     m_frameBatches.clear();
@@ -3037,6 +4198,92 @@ void SubmitBatch3d(const Batch3d& batch) {
 void EndFrame3d() { GetDefaultRender3d().endFrame(); }
 
 const Render3dStats& GetLastRender3dStats() { return GetDefaultRender3d().getStats(); }
+
+std::string FormatRender3dStats(const Render3dStats& stats) {
+    std::string out;
+    out.reserve(160);
+    out += "draw=" + std::to_string(stats.drawCalls);
+    out += " inst=" + std::to_string(stats.instances);
+    out += " vis=" + std::to_string(stats.visible);
+    out += " culled=" + std::to_string(stats.culled);
+    out += " tex=" + std::to_string(stats.textureSwitches);
+    out += " state=" + std::to_string(stats.stateChanges);
+    out += " pool=" + std::to_string(stats.geometryPoolRebuilds);
+    out += " cache=" + std::to_string(stats.geometryPoolCacheHits);
+    out += " meshes=" + std::to_string(stats.geometryPoolMeshes);
+    out += " rev=" + std::to_string(stats.geometryPoolRevision);
+    out += " append=" + std::to_string(stats.geometryPoolAppends);
+    out += " update=" + std::to_string(stats.geometryPoolUpdates);
+    out += " rebind=" + std::to_string(stats.geometryPoolRebinds);
+    out += " evict=" + std::to_string(stats.geometryPoolEvictions);
+    out += " compact=" + std::to_string(stats.geometryPoolCompactions);
+    out += " poolBytes=" + std::to_string(stats.geometryPoolBytes);
+    out += " instBytes=" + std::to_string(stats.instanceBytes);
+    out += " mat=" + std::to_string(stats.materialUploads);
+    out += " matRebind=" + std::to_string(stats.materialRebinds);
+    out += " mats=" + std::to_string(stats.materialCacheSize);
+    out += " upload=" + std::to_string(stats.instanceUploads);
+    out += " uploadSkip=" + std::to_string(stats.instanceUploadSkips);
+    out += " slotUpload=" + std::to_string(stats.instanceSlotUploads);
+    out += " layout=" + std::to_string(stats.batchLayoutRebuilds);
+    out += " layoutHit=" + std::to_string(stats.batchLayoutCacheHits);
+    out += " frame=" + std::to_string(stats.frameLayoutRebuilds);
+    out += " frameHit=" + std::to_string(stats.frameLayoutCacheHits);
+    out += " gpu=" + std::to_string(static_cast<i32>(stats.gpuTimeMs)) + "ms";
+    return out;
+}
+
+std::vector<DrawRangeInfo3d> GetRender3dDrawRanges() {
+    Render3dDevice* device = DeviceForCurrentContext();
+    if (device == nullptr) return {};
+    return device->lastDrawRanges;
+}
+
+std::vector<MeshCacheInfo3d> GetRender3dMeshCacheInfo() {
+    std::vector<MeshCacheInfo3d> info;
+
+    Render3dDevice* device = DeviceForCurrentContext();
+    if (device == nullptr) return info;
+
+    info.reserve(device->pool.meshes.size());
+    for (const auto& [mesh, entry] : device->pool.meshes) {
+        info.push_back(MeshCacheInfo3d{mesh, static_cast<u32>(entry.vertexCount), entry.indexCount,
+                                       entry.baseVertex, entry.revision, entry.bounds,
+                                       entry.assetId, entry.lastUse});
+    }
+
+    std::ranges::sort(info, [](const MeshCacheInfo3d& a, const MeshCacheInfo3d& b) {
+        return std::less<const Mesh*>{}(a.mesh, b.mesh);
+    });
+    return info;
+}
+
+std::vector<MaterialCacheInfo3d> GetRender3dMaterialCacheInfo() {
+    std::vector<MaterialCacheInfo3d> info;
+
+    Render3dDevice* device = DeviceForCurrentContext();
+    if (device == nullptr) return info;
+
+    info.reserve(device->materials.size());
+    for (const auto& [material, gpuPointer] : device->materials) {
+        const GpuMaterial3d& gpu = *gpuPointer;
+
+        u32 textureCount = 0;
+        const std::array<const Texture2d*, 6> maps{&gpu.albedo, &gpu.metallic, &gpu.roughness,
+                                                   &gpu.ao, &gpu.normal, &gpu.emissive};
+        for (const Texture2d* map : maps) {
+            if (map->isValid()) ++textureCount;
+        }
+
+        info.push_back(
+            MaterialCacheInfo3d{material, gpu.id, textureCount, device->bindlessActive, gpu.assetId});
+    }
+
+    std::ranges::sort(info, [](const MaterialCacheInfo3d& a, const MaterialCacheInfo3d& b) {
+        return std::less<const Material*>{}(a.material, b.material);
+    });
+    return info;
+}
 
 // ─── Freie Zeichenfunktionen ────────────────────────────────────────────────
 
@@ -3132,6 +4379,135 @@ Mesh BuildTextMesh(const Font3d& font, const std::string_view text, const f32 si
     return mesh;
 }
 
+TextMeshCache3d::~TextMeshCache3d() = default;
+
+TextMeshCache3d::TextMeshCache3d(TextMeshCache3d&&) noexcept = default;
+TextMeshCache3d& TextMeshCache3d::operator=(TextMeshCache3d&&) noexcept = default;
+
+const Mesh& TextMeshCache3d::getOrCreate(const Font3d& font, const std::string_view text,
+                                         const f32 size, const f32 depth,
+                                         const MeshQuality quality) {
+    Key key{&font, std::string(text), size, depth, quality};
+
+    auto it = m_meshes.find(key);
+    if (it != m_meshes.end()) return *it->second;
+
+    auto mesh = std::make_shared<Mesh>(BuildTextMesh(font, text, size, depth, quality));
+    const Mesh* stored = mesh.get();
+    m_meshes.emplace(std::move(key), std::move(mesh));
+    return *stored;
+}
+
+std::shared_ptr<Mesh> TextMeshCache3d::getShared(const Font3d& font, const std::string_view text,
+                                                 const f32 size, const f32 depth,
+                                                 const MeshQuality quality) {
+    Key key{&font, std::string(text), size, depth, quality};
+
+    auto it = m_meshes.find(key);
+    if (it != m_meshes.end()) return it->second;
+
+    auto mesh = std::make_shared<Mesh>(BuildTextMesh(font, text, size, depth, quality));
+    const std::shared_ptr<Mesh> stored = mesh;
+    m_meshes.emplace(std::move(key), std::move(mesh));
+    return stored;
+}
+
+void TextMeshCache3d::clear() noexcept { m_meshes.clear(); }
+
+std::size_t TextMeshCache3d::size() const noexcept { return m_meshes.size(); }
+
+std::size_t TextMeshCache3d::KeyHash::operator()(const Key& key) const noexcept {
+    auto mix = [](std::size_t seed, std::size_t value) {
+        seed ^= value + 0x9e3779b9u + (seed << 6u) + (seed >> 2u);
+        return seed;
+    };
+
+    std::size_t hash = std::hash<const void*>{}(key.font);
+    hash = mix(hash, std::hash<std::string>{}(key.text));
+    hash = mix(hash, std::hash<f32>{}(key.size));
+    hash = mix(hash, std::hash<f32>{}(key.depth));
+    hash = mix(hash, static_cast<std::size_t>(key.quality));
+    return hash;
+}
+
+ShapeMeshCache3d::~ShapeMeshCache3d() = default;
+
+ShapeMeshCache3d::ShapeMeshCache3d(ShapeMeshCache3d&&) noexcept = default;
+ShapeMeshCache3d& ShapeMeshCache3d::operator=(ShapeMeshCache3d&&) noexcept = default;
+
+std::shared_ptr<Mesh> ShapeMeshCache3d::getShared(const ShapeDescription& description) {
+    const auto it = m_meshes.find(description);
+    if (it != m_meshes.end()) return it->second;
+
+    auto mesh = std::make_shared<Mesh>(BuildShapeMesh3d(description));
+    const std::shared_ptr<Mesh> stored = mesh;
+    m_meshes.emplace(description, std::move(mesh));
+    return stored;
+}
+
+void ShapeMeshCache3d::clear() noexcept { m_meshes.clear(); }
+
+std::size_t ShapeMeshCache3d::size() const noexcept { return m_meshes.size(); }
+
+std::size_t ShapeMeshCache3d::KeyHash::operator()(const ShapeDescription& description) const noexcept {
+    auto mix = [](std::size_t seed, std::size_t value) {
+        seed ^= value + 0x9e3779b9u + (seed << 6u) + (seed >> 2u);
+        return seed;
+    };
+
+    // Die Felder werden einzeln gemischt: Filling-Bytes der Structs haben
+    // undefinierten Inhalt.
+    const auto bits = [](f32 value) {
+        return static_cast<std::size_t>(std::bit_cast<u32>(value));
+    };
+    const auto mixPoint = [&mix, &bits](std::size_t seed, const vec2& point) {
+        seed = mix(seed, bits(point.x));
+        return mix(seed, bits(point.y));
+    };
+
+    std::size_t hash = static_cast<std::size_t>(description.kind);
+    hash = mix(hash, bits(description.rectangle.x));
+    hash = mix(hash, bits(description.rectangle.y));
+    hash = mix(hash, bits(description.rectangle.width));
+    hash = mix(hash, bits(description.rectangle.height));
+    hash = mix(hash, bits(description.center.x));
+    hash = mix(hash, bits(description.center.y));
+    hash = mix(hash, bits(description.radius));
+    hash = mix(hash, bits(description.radiusX));
+    hash = mix(hash, bits(description.radiusY));
+    hash = mix(hash, bits(description.rotationDegrees));
+    hash = mix(hash, bits(description.style.width));
+    hash = mix(hash, bits(description.style.miterLimit));
+    hash = mix(hash, bits(description.style.dashLength));
+    hash = mix(hash, bits(description.style.gapLength));
+    hash = mix(hash, static_cast<std::size_t>(description.style.cap));
+    hash = mix(hash, static_cast<std::size_t>(description.style.join));
+    hash = mix(hash, static_cast<std::size_t>(description.style.dashed ? 1u : 0u));
+    hash = mix(hash, static_cast<std::size_t>(description.segments));
+    hash = mix(hash, static_cast<std::size_t>(description.catmullRom ? 1u : 0u));
+    hash = mix(hash, static_cast<std::size_t>(description.closed ? 1u : 0u));
+    hash = mix(hash, static_cast<std::size_t>(description.stroked ? 1u : 0u));
+
+    hash = mix(hash, description.outline.size());
+    for (const vec2& point : description.outline) hash = mixPoint(hash, point);
+
+    hash = mix(hash, description.holes.size());
+    for (const std::vector<vec2>& hole : description.holes) {
+        hash = mix(hash, hole.size());
+        for (const vec2& point : hole) hash = mixPoint(hash, point);
+    }
+
+    hash = mix(hash, description.tiles.size());
+    for (const ShapeTile& tile : description.tiles) {
+        hash = mixPoint(hash, vec2(tile.destination.x, tile.destination.y));
+        hash = mixPoint(hash, vec2(tile.destination.width, tile.destination.height));
+        hash = mixPoint(hash, tile.uvMin);
+        hash = mixPoint(hash, tile.uvMax);
+    }
+
+    return hash;
+}
+
 namespace {
 
 void DrawTextMesh(const Font3d& font, const std::string_view text, const mat4& transform,
@@ -3156,6 +4532,52 @@ void DrawTextMesh(const Font3d& font, const std::string_view text, const mat4& t
 }
 
 }  // namespace
+
+const Mesh& GetPrimitiveMesh3d(const PrimitiveKind3d kind, const u32 arg0, const u32 arg1,
+                               const u32 arg2, const u32 arg3) {
+    detail::PrimitiveKey key;
+    switch (kind) {
+        case PrimitiveKind3d::Plane:
+            key.type = detail::PrimitiveType::Plane;
+            break;
+        case PrimitiveKind3d::Cube:
+            key.type = detail::PrimitiveType::Cube;
+            break;
+        case PrimitiveKind3d::Tetrahedron:
+            key.type = detail::PrimitiveType::Tetrahedron;
+            break;
+        case PrimitiveKind3d::Pyramid:
+            key.type = detail::PrimitiveType::Pyramid;
+            break;
+        case PrimitiveKind3d::Sphere:
+            key.type = detail::PrimitiveType::Sphere;
+            key.a = arg0 != 0u ? arg0 : 32u;
+            key.b = arg1 != 0u ? arg1 : 16u;
+            break;
+        case PrimitiveKind3d::Cone:
+            key.type = detail::PrimitiveType::Cone;
+            key.a = arg0 != 0u ? arg0 : 32u;
+            break;
+        case PrimitiveKind3d::Cylinder:
+            key.type = detail::PrimitiveType::Cylinder;
+            key.a = arg0 != 0u ? arg0 : 32u;
+            break;
+        case PrimitiveKind3d::Torus:
+            key.type = detail::PrimitiveType::Torus;
+            key.a = arg0 != 0u ? arg0 : 32u;
+            key.b = arg1 != 0u ? arg1 : 12u;
+            break;
+        case PrimitiveKind3d::Knot:
+            key.type = detail::PrimitiveType::Knot;
+            key.a = arg0 != 0u ? arg0 : 128u;
+            key.b = arg1 != 0u ? arg1 : 16u;
+            key.c = arg2 != 0u ? arg2 : 2u;
+            key.d = arg3 != 0u ? arg3 : 3u;
+            break;
+    }
+
+    return detail::GetPrimitiveMesh(key);
+}
 
 void DrawPlane(const mat4& transform, const Color color) {
     DrawColoredPrimitive({detail::PrimitiveType::Plane}, transform, color);
