@@ -60,14 +60,14 @@ public:
     void label(const Rectangle bounds, const std::string_view text,
                const TextAlign align = TextAlign::Left,
                const std::optional<Color> color = std::nullopt) const {
-        DrawTextIn(bounds, text, align, color.value_or(m_theme.text));
+        drawTextIn(bounds, text, align, color.value_or(m_theme.text));
     }
 
     [[nodiscard]] bool button(const std::string_view id, const Rectangle bounds,
                               const std::string_view text) {
         const vec2 mouse = GetMousePosition();
         const bool hovered = bounds.contains(mouse);
-        const bool active = IsActive(id);
+        const bool active = isActive(id);
 
         if (hovered && IsMouseButtonPressed(MouseButton::Left)) {
             m_activeId.assign(id);
@@ -88,12 +88,12 @@ public:
             DrawRectangleRoundedLines(bounds, m_theme.rounding, m_theme.accent,
                                       m_theme.borderThickness);
         }
-        DrawTextIn(bounds, text, TextAlign::Center, m_theme.text);
+        drawTextIn(bounds, text, TextAlign::Center, m_theme.text);
         return clicked;
     }
 
     [[nodiscard]] bool checkbox(const std::string_view id, const Rectangle bounds,
-                                const std::string_view text, bool& value) {
+                                const std::string_view text, bool& value) const {
         (void)id;
         const vec2 mouse = GetMousePosition();
         const bool hovered = bounds.contains(mouse);
@@ -121,7 +121,7 @@ public:
             const Rectangle labelBounds{bounds.x + boxSize + m_theme.padding, bounds.y,
                                         std::max(bounds.width - boxSize - m_theme.padding, 0.0f),
                                         bounds.height};
-            DrawTextIn(labelBounds, text, TextAlign::Left, m_theme.text);
+            drawTextIn(labelBounds, text, TextAlign::Left, m_theme.text);
         }
         return changed;
     }
@@ -134,7 +134,7 @@ public:
 
         const vec2 mouse = GetMousePosition();
         const bool hovered = bounds.contains(mouse);
-        const bool active = IsActive(id);
+        const bool active = isActive(id);
 
         if (hovered && IsMouseButtonPressed(MouseButton::Left)) {
             m_activeId.assign(id);
@@ -180,16 +180,16 @@ public:
         DrawRectangleRoundedLines(bounds, m_theme.rounding, m_theme.muted, m_theme.borderThickness);
     }
 
-    [[nodiscard]] bool isHovered(const Rectangle bounds) const {
+    static bool IsHovered(const Rectangle bounds) {
         return bounds.contains(GetMousePosition());
     }
 
 private:
-    [[nodiscard]] bool IsActive(const std::string_view id) const noexcept {
+    [[nodiscard]] bool isActive(const std::string_view id) const noexcept {
         return std::string_view(m_activeId) == id;
     }
 
-    void DrawTextIn(const Rectangle bounds, const std::string_view text, const TextAlign align,
+    void drawTextIn(const Rectangle bounds, const std::string_view text, const TextAlign align,
                     const Color color) const {
         if (text.empty()) {
             return;

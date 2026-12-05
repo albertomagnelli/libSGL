@@ -213,6 +213,16 @@ bool WindowShouldClose();
 void SetWindowShouldClose(bool close);
 void CloseWindow();  // setzt nur das Close-Flag; der Besitzer zerstoert das Fenster
 
+/**
+ * @brief Sets the key that automatically requests window close.
+ * @param key Key that triggers the close event. @ref Key::Unknown disables
+ *        automatic closing by key.
+ *
+ * The setting applies to the active/main window. The default is
+ * @ref Key::Escape.
+ */
+void SetCloseKey(Key key);
+
 bool IsWindowFocused();
 bool IsWindowMinimized();
 bool IsWindowMaximized();
@@ -287,6 +297,11 @@ public:
     // Zustand
     [[nodiscard]] bool isCloseRequested() const;
     void setCloseRequested(bool requested) const;
+
+    // Taste, die das Fenster schliessen soll (Standard: Escape).
+    // Key::Unknown deaktiviert das automatische Schliessen per Taste.
+    void setCloseKey(Key key) noexcept { m_closeKey = key; }
+    [[nodiscard]] Key getCloseKey() const noexcept { return m_closeKey; }
 
     [[nodiscard]] std::string getTitle() const;
     void setTitle(std::string_view title);
@@ -427,6 +442,7 @@ private:
     std::unique_ptr<detail::WindowBackend> m_backend;
     u64         m_windowId{0};
     std::string m_title;
+    Key         m_closeKey{Key::Escape};
     void* m_userPointer = nullptr;
     Modifiers m_modifiers{Modifiers::None};
     InputState m_inputState{};

@@ -6,6 +6,10 @@ void FrameGraph::beginFrame(const Render3dSettings& settings) {
     if (m_active) return;
 
     m_settings = settings;
+    if (settings.shaderBackground != nullptr) {
+        m_shaderBackground = settings.shaderBackground;
+    }
+    m_settings.shaderBackground = m_shaderBackground;
     m_postProcess = settings.postProcess;
     m_postProcessEnabled = settings.usePostProcess;
     m_batches3d.clear();
@@ -26,8 +30,19 @@ void FrameGraph::submit2d(const Batch2d& batch, const mat3& transform) {
 void FrameGraph::setSettings(const Render3dSettings& settings) noexcept {
     if (!m_active) return;
     m_settings = settings;
+    if (settings.shaderBackground != nullptr) {
+        m_shaderBackground = settings.shaderBackground;
+    }
+    m_settings.shaderBackground = m_shaderBackground;
     m_postProcess = settings.postProcess;
     m_postProcessEnabled = settings.usePostProcess;
+}
+
+void FrameGraph::setShaderBackground(const ShaderBackground* background) noexcept {
+    m_shaderBackground = background;
+    if (m_active) {
+        m_settings.shaderBackground = background;
+    }
 }
 
 void FrameGraph::setPostProcess(const PostProcessSettings& settings) noexcept {
@@ -49,6 +64,7 @@ void FrameGraph::endFrame() {
 
     m_settings.postProcess = m_postProcess;
     m_settings.usePostProcess = m_postProcessEnabled;
+    m_settings.shaderBackground = m_shaderBackground;
 
     BeginFrame3d(m_settings);
     for (const Batch3d* batch : m_batches3d) {

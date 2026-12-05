@@ -39,6 +39,20 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
+
+#if defined(__has_include)
+#  if __has_include(<format>)
+#    include <format>
+#    if defined(__cpp_lib_format)
+#      define SGL_DETAIL_HAS_STD_FORMAT 1
+#    endif
+#  endif
+#endif
+
+#ifndef SGL_DETAIL_HAS_STD_FORMAT
+#  define SGL_DETAIL_HAS_STD_FORMAT 0
+#endif
+
 #include "Types.hpp"
 
 namespace sgl::detail {
@@ -52,6 +66,39 @@ namespace sgl::detail {
     const auto separator = path.find_last_of("/\\");
     return separator == std::string_view::npos ? path : path.substr(separator + 1);
   }
+
+#if SGL_DETAIL_HAS_STD_FORMAT
+  /**
+   * @brief Checks whether all arguments can be used with `std::format`.
+   */
+  template<typename... Args>
+  concept BraceFormattable =
+      (std::formattable<std::remove_cvref_t<Args>, char> && ...);
+#endif
+
+  /**
+   * @brief Checks whether all arguments may safely be passed through `...`.
+   *
+   * Non-trivial types such as `std::string` must not be passed to printf-style
+   * varargs; those calls are routed through `std::format` instead.
+   */
+  template<typename... Args>
+  concept PrintfCompatible =
+      (std::is_trivially_copyable_v<std::remove_cvref_t<Args>> && ...);
+
+#if SGL_DETAIL_HAS_STD_FORMAT
+
+  /**
+   * @brief Formats a message with `std::format` brace syntax.
+   * @param fmt Brace-style format string, for example `"{} {}"`.
+   * @param args Values referenced by @p fmt.
+   * @return The formatted string.
+   */
+  template<typename... Args>
+  std::string FormatBrace(const std::string_view fmt, Args &&...args) {
+    return std::vformat(fmt, std::make_format_args(args...));
+  }
+#endif
 
 } // namespace sgl::detail
 
@@ -128,18 +175,69 @@ public:
   Logger &operator=(const Logger &) = delete;
 
   /**
-   * @brief Logs a printf-style formatted message.
-   * @param fmt Null-terminated printf format string.
+   * @brief Logs a formatted message.
+   *
+   * Supports both `std::format` brace syntax and the legacy printf syntax:
+   * @code
+   *   SLOGI("Fenster {}x{}", 800, 600);
+   *   SLOGI("Fenster %dx%d", 800, 600);
+   * @endcode
+   *
+   * Brace syntax is selected when @p fmt contains `{` or `}`. Existing printf
+   * calls keep working unchanged.
+   *
+   * @param fmt Null-terminated format string.
    * @param args Values referenced by @p fmt.
    * @return `*this` for chaining.
    */
   template<typename... Args>
   Logger &operator()(const char *fmt, Args &&...args) {
     if (!active_ || fmt == nullptr) return *this;
-    if constexpr (sizeof...(Args) == 0)
+    if constexpr (sizeof...(Args) == 0) {
       append(std::string_view{fmt});
-    else
-      append(FormatString(fmt, std::forward<Args>(args)...));
+    } else {
+      const std::string_view format{fmt};
+      [[maybe_unused]] const bool hasBrace =
+          format.find_first_of("{}") != std::string_view::npos;
+
+      if constexpr (detail::PrintfCompatible<Args...>) {
+        bool formatted = false;
+#if SGL_DETAIL_HAS_STD_FORMAT
+        if (hasBrace && detail::BraceFormattable<Args...>) {
+          try {
+            append(detail::FormatBrace(format, std::forward<Args>(args)...));
+            formatted = true;
+          } catch (const std::format_error &) {
+            // Fall through to printf syntax. This also keeps printf calls
+            // with literal braces working.
+          }
+        }
+#endif
+        if (!formatted) {
+          append(FormatString(fmt, std::forward<Args>(args)...));
+        }
+      } else {
+#if SGL_DETAIL_HAS_STD_FORMAT
+        // Non-trivial arguments cannot safely be passed through printf
+        // varargs, so they always use std::format.
+        if constexpr (detail::BraceFormattable<Args...>) {
+          if (hasBrace) {
+            try {
+              append(detail::FormatBrace(format, std::forward<Args>(args)...));
+            } catch (const std::format_error &) {
+              append(format);
+            }
+          } else {
+            append(format);
+          }
+        } else {
+          append(format);
+        }
+#else
+        append(format);
+#endif
+      }
+    }
     return *this;
   }
 

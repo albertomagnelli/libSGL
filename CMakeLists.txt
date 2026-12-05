@@ -373,6 +373,7 @@ function(sgl_add_example target)
 endfunction()
 
 if(SGL_BUILD_EXAMPLES)
+    add_subdirectory(examples/basic)
     add_subdirectory(examples/2d)
     add_subdirectory(examples/3d)
     add_subdirectory(examples/hello)

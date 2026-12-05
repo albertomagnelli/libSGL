@@ -31,6 +31,7 @@ add_executable(sgl_tests
     test_render3d.cpp
     test_render_cache.cpp
     test_sky.cpp
+    test_shader_background.cpp
     test_framegraph.cpp
     test_renderqueue.cpp
     test_scene.cpp

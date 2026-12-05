@@ -207,6 +207,10 @@ Beispiele:
   (Kreise, Spline-Band) und Level-Linien (Polylinie, gestrichelte Leitlinien,
   Spline-Linienzug), `Text3d`-3D-Text, Spieler, vielen Cube-Instanzen,
   Kamera-/Spieler-Systemen, HUD und Render-Metriken.
+- `examples/game/shader_background_demo.cpp` – animierter Vollbild-Hintergrund
+  aus einem frei definierbaren Fragment-Shader
+  (`examples/game/resources/shaders/aurora.frag`) mit Hot-Reload, HUD und
+  Pause.
 
 Der aktuelle Umsetzungsstand und die offenen GPU-/Extract-Aufgaben stehen in
 [`plaene/rendering-architecture-implementation-notes.md`](plaene/rendering-architecture-implementation-notes.md).
@@ -243,8 +247,9 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
   Dekoration, Vollbild, Icons, Opazität, Größenlimits, Seitenverhältnis
 - Raylib-ähnliche freie Fensterfunktionen (`CreateWindow(width, height, title,
   samples = 4)`, `InitWindow`, `SetWindowTitle`, `SetWindowSize`, `SwapBuffers`,
-  `ToggleFullscreen`, `WindowShouldClose`, `GetScreenWidth`, `GetMonitorCount`,
-  …), die auf `g_actualWindow` bzw. dem aktuellen GL-Kontext arbeiten.
+  `ToggleFullscreen`, `WindowShouldClose`, `SetCloseKey`, `GetScreenWidth`,
+  `GetMonitorCount`, …), die auf `g_actualWindow` bzw. dem aktuellen
+  GL-Kontext arbeiten.
   `CreateWindow` aktiviert per Default 4x-MSAA (`samples = 0` schaltet es ab);
   die tatsächliche Sample-Zahl liefert `getAttrib(WindowAttrib::Samples)`.
   `CreateWindow`, `InitWindow` und `Window::Create` machen den Kontext sofort
@@ -366,6 +371,10 @@ Vendorte Fremdbibliotheken (`cgltf_*`, `ufbx_*`, `tinyobj*`, `mapbox*`,
 - Post-Processing: `PostPipeline` mit Tonemapping, Bloom, Vignette und CRT,
   optional direkt in `Render3d` aktivierbar, siehe
   [docs/post-process.md](docs/post-process.md)
+- Shader-Hintergrund: `ShaderBackground` zeichnet einen frei definierten
+  Fragment-Shader als Vollbild-Hintergrund, direkt oder über
+  `Render3dSettings::shaderBackground`/`FrameGraph`, inkl. Hot-Reload, siehe
+  [docs/shader-background.md](docs/shader-background.md)
 - Audio: Bus-Lautstärken, Musik-Crossfade, Voice-Pool und räumliche Mischung
   über `AudioMixer`, `MusicCrossfade`, `SoundPool` und `ComputeSpatialMix`,
   siehe [docs/audio-mixer.md](docs/audio-mixer.md)
@@ -623,7 +632,12 @@ if (!result) {
 ```cpp
 #include <sgl/Log.hpp>
 
+// Brace-Syntax (std::format)
+SLOGI("Fenster erstellt: {}x{}", 800, 600);
+
+// Legacy-printf-Syntax bleibt vollstaendig kompatibel
 SLOGI("Fenster erstellt: %dx%d", 800, 600);
+
 SLOGD << "Renderer: " << "Mesa";
 ```
 

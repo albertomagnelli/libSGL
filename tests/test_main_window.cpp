@@ -29,6 +29,35 @@ TEST_CASE("Single-Window-API haelt genau ein Hauptfenster", "[window][mainwindow
     REQUIRE(HasMainWindow());
     REQUIRE(GetMainWindow() == window);
 
+    // Standard-Schliesstaste ist Escape und loest das Close-Event aus.
+    i32 closeEvents = 0;
+    window->setCloseCallback([&closeEvents] { ++closeEvents; });
+
+    REQUIRE(window->getCloseKey() == Key::Escape);
+    window->onKey(Key::Escape, 0, KeyAction::Press, Modifiers::None);
+    REQUIRE(window->isCloseRequested());
+    REQUIRE(closeEvents == 1);
+
+    // Key::Unknown deaktiviert das automatische Schliessen.
+    window->setCloseRequested(false);
+    closeEvents = 0;
+    SetCloseKey(Key::Unknown);
+    window->onKey(Key::Escape, 0, KeyAction::Press, Modifiers::None);
+    REQUIRE_FALSE(window->isCloseRequested());
+    REQUIRE(closeEvents == 0);
+
+    // Nur ein einzelner Tastendruck schliesst; Repeat und andere Tasten nicht.
+    SetCloseKey(Key::Escape);
+    window->onKey(Key::Escape, 0, KeyAction::Repeat, Modifiers::None);
+    REQUIRE_FALSE(window->isCloseRequested());
+    REQUIRE(closeEvents == 0);
+
+    window->onKey(Key::Space, 0, KeyAction::Press, Modifiers::None);
+    REQUIRE_FALSE(window->isCloseRequested());
+    REQUIRE(closeEvents == 0);
+
+    SetCloseKey(Key::Unknown);
+
     // CreateMainWindow ist idempotent: die Single-Window-Architektur laedt kein
     // zweites Fenster nach.
     auto again = CreateMainWindow(hints);

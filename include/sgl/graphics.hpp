@@ -35,6 +35,7 @@
 #include "sgl/StaticBatch2d.hpp"
 #include "sgl/Resources.hpp"
 #include "sgl/Shader.hpp"
+#include "sgl/ShaderBackground.hpp"
 #include "sgl/ShaderCache.hpp"
 #include "sgl/ShapeMeshes.hpp"
 #include "sgl/SkyDome.hpp"

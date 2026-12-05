@@ -15,7 +15,11 @@
 #include "sgl/Render2d.hpp"
 #include "sgl/Render3d.hpp"
 
-namespace sgl::engine {
+namespace sgl {
+
+class ShaderBackground;
+
+namespace engine {
 
 class FrameGraph {
 public:
@@ -43,6 +47,15 @@ public:
     }
     [[nodiscard]] bool isPostProcessEnabled() const noexcept { return m_postProcessEnabled; }
 
+    // Optionaler Vollbild-Hintergrund aus einem Fragment-Shader. Der Zeiger
+    // bleibt über Frames erhalten und wird bei setSettings() nicht
+    // überschrieben, damit der RenderSystem seine eigenen Settings einreichen
+    // kann.
+    void setShaderBackground(const ShaderBackground* background) noexcept;
+    [[nodiscard]] const ShaderBackground* getShaderBackground() const noexcept {
+        return m_shaderBackground;
+    }
+
     // Framebuffer-/Viewportgroesse des aktuellen Frames; RenderSystem nutzt sie
     // fuer 2D-Kameras, statt global GetScreenWidth/Height zu lesen.
     void setViewport(vec2 viewport) noexcept { m_viewport = viewport; }
@@ -56,10 +69,12 @@ private:
     Render3dSettings m_settings{};
     PostProcessSettings m_postProcess{};
     bool m_postProcessEnabled{false};
+    const ShaderBackground* m_shaderBackground{nullptr};
     vec2 m_viewport{0.0f};
     std::vector<const Batch3d*> m_batches3d;
     std::vector<std::pair<const Batch2d*, mat3>> m_batches2d;
     bool m_active{false};
 };
 
-}  // namespace sgl::engine
+}  // namespace engine
+}  // namespace sgl

@@ -29,6 +29,7 @@
 #include <sgl/Material.hpp>
 #include <sgl/Model.hpp>
 #include <sgl/Shader.hpp>
+#include <sgl/ShaderBackground.hpp>
 #include <sgl/SkyDome.hpp>
 #include <sgl/Skybox.hpp>
 #include <sgl/Texture.hpp>
@@ -3171,17 +3172,20 @@ void DrawIndirectGroups(const FrameBuffers3d& buffers, const FrameData& frame,
     }
 }
 
-bool HasSky(const Render3dSettings& settings) {
+bool HasBackdrop(const Render3dSettings& settings) {
     if (settings.skyDome != nullptr && settings.skyDome->isValid()) return true;
-    return settings.skybox != nullptr && settings.skybox->isValid();
+    if (settings.skybox != nullptr && settings.skybox->isValid()) return true;
+    return settings.shaderBackground != nullptr && settings.shaderBackground->isValid();
 }
 
-void DrawSky(const Render3dSettings& settings, const mat4& inverseViewProjection,
-             const vec3& cameraPosition) {
+void DrawBackdrop(const Render3dSettings& settings, const mat4& inverseViewProjection,
+                  const vec3& cameraPosition, const i32 width, const i32 height) {
     if (settings.skyDome != nullptr && settings.skyDome->isValid()) {
         settings.skyDome->draw(inverseViewProjection, cameraPosition);
     } else if (settings.skybox != nullptr && settings.skybox->isValid()) {
         settings.skybox->draw(inverseViewProjection, cameraPosition);
+    } else if (settings.shaderBackground != nullptr && settings.shaderBackground->isValid()) {
+        settings.shaderBackground->draw(width, height);
     }
 }
 
@@ -3706,7 +3710,7 @@ void RenderDeferred(Render3dDevice& device, FrameData& frame, const Render3dSett
     shader.setUniform("uClearColor",
                       vec4(settings.clearColor.r / 255.0f, settings.clearColor.g / 255.0f,
                            settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f));
-    shader.setUniform("uSkyActive", HasSky(settings) ? 1 : 0);
+    shader.setUniform("uSkyActive", HasBackdrop(settings) ? 1 : 0);
     ApplyShadowUniforms(shader, shadow);
     ApplyPointShadowUniforms(shader, settings);
 
@@ -3824,7 +3828,7 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
     if (device->frame == nullptr) device->frame = std::make_unique<FrameData>();
     FrameData& frame = *device->frame;
     BuildFrameData(*device, batches, frame);
-    if (frame.commands.empty() && !HasSky(settings)) return stats;
+    if (frame.commands.empty() && !HasBackdrop(settings)) return stats;
 
     const bool useGpuCulling =
         settings.gpuCulling && settings.frustumCulling &&
@@ -3941,9 +3945,10 @@ Render3dStats RenderFrame(std::span<const Batch3d*> batches,
                      settings.clearColor.b / 255.0f, settings.clearColor.a / 255.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        if (HasSky(settings)) {
-            GpuDebugScope skyScope("Sky");
-            DrawSky(settings, glm::inverse(viewProjection), cameraPosition);
+        if (HasBackdrop(settings)) {
+            GpuDebugScope backdropScope("Backdrop");
+            DrawBackdrop(settings, glm::inverse(viewProjection), cameraPosition, target.width,
+                         target.height);
         }
     }
 
@@ -4120,12 +4125,12 @@ void Render3d::endFrame() {
         return;
     }
 
-    if (!m_frameBatches.empty() || HasSky(m_frameSettings)) {
+    if (!m_frameBatches.empty() || HasBackdrop(m_frameSettings)) {
         m_stats = RenderFrame(m_frameBatches, m_frameSettings);
     } else {
-        // Ein Frame ohne Batches und ohne Sky zeichnet nichts. Statistik und
-        // Draw-Bereiche des vorherigen Frames duerfen nicht als Ergebnis dieses
-        // Frames weitergegeben werden.
+        // Ein Frame ohne Batches und ohne Hintergrund zeichnet nichts. Statistik
+        // und Draw-Bereiche des vorherigen Frames duerfen nicht als Ergebnis
+        // dieses Frames weitergegeben werden.
         m_stats = {};
         if (Render3dDevice* device = DeviceForCurrentContext(); device != nullptr) {
             device->lastDrawRanges.clear();

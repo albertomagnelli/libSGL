@@ -61,6 +61,7 @@ set(SGL_SOURCES
     src/gl/TinyObjLoaderImpl.cpp
     src/gl/Noise.cpp
     src/gl/Shader.cpp
+    src/gl/ShaderBackground.cpp
     src/gl/Texture.cpp
     src/gl/AnimatedSprite.cpp
     src/gl/Audio.cpp

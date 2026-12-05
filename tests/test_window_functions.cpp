@@ -44,4 +44,6 @@ TEST_CASE("Freie Fensterfunktionen ohne aktuelles Fenster", "[window]") {
     SetClipboardText("test");
     SetWindowShouldClose(true);
     CloseWindow();
+    SetCloseKey(Key::Escape);
+    SetCloseKey(Key::Unknown);
 }

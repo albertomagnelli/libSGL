@@ -56,6 +56,7 @@ namespace sgl {
 
 class Mesh;
 class Material;
+class ShaderBackground;
 class SkyDome;
 class Skybox;
 
@@ -159,6 +160,10 @@ struct Render3dSettings {
     // laeuft; Render3d tonemappt ihn zusammen mit der Szene.
     const SkyDome* skyDome{nullptr};
     const Skybox*  skybox{nullptr};
+    // Optionaler Vollbild-Hintergrund aus einem frei definierten
+    // Fragment-Shader. Wird wie ein Himmel vor der Szene ins HDR-Ziel
+    // gezeichnet; skyDome und skybox haben Vorrang, falls beide gesetzt sind.
+    const ShaderBackground* shaderBackground{nullptr};
     bool         frustumCulling{true};
     bool         gpuCulling{true};
     // Frames, die ein Mesh ohne Verwendung im Geometrie-Pool überleben darf,

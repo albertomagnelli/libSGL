@@ -8,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 #include <sgl/LineStyle.hpp>
@@ -290,6 +291,42 @@ TEST_CASE("StaticBatch2d baut Linien mit Stil", "[lines][style][staticbatch]") {
     CHECK(batch.isDirty());
     batch.build();
     CHECK(batch.commandCount() == commands + 1u);
+}
+
+TEST_CASE("Wendepunkt verdrillt den Linienstreifen nicht", "[lines][style]") {
+    // Flache Sinuswelle: die Kruemmung wechselt das Vorzeichen. Der Tessellator
+    // darf die beiden Kantenbahnen an einem Wendepunkt nicht vertauschen, sonst
+    // entstehen verdrehte Vierecke und die Linie wirkt dort schmaler.
+    std::vector<vec2> path;
+    path.reserve(41);
+    for (i32 i = 0; i <= 40; ++i) {
+        const f32 x = static_cast<f32>(i) * 5.0f;
+        path.emplace_back(x, std::sin(x * 0.03f) * 20.0f);
+    }
+
+    const LineStyle style = ThickStyle(5.0f);
+    detail::StrokeGeometry geometry;
+    detail::TessellateStroke(std::span<const vec2>(path), false, style, geometry);
+
+    // Miter-Joins und Butt-Caps erzeugen nur die Vierecke der Segmente. Beide
+    // Dreiecke eines Vierecks muessen dieselbe Orientierung haben; eine
+    // Verdrehung wuerde das Vorzeichen des zweiten Dreiecks umkehren.
+    const std::size_t segmentTriangles = (path.size() - 1u) * 2u;
+    REQUIRE(geometry.indices.size() >= segmentTriangles * 3u);
+
+    i32 previousSign = 0;
+    for (std::size_t triangle = 0; triangle < segmentTriangles; ++triangle) {
+        const vec2 a = geometry.positions[geometry.indices[(triangle * 3u) + 0u]];
+        const vec2 b = geometry.positions[geometry.indices[(triangle * 3u) + 1u]];
+        const vec2 c = geometry.positions[geometry.indices[(triangle * 3u) + 2u]];
+
+        const f32 area = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+        REQUIRE(std::abs(area) > 1e-4f);
+
+        const i32 sign = area > 0.0f ? 1 : -1;
+        if (previousSign != 0) CHECK(sign == previousSign);
+        previousSign = sign;
+    }
 }
 
 TEST_CASE("Linien-Tessellation liefert Kantenkoordinaten fuer AA", "[lines][style][aa]") {

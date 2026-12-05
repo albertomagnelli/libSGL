@@ -477,6 +477,15 @@ void Window::onKey(const Key key, const i32 scancode, const KeyAction action, co
         }
     }
 
+    // Die konfigurierte Schliesstaste loest dasselbe Close-Event aus wie der
+    // Fenstermanager. Key::Unknown deaktiviert die Automatik; Wiederholungen
+    // (KeyAction::Repeat) schliessen nicht erneut.
+    if (action == KeyAction::Press && m_closeKey != Key::Unknown &&
+        key == m_closeKey) {
+        setCloseRequested(true);
+        onClose();
+    }
+
     if (m_keyCallback) m_keyCallback(key, scancode, action, mods);
 }
 
@@ -625,6 +634,10 @@ void SetWindowShouldClose(const bool close) {
 }
 
 void CloseWindow() { SetWindowShouldClose(true); }
+
+void SetCloseKey(const Key key) {
+    if (Window* window = ActiveWindow()) window->setCloseKey(key);
+}
 
 bool IsWindowFocused() {
     const Window* window = ActiveWindow();

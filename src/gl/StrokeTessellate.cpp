@@ -13,15 +13,18 @@ constexpr f32 kEpsilon        = 1e-6f;
 // Hoechster Oeffnungswinkel eines Segments eines Round-Joins oder Round-Caps.
 constexpr f32 kRoundJoinStep  = 0.2617993877991494f;  // 15 Grad
 
-// Ein Punkt einer dicken Polylinie. Die Innenseite ist immer ein einziger Punkt,
-// weil sich die Innenkanten zweier Segmente schneiden. Die Aussenseite ist ein
-// Spitzwinkel (Miter) oder zwei Punkte (Bevel, Round).
+// Ein Punkt einer dicken Polylinie. Die beiden Kantenbahnen laufen entlang der
+// +LineNormal- und der -LineNormal-Seite und bleiben auch an Wendepunkten
+// stetig. Welche davon die Aussenseite ist, wird nur fuer die Join-Geometrie
+// bestimmt; fuer den Dreiecksstreifen ist diese Zuordnung irrelevant.
 struct StrokePoint {
     vec2 position{};
-    vec2 outerIn{};      // Aussenseite des eingehenden Segments
-    vec2 outerOut{};     // Aussenseite des ausgehenden Segments
-    vec2 inner{};        // Innenseite
+    vec2 plusIn{};       // +Seite des eingehenden Segments
+    vec2 plusOut{};      // +Seite des ausgehenden Segments
+    vec2 minusIn{};      // -Seite des eingehenden Segments
+    vec2 minusOut{};     // -Seite des ausgehenden Segments
     bool splitOuter{false};
+    bool outerIsPlus{false};
     bool roundCap{false};
 };
 
@@ -154,9 +157,8 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
             const f32  turn  = LineTurnAngle(directionIn, directionOut);
 
             if (turn <= kEpsilon) {
-                point.outerIn = path[i] + (normalIn * half);
-                point.outerOut = point.outerIn;
-                point.inner = path[i] - (normalIn * half);
+                point.plusIn = point.plusOut = path[i] + (normalIn * half);
+                point.minusIn = point.minusOut = path[i] - (normalIn * half);
                 continue;
             }
 
@@ -167,10 +169,19 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
 
             if (bisectorLength <= kEpsilon) {
                 // Kehre: die Normalen zeigen gegeneinander, ein Spitzwinkel
-                // existiert nicht. Die Aussenseite bleibt geteilt.
-                point.outerIn = path[i] + (normalIn * half);
-                point.outerOut = path[i] + (normalOut * half);
-                point.inner = path[i];
+                // existiert nicht. Die Aussenseite bleibt geteilt, die
+                // Innenseite faellt auf den Mittelpunkt zusammen.
+                if (side >= 0.0f) {
+                    point.plusIn  = path[i] + (normalIn * half);
+                    point.plusOut = path[i] + (normalOut * half);
+                    point.minusIn = point.minusOut = path[i];
+                    point.outerIsPlus = true;
+                } else {
+                    point.minusIn  = path[i] - (normalIn * half);
+                    point.minusOut = path[i] - (normalOut * half);
+                    point.plusIn = point.plusOut = path[i];
+                    point.outerIsPlus = false;
+                }
                 point.splitOuter = true;
                 continue;
             }
@@ -179,15 +190,25 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
             const f32 cosHalf =
                 std::max((bisector.x * normalIn.x) + (bisector.y * normalIn.y), 0.02f);
             const f32 miterDistance = half / cosHalf;
+            const vec2 plusTrack    = path[i] + (bisector * miterDistance);
+            const vec2 minusTrack   = path[i] - (bisector * miterDistance);
 
             if (style.join == LineJoin::Miter && miterDistance <= (miterLimit * half)) {
-                point.outerIn = path[i] + (bisector * (side * miterDistance));
-                point.outerOut = point.outerIn;
-                point.inner = path[i] - (bisector * (side * miterDistance));
+                point.plusIn = point.plusOut = plusTrack;
+                point.minusIn = point.minusOut = minusTrack;
             } else {
-                point.outerIn = path[i] + (normalIn * (side * half));
-                point.outerOut = path[i] + (normalOut * (side * half));
-                point.inner = path[i] - (bisector * (side * miterDistance));
+                // Bevel/Round: die Aussenseite wird in zwei Punkte aufgeteilt.
+                if (side >= 0.0f) {
+                    point.plusIn  = path[i] + (normalIn * half);
+                    point.plusOut = path[i] + (normalOut * half);
+                    point.minusIn = point.minusOut = minusTrack;
+                    point.outerIsPlus = true;
+                } else {
+                    point.minusIn  = path[i] - (normalIn * half);
+                    point.minusOut = path[i] - (normalOut * half);
+                    point.plusIn = point.plusOut = plusTrack;
+                    point.outerIsPlus = false;
+                }
                 point.splitOuter = true;
             }
             continue;
@@ -201,9 +222,8 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
                                  ? (hasOut ? direction * (-half) : direction * half)
                                  : vec2(0.0f);
 
-        point.outerIn = path[i] + (normal * half) + extend;
-        point.outerOut = point.outerIn;
-        point.inner    = path[i] - (normal * half) + extend;
+        point.plusIn = point.plusOut = path[i] + (normal * half) + extend;
+        point.minusIn = point.minusOut = path[i] - (normal * half) + extend;
         point.roundCap = style.cap == LineCap::Round;
     }
 
@@ -217,10 +237,10 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
 
         const u32 base = static_cast<u32>(out.positions.size());
 
-        out.positions.push_back(from.outerOut);
-        out.positions.push_back(from.inner);
-        out.positions.push_back(to.inner);
-        out.positions.push_back(to.outerIn);
+        out.positions.push_back(from.plusOut);
+        out.positions.push_back(from.minusOut);
+        out.positions.push_back(to.minusIn);
+        out.positions.push_back(to.plusIn);
 
         out.local.emplace_back(1.0f, 0.0f);
         out.local.emplace_back(-1.0f, 0.0f);
@@ -249,16 +269,21 @@ void AppendStrokeRun(const std::span<const vec2> points, const bool closed, cons
 
         const f32 side = cross >= 0.0f ? 1.0f : -1.0f;
 
+        const bool plusOuter = stroke[i].outerIsPlus;
+        const vec2 outerIn   = plusOuter ? stroke[i].plusIn : stroke[i].minusIn;
+        const vec2 outerOut  = plusOuter ? stroke[i].plusOut : stroke[i].minusOut;
+        const vec2 inner     = plusOuter ? stroke[i].minusIn : stroke[i].plusIn;
+        const vec2 outerLocal(plusOuter ? 1.0f : -1.0f, 0.0f);
+        const vec2 innerLocal(-outerLocal.x, 0.0f);
+
         if (style.join == LineJoin::Round) {
-            const vec2 outerNormal = (stroke[i].outerIn - path[i]) / half;
-            AppendArc(out, stroke[i].inner, vec2(-1.0f, 0.0f), path[i], outerNormal,
-                      side * turn, half, vec2(1.0f, 0.0f));
+            const vec2 outerNormal = (outerIn - path[i]) / half;
+            AppendArc(out, inner, innerLocal, path[i], outerNormal, side * turn, half,
+                      outerLocal);
         } else if (side >= 0.0f) {
-            AppendTriangle(out, stroke[i].outerIn, vec2(1.0f, 0.0f), stroke[i].outerOut,
-                           vec2(1.0f, 0.0f), stroke[i].inner, vec2(-1.0f, 0.0f));
+            AppendTriangle(out, outerIn, outerLocal, outerOut, outerLocal, inner, innerLocal);
         } else {
-            AppendTriangle(out, stroke[i].outerIn, vec2(1.0f, 0.0f), stroke[i].inner,
-                           vec2(-1.0f, 0.0f), stroke[i].outerOut, vec2(1.0f, 0.0f));
+            AppendTriangle(out, outerIn, outerLocal, inner, innerLocal, outerOut, outerLocal);
         }
     }
 

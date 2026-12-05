@@ -58,6 +58,45 @@ TEST_CASE("Logger schreibt Zeitstempel, Level, Datei und Nachricht", "[logger]")
     }
 }
 
+TEST_CASE("Logger unterstuetzt Brace-Formatierung", "[logger]") {
+    LoggerGuard guard;
+    std::ostringstream stream;
+    Logger::SetOutputStream(&stream);
+    Logger::SetMaxLogLevel(Logger::LogLevel::TRACE);
+
+    SLOGI("Window {} {} / {}", 42, std::string{"text"}, 3.5);
+
+    const std::string text = stream.str();
+    REQUIRE(text.find("[INFO ]") != std::string::npos);
+    REQUIRE(text.find("Window 42 text / 3.5") != std::string::npos);
+}
+
+TEST_CASE("Logger faellt bei ungueltigem Brace-Format auf den Rohtext zurueck",
+          "[logger]") {
+    LoggerGuard guard;
+    std::ostringstream stream;
+    Logger::SetOutputStream(&stream);
+    Logger::SetMaxLogLevel(Logger::LogLevel::TRACE);
+
+    SLOGE("ungueltig {", 1);
+
+    const std::string text = stream.str();
+    REQUIRE(text.find("[ERROR]") != std::string::npos);
+    REQUIRE(text.find("ungueltig {") != std::string::npos);
+}
+
+TEST_CASE("Logger laesst Brace-Rohtext ohne Argumente unveraendert", "[logger]") {
+    LoggerGuard guard;
+    std::ostringstream stream;
+    Logger::SetOutputStream(&stream);
+    Logger::SetMaxLogLevel(Logger::LogLevel::TRACE);
+
+    SLOGI("literal {braces}");
+
+    const std::string text = stream.str();
+    REQUIRE(text.find("literal {braces}") != std::string::npos);
+}
+
 TEST_CASE("Logger filtert nach Maximallevel", "[logger]") {
     LoggerGuard guard;
     std::ostringstream stream;
