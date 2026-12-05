@@ -763,11 +763,13 @@ void AppendCubicSamples(std::vector<vec2>& samples, const vec2 p0, const vec2 p1
 void AddBezierSpline(const std::span<const vec2> points, const LineStyle& style, const Color color,
                      const i32 segmentsPerCurve) {
     if ((points.size() < 4) || ((points.size() - 1) % 3 != 0)) {
-        static bool warned = false;
-        if (!warned) {
-            SLOGW << "DrawBezierSpline: Punktzahl muss 1 + 3n sein "
-                     "(Start, K1, K2, Ende, ...)";
-            warned = true;
+        // Nur einmal loggen, damit ein ungueltiger Draw-Aufruf in einer
+        // Render-Schleife die Konsole nicht flutet.
+        static bool reported = false;
+        if (!reported) {
+            SLOGE << "DrawBezierSpline: ungueltige Punktzahl " << points.size()
+                  << " - erwartet 1 + 3n (Start, K1, K2, Ende, ...)";
+            reported = true;
         }
         return;
     }

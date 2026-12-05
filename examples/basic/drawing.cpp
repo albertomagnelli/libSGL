@@ -21,6 +21,11 @@ auto main() -> i32 {
     {880.0f, 240.0f}, {1120.0f, 520.0f},
 }};
 
+  // Kubische Bezier-Kette: 1 + 3n Punkte (Start, K1, K2, Ende, ...).
+  // Die Kontrollpunkte liegen ausserhalb der Kurve.
+  constexpr std::array<vec2, 4> bezier = {{
+    {160.0f, 620.0f}, {200.0f, 340.0f}, {680.0f, 340.0f}, {680.0f, 620.0f},
+}};
   while (!WindowShouldClose()) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -30,8 +35,12 @@ auto main() -> i32 {
     
     DrawCatmullRomSpline(std::span<const vec2>(spline), RED, 5.0f);
 
+    DrawBezierSpline(std::span<const vec2>(bezier), GREEN, 3.0f);
     // Kontrollpunkte als schwarze Kreise.
     for (const vec2& point : spline) {
+      DrawCircle(point, 5.0f, BLACK);
+    }
+    for (const vec2& point : bezier) {
       DrawCircle(point, 5.0f, BLACK);
     }
     EndBatch2d();
