@@ -1534,9 +1534,9 @@ void EndRender2d() { GetDefaultRender2d().end(); }
 
 mat3 Translation2d(const vec2 offset) {
     // Spaltenmajor: dritte Spalte ist die Verschiebung.
-    return mat3(1.0f, 0.0f, 0.0f,
+    return {1.0f, 0.0f, 0.0f,
                 0.0f, 1.0f, 0.0f,
-                offset.x, offset.y, 1.0f);
+                offset.x, offset.y, 1.0f};
 }
 
 mat3 Rotation2d(const f32 degrees) {
@@ -1546,15 +1546,15 @@ mat3 Rotation2d(const f32 degrees) {
 
     // y zeigt nach unten: positives Vorzeichen dreht optisch gegen den
     // Uhrzeigersinn.
-    return mat3(cosine, -sine, 0.0f,
+    return {cosine, -sine, 0.0f,
                 sine, cosine, 0.0f,
-                0.0f, 0.0f, 1.0f);
+                0.0f, 0.0f, 1.0f};
 }
 
 mat3 Scaling2d(const vec2 scale) {
-    return mat3(scale.x, 0.0f, 0.0f,
+    return {scale.x, 0.0f, 0.0f,
                 0.0f, scale.y, 0.0f,
-                0.0f, 0.0f, 1.0f);
+                0.0f, 0.0f, 1.0f};
 }
 
 void SetTextPixelSnap(const bool enabled) { g_textPixelSnap = enabled; }

@@ -2,7 +2,7 @@
 
 #include <array>
 #include <span>
-
+#include <glm/gtx/matrix_transform_2d.hpp>
 using namespace gl;
 using namespace sgl;
 
@@ -32,10 +32,22 @@ auto main() -> i32 {
     PollEvents();
 
     BeginBatch2d();
-    
-    DrawCatmullRomSpline(std::span<const vec2>(spline), RED, 5.0f);
 
-    DrawBezierSpline(std::span<const vec2>(bezier), GREEN, 3.0f);
+    DrawRectangle(10,10,40,100,GRAY);
+    DrawRectangleLines({60,10, 40, 100}, YELLOW);
+
+    DrawCircle({180, 60}, 50, BLUE);
+    DrawCircleLines({180, 60}, 55, BLACK);
+
+    DrawRectangleRounded({260,10, 140, 40},.5, MAGENTA);
+    DrawRectangleRoundedLines({260,70, 140, 40},.5, BLACK);
+
+    DrawEllipse({500,60}, 40,60,GREEN);
+
+
+    DrawCatmullRomSpline(spline, RED, 5.0f);
+
+    DrawBezierSpline(bezier, GREEN, 3.0f);
     // Kontrollpunkte als schwarze Kreise.
     for (const vec2& point : spline) {
       DrawCircle(point, 5.0f, BLACK);
@@ -44,7 +56,14 @@ auto main() -> i32 {
       DrawCircle(point, 5.0f, BLACK);
     }
     EndBatch2d();
-    BeginRender2d();
+
+    auto renderSize= vec2(GetRenderSize());
+    auto transform = mat3{1};
+    transform = glm::translate(transform, renderSize/2.0f);
+    transform = glm::rotate(transform, static_cast<f32>(GetTime()/16));
+    transform = glm::translate(transform, -renderSize/2.0f);
+
+    BeginRender2d(transform);
     EndRender2d();
 
     SwapBuffers();

@@ -805,6 +805,11 @@ i32 GetRenderHeight() {
     return window != nullptr ? window->getFramebufferSize().y : 0;
 }
 
+ivec2 GetRenderSize() {
+    const Window* window = ActiveWindow();
+    return window != nullptr ? window->getFramebufferSize() : ivec2{0,0};
+}
+
 ivec2 GetWindowPosition() {
     const Window* window = ActiveWindow();
     return window != nullptr ? window->getPosition() : ivec2(0);

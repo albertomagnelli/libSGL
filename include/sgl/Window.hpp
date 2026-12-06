@@ -263,6 +263,7 @@ i32          GetScreenWidth();
 i32          GetScreenHeight();
 i32          GetRenderWidth();
 i32          GetRenderHeight();
+ivec2        GetRenderSize();
 ivec2        GetWindowPosition();
 vec2         GetWindowScaleDPI();
 NativeHandle GetWindowHandle();
