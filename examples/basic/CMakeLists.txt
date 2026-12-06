@@ -1,6 +1,7 @@
 set(SGL_Basic_EXAMPLES
         window
-        drawing
+        drawing_default_batch
+        drawing_static_batch
 )
 
 foreach(example IN LISTS SGL_Basic_EXAMPLES)

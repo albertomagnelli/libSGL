@@ -26,6 +26,14 @@ auto main() -> i32 {
   constexpr std::array<vec2, 4> bezier = {{
     {160.0f, 620.0f}, {200.0f, 340.0f}, {680.0f, 340.0f}, {680.0f, 620.0f},
 }};
+
+  // Fuenfzackiger Stern: 10 Punkte, abwechselnd Aussen- und Innenradius.
+  const std::array<vec2, 10> star = {{
+    {980.0f, 525.0f}, {1001.2f, 580.9f}, {1060.8f, 583.7f}, {1014.2f, 621.1f},
+    {1030.0f, 678.8f}, {980.0f, 646.0f}, {930.0f, 678.8f}, {945.8f, 621.1f},
+    {899.2f, 583.7f}, {958.8f, 580.9f},
+}};
+
   while (!WindowShouldClose()) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -43,7 +51,10 @@ auto main() -> i32 {
     DrawRectangleRoundedLines({260,70, 140, 40},.5, BLACK);
 
     DrawEllipse({500,60}, 40,60,GREEN);
+    DrawEllipseLines({500,60}, 43,63,GOLD);
 
+    DrawPolygon(star, CYAN);
+    DrawPolygonLines(star, BLACK);
 
     DrawCatmullRomSpline(spline, RED, 5.0f);
 

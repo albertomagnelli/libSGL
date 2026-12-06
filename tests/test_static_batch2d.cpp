@@ -1,5 +1,6 @@
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <vector>
 
 #include <sgl/ShapeMeshes.hpp>
@@ -40,6 +41,34 @@ TEST_CASE("StaticBatch2d baut 2D-Geometrie nur bei Aenderung neu auf",
     CHECK_FALSE(batch.isDirty());
     CHECK(batch.commandCount() == commands + 1u);
     CHECK(batch.vertexCount() > vertices);
+}
+
+TEST_CASE("StaticBatch2d unterstuetzt Linienvarianten und Splines",
+          "[render2d][staticbatch]") {
+    StaticBatch2d batch;
+
+    batch.addRectangleLines({0.0f, 0.0f, 40.0f, 20.0f}, YELLOW);
+    batch.addRectangleRounded({0.0f, 30.0f, 60.0f, 30.0f}, 0.5f, MAGENTA);
+    batch.addRectangleRoundedLines({0.0f, 70.0f, 60.0f, 30.0f}, 0.5f, BLACK);
+    batch.addCircleLines({100.0f, 40.0f}, 20.0f, BLACK);
+    batch.addEllipseLines({160.0f, 40.0f}, 30.0f, 15.0f, GOLD);
+
+    const std::array<vec2, 4> bezier = {{
+        vec2(0.0f, 120.0f), vec2(20.0f, 100.0f), vec2(60.0f, 140.0f), vec2(80.0f, 120.0f),
+    }};
+    batch.addBezierSpline(std::span<const vec2>(bezier), GREEN, 3.0f);
+
+    const std::array<vec2, 4> catmull = {{
+        vec2(0.0f, 160.0f), vec2(20.0f, 150.0f), vec2(60.0f, 170.0f), vec2(80.0f, 160.0f),
+    }};
+    batch.addCatmullRomSpline(std::span<const vec2>(catmull), RED, 3.0f);
+
+    CHECK(batch.isDirty());
+    batch.build();
+    CHECK_FALSE(batch.isDirty());
+    CHECK(batch.commandCount() == 7u);
+    CHECK(batch.vertexCount() > 0u);
+    CHECK(batch.indexCount() > 0u);
 }
 
 TEST_CASE("AppendBatch2d haelt vorhandene 2D-Kommandos erhalten",

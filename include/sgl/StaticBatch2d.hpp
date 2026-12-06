@@ -36,8 +36,21 @@ public:
 
     void addRectangle(Rectangle rectangle, Color color);
     void addRectangle(f32 x, f32 y, f32 width, f32 height, Color color);
+    void addRectangleLines(Rectangle rectangle, Color color, f32 thickness = 1.0f);
+    void addRectangleLines(Rectangle rectangle, Color color, const LineStyle& style);
+    void addRectangleRounded(Rectangle rectangle, f32 roundness, Color color, i32 segments = 8);
+    void addRectangleRoundedLines(Rectangle rectangle, f32 roundness, Color color,
+                                  f32 thickness = 1.0f, i32 segments = 8);
+    void addRectangleRoundedLines(Rectangle rectangle, f32 roundness, Color color,
+                                  const LineStyle& style, i32 segments = 8);
     void addCircle(vec2 center, f32 radius, Color color);
+    void addCircleLines(vec2 center, f32 radius, Color color, f32 thickness = 1.0f);
+    void addCircleLines(vec2 center, f32 radius, Color color, const LineStyle& style);
     void addEllipse(vec2 center, f32 radiusX, f32 radiusY, Color color);
+    void addEllipseLines(vec2 center, f32 radiusX, f32 radiusY, Color color,
+                         f32 thickness = 1.0f);
+    void addEllipseLines(vec2 center, f32 radiusX, f32 radiusY, Color color,
+                         const LineStyle& style);
     void addTriangle(vec2 a, vec2 b, vec2 c, Color color);
     void addPolygon(std::span<const vec2> points, Color color);
     void addLine(vec2 from, vec2 to, Color color, f32 thickness = 1.0f);
@@ -47,6 +60,17 @@ public:
     // Geschlossener Linienzug: der letzte Punkt wird mit dem ersten verbunden.
     void addPolygonOutline(std::span<const vec2> points, Color color, f32 thickness = 1.0f);
     void addPolygonOutline(std::span<const vec2> points, Color color, const LineStyle& style);
+
+    // Kubische Bezier-Kette: 1 + 3n Punkte (Start, K1, K2, Ende, ...).
+    void addBezierSpline(std::span<const vec2> points, Color color, f32 thickness = 1.0f,
+                         i32 segmentsPerCurve = 32);
+    void addBezierSpline(std::span<const vec2> points, Color color, const LineStyle& style,
+                         i32 segmentsPerCurve = 32);
+    // Catmull-Rom-Spline: alle Punkte liegen auf der Kurve.
+    void addCatmullRomSpline(std::span<const vec2> points, Color color,
+                             f32 thickness = 1.0f, i32 segmentsPerCurve = 32);
+    void addCatmullRomSpline(std::span<const vec2> points, Color color,
+                             const LineStyle& style, i32 segmentsPerCurve = 32);
 
     // Einzelne texturierte Kachel. destination ist das Ziel in der 2D-Ebene,
     // source die Quelle in der Textur.
@@ -79,6 +103,7 @@ public:
 
     void build();
 
+    [[nodiscard]] Batch2d&       batch() noexcept { return m_batch; }
     [[nodiscard]] const Batch2d& batch() const noexcept { return m_batch; }
     [[nodiscard]] bool isDirty() const noexcept { return m_dirty; }
     [[nodiscard]] std::size_t commandCount() const noexcept { return m_commands.size(); }
@@ -89,13 +114,20 @@ private:
     struct Command {
         enum class Type : u8 {
             Rectangle,
+            RectangleLines,
+            RectangleRounded,
+            RectangleRoundedLines,
             Circle,
+            CircleLines,
             Ellipse,
+            EllipseLines,
             Triangle,
             Polygon,
             Line,
             Polyline,
             PolygonOutline,
+            BezierSpline,
+            CatmullRomSpline,
             Tile,
             Tilemap,
             Raster,
@@ -113,6 +145,8 @@ private:
         vec2            c{};
         Color           color{};
         LineStyle       style;
+        f32             roundness{0.0f};
+        i32             segments{32};
         const Texture2d* texture{nullptr};
         const Mesh*     mesh{nullptr};
         std::shared_ptr<Mesh> meshStorage;

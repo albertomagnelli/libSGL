@@ -133,6 +133,9 @@ struct Cmyk {
     inline constexpr Color YELLOW{253, 249, 0, 255};
     inline constexpr Color ORANGE{255, 161, 0, 255};
     inline constexpr Color MAGENTA{255, 0, 255, 255};
+    inline constexpr Color CYAN{0, 255, 255, 255};
+    inline constexpr Color GOLD{255, 215, 0, 255};
+    inline constexpr Color SILVER{192, 192, 192, 255};
     inline constexpr Color GRAY{130, 130, 130, 255};
     inline constexpr Color LIGHTGRAY{200, 200, 200, 255};
     inline constexpr Color DARKGRAY{80, 80, 80, 255};
