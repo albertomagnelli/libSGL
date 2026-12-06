@@ -1,5 +1,7 @@
 set(SGL_Basic_EXAMPLES
         window
+        input_keyboard
+        input_gamepad
         drawing_default_batch
         drawing_static_batch
 )
