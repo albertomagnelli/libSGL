@@ -1,5 +1,6 @@
 #include <sgl/engine/InputSystem.hpp>
 
+#include <algorithm>
 #include <utility>
 
 #include <sgl/scene/Scene.hpp>
@@ -79,7 +80,9 @@ void InputSystem::fillStateFromMap() {
     m_state.mouse = raw.mousePosition;
     m_state.mouseDelta = raw.mousePosition - raw.mousePreviousPosition;
     m_state.wheel = raw.mouseWheel;
-    m_state.gamepadConnected = raw.gamepadConnected[0];
+    m_state.gamepadConnected =
+        std::any_of(raw.gamepadConnected.begin(), raw.gamepadConnected.end(),
+                    [](bool connected) { return connected; });
 }
 
 InputSystem& InputSystem::instance() {

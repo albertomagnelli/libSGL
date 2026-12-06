@@ -13,4 +13,17 @@ Vendored snapshot of the community game controller mapping database.
 that building `sgl` does not require Python or network access.
 
 To update the database, replace `gamecontrollerdb.txt`, update the commit
-above, and regenerate the embedded C++ string literal.
+above, and regenerate the embedded C++ string literal:
+
+```bash
+python3 tools/update_gamepad_db.py
+# oder als CMake-Target:
+cmake --build build --target update_gamepad_db
+```
+
+Prüfen, ob die eingecheckte Datei aktuell ist:
+
+```bash
+python3 tools/update_gamepad_db.py --check
+cmake --build build --target check_gamepad_db
+```

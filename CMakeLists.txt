@@ -28,6 +28,18 @@ option(SGL_HEADLESS_RENDER_TESTS
 set(SGL_SANITIZE "" CACHE STRING
     "Comma-separated sanitizers for GCC/Clang, e.g. 'address,undefined'")
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_custom_target(update_gamepad_db
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/update_gamepad_db.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Regeneriere src/common/GamepadMappingsGenerated.cpp")
+    add_custom_target(check_gamepad_db
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/update_gamepad_db.py --check
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Prüfe, ob die Gamepad-Datenbank aktuell ist")
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 

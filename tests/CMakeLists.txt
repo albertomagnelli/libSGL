@@ -1,6 +1,7 @@
 add_executable(sgl_tests
     test_sgl.cpp
     test_gamepad_mapping.cpp
+    test_linux_joystick.cpp
     test_logger.cpp
     test_image.cpp
     test_font.cpp

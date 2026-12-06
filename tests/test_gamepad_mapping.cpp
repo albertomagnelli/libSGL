@@ -101,7 +101,35 @@ TEST_CASE("Eingebettete Datenbank findet bekannte Geräte", "[gamepad][database]
     REQUIRE(f310.has_value());
     REQUIRE(f310->name.find("F310") != std::string::npos);
 
+    const auto generic = database.find("030000006e0500002520000001010000", "Linux");
+    REQUIRE(generic.has_value());
+    REQUIRE(generic->name == "Generic X-Box pad");
+    REQUIRE(generic->buttons[static_cast<std::size_t>(GamepadButton::A)].index == 0);
+    REQUIRE(generic->buttons[static_cast<std::size_t>(GamepadButton::LeftThumb)].index == 9);
+    REQUIRE(generic->axes[static_cast<std::size_t>(GamepadAxis::LeftTrigger)].index == 2);
+
     REQUIRE_FALSE(database.find("00000000000000000000000000000000", "Linux").has_value());
+}
+
+TEST_CASE("Mapping-Fallback ignoriert den Versionsteil", "[gamepad][database][fallback]") {
+    auto& database = GamepadMappingDatabase::Instance();
+
+    REQUIRE(database.addMappings(
+        "cccc0000111100002222000033330000,Version Unique,a:b0,platform:Linux,"));
+
+    // Version 3333 -> 9999: exakter Treffer fehlt, der eindeutige
+    // versionlose Treffer wird verwendet.
+    const auto unique = database.find("cccc0000111100002222000099990000", "Linux");
+    REQUIRE(unique.has_value());
+    REQUIRE(unique->name == "Version Unique");
+
+    // Zwei unterschiedliche Versionen mit gleichem Versionsteil sind
+    // mehrdeutig und dürfen nicht geraten werden.
+    REQUIRE(database.addMappings(
+        "dddd0000111100002222000033330000,Ambiguous A,a:b0,platform:Linux,"));
+    REQUIRE(database.addMappings(
+        "dddd0000111100002222000044440000,Ambiguous B,a:b0,platform:Linux,"));
+    REQUIRE_FALSE(database.find("dddd0000111100002222000099990000", "Linux").has_value());
 }
 
 TEST_CASE("updateGamepadMappings ergänzt eigene Einträge", "[gamepad][database]") {

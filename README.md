@@ -707,7 +707,14 @@ plattformspezifisch; `GamepadState` ist plattformübergreifend normiert.
 
 Gamepad-Namen, Achsen- und Button-Zuordnungen stammen aus der vendorten
 SDL_GameControllerDB. Eigene Mappings können zur Laufzeit über
-`sgl::UpdateGamepadMappings()` ergänzt werden.
+`sgl::UpdateGamepadMappings()` ergänzt werden. Die Suche versucht zuerst die
+exakte GUID und fällt bei Firmware-/Versionsvarianten auf die GUID ohne
+Versionsteil zurück, sofern der Treffer eindeutig ist.
+
+Unter Linux erscheinen nur Geräte mit echten Joystick-/Gamepad-Tasten als
+Joystick; Tastaturen, Mäuse und reine Achsgeräte werden ignoriert.
+Joystick-IDs bleiben stabil, solange das Gerät verbunden ist. Der höchste
+gültige Index ist `sgl::JoystickLast`.
 
 Kalibrierung wird plattformspezifisch aus den Treiberdaten abgeleitet:
 `EVIOCGABS` unter Linux, logische Min/Max plus Auto-Kalibrierung unter macOS

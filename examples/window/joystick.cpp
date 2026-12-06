@@ -19,6 +19,8 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -26,6 +28,11 @@ namespace {
 constexpr int kButtonCell = 26;
 constexpr int kButtonGap = 6;
 constexpr int kGamepadCell = 30;
+constexpr int kWindowWidth = 1440;
+constexpr int kWindowHeight = 820;
+constexpr int kPanelX = 1120;
+constexpr int kPanelWidth = 300;
+constexpr int kPanelRowHeight = 42;
 
 bool HatHas(sgl::JoystickHat value, sgl::JoystickHat flag) {
     return (static_cast<int>(value) & static_cast<int>(flag)) != 0;
@@ -149,8 +156,59 @@ void DrawHat(ivec2 origin, int cell, ivec2 framebuffer, sgl::JoystickHat hat) {
     }
 }
 
-i32 FirstPresent() {
-    for (i32 jid = 0; jid < 16; ++jid) {
+struct DeviceSummary {
+    i32 jid = -1;
+    std::string name;
+    std::string guid;
+    std::string gamepadName;
+    bool gamepad = false;
+};
+
+std::vector<DeviceSummary> CollectDevices() {
+    std::vector<DeviceSummary> devices;
+    for (i32 jid = 0; jid <= sgl::JoystickLast; ++jid) {
+        if (!sgl::IsJoystickPresent(jid)) {
+            continue;
+        }
+
+        DeviceSummary device;
+        device.jid = jid;
+        device.name = sgl::GetJoystickName(jid);
+        device.guid = sgl::GetJoystickGuid(jid);
+        device.gamepad = sgl::IsGamepad(jid);
+        if (device.gamepad) {
+            device.gamepadName = sgl::GetGamepadName(jid);
+        }
+        devices.push_back(std::move(device));
+    }
+    return devices;
+}
+
+std::string TruncateText(std::string_view text, std::size_t maxBytes) {
+    if (text.size() <= maxBytes) {
+        return std::string(text);
+    }
+
+    std::size_t cut = maxBytes;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return std::string(text.substr(0, cut)) + "...";
+}
+
+i32 FirstPreferred(const std::vector<DeviceSummary>& devices) {
+    for (const DeviceSummary& device : devices) {
+        if (device.gamepad) {
+            return device.jid;
+        }
+    }
+    return devices.empty() ? -1 : devices.front().jid;
+}
+
+i32 NextPresent(i32 start, int direction) {
+    constexpr i32 count = sgl::JoystickLast + 1;
+    for (i32 step = 1; step <= count; ++step) {
+        const i32 jid = (start + direction * step + count) % count;
         if (sgl::IsJoystickPresent(jid)) {
             return jid;
         }
@@ -158,14 +216,68 @@ i32 FirstPresent() {
     return -1;
 }
 
-i32 NextPresent(i32 start, int direction) {
-    for (int step = 1; step <= 16; ++step) {
-        const i32 jid = (start + direction * step + 16) % 16;
-        if (sgl::IsJoystickPresent(jid)) {
-            return jid;
-        }
+void PrintOverview(const std::vector<DeviceSummary>& devices) {
+    std::ostringstream out;
+    out << "Geräte (" << devices.size() << "):\n";
+    if (devices.empty()) {
+        out << "  (keine)\n";
     }
-    return -1;
+    for (const DeviceSummary& device : devices) {
+        out << "  [" << device.jid << "] " << device.name << "  GUID=" << device.guid;
+        if (device.gamepad) {
+            out << "  Gamepad: " << device.gamepadName;
+        } else {
+            out << "  kein Mapping";
+        }
+        out << '\n';
+    }
+    SLOGI << out.str();
+}
+
+void DrawDevicePanel(sgl::Batch2d& batch, const std::vector<DeviceSummary>& devices,
+                     i32 selected) {
+    using namespace sgl;
+
+    const float panelX = static_cast<float>(kPanelX);
+    const float panelWidth = static_cast<float>(kPanelWidth);
+
+    BeginBatch2d(&batch);
+    DrawRectangle(Rectangle{panelX, 16.0f, panelWidth, 788.0f}, Color(18, 21, 28, 240));
+    DrawRectangle(Rectangle{panelX, 16.0f, panelWidth, 2.0f}, Color(70, 82, 105, 255));
+    DrawText("Geräte (" + std::to_string(devices.size()) + ")",
+             vec2(panelX + 16.0f, 28.0f), 20.0f, WHITE);
+
+    float y = 64.0f;
+    if (devices.empty()) {
+        DrawText("Keine Geräte", vec2(panelX + 16.0f, y), 16.0f, GRAY);
+    }
+
+    for (const DeviceSummary& device : devices) {
+        if (device.jid == selected) {
+            DrawRectangle(Rectangle{panelX + 8.0f, y - 4.0f, panelWidth - 16.0f,
+                                    static_cast<float>(kPanelRowHeight - 4)},
+                          Color(30, 55, 95, 255));
+        }
+
+        DrawRectangle(Rectangle{panelX + 16.0f, y + 7.0f, 8.0f, 8.0f},
+                      device.gamepad ? Color(60, 220, 120, 255) : Color(240, 160, 50, 255));
+
+        DrawText("[" + std::to_string(device.jid) + "] " + TruncateText(device.name, 22),
+                 vec2(panelX + 32.0f, y), 16.0f,
+                 device.jid == selected ? WHITE : LIGHTGRAY);
+
+        const std::string subtitle =
+            (device.gamepad ? std::string("Gamepad: ") + TruncateText(device.gamepadName, 20)
+                            : std::string("kein Mapping"));
+        DrawText(subtitle, vec2(panelX + 32.0f, y + 19.0f), 12.0f,
+                 device.gamepad ? Color(140, 225, 175, 255) : GRAY);
+
+        y += static_cast<float>(kPanelRowHeight);
+    }
+
+    DrawText("J / Pfeiltasten wechseln, P Zustand", vec2(panelX + 16.0f, 772.0f), 12.0f,
+             GRAY);
+    EndBatch2d();
 }
 
 void PrintState(i32 jid) {
@@ -246,57 +358,73 @@ void PrintState(i32 jid) {
 } // namespace
 
 int main() {
-    auto window = example::CreateWindow("sgl – Joystick-Test", 1120, 820);
+    auto window = example::CreateWindow("sgl – Joystick-Test", kWindowWidth, kWindowHeight);
     if (!window) {
         return 1;
     }
 
     sgl::PollEvents();
 
-    i32 selected = FirstPresent();
+    std::vector<DeviceSummary> devices = CollectDevices();
+    i32 selected = FirstPreferred(devices);
     if (selected < 0) {
         selected = 0;
     }
 
+    sgl::Batch2d panelBatch;
+
     auto updateTitle = [&]() {
+        const std::vector<DeviceSummary> currentDevices = CollectDevices();
         if (sgl::IsJoystickPresent(selected)) {
             const auto axes = sgl::GetJoystickAxes(selected);
             const auto buttons = sgl::GetJoystickButtons(selected);
             const auto hats = sgl::GetJoystickHats(selected);
-            window->setTitle("sgl – Joystick " + std::to_string(selected) + ": " +
-                             sgl::GetJoystickName(selected) + " (" + std::to_string(axes.size()) +
-                             " Achsen, " + std::to_string(buttons.size()) + " Buttons, " +
-                             std::to_string(hats.size()) + " Hats)");
+            window->setTitle(
+                "sgl – Joystick " + std::to_string(selected) + ": " +
+                sgl::GetJoystickName(selected) + " (" + std::to_string(axes.size()) +
+                " Achsen, " + std::to_string(buttons.size()) + " Buttons, " +
+                std::to_string(hats.size()) + " Hats)" +
+                (sgl::IsGamepad(selected) ? " [Gamepad]" : " [kein Mapping]") + " – " +
+                std::to_string(currentDevices.size()) + " Geräte");
         } else {
-            window->setTitle("sgl – Joystick-Test (kein Gerät)");
+            window->setTitle("sgl – Joystick-Test (" +
+                             std::to_string(currentDevices.size()) +
+                             " Geräte, keine Auswahl)");
         }
     };
 
     auto select = [&](i32 jid) {
         if (jid < 0) {
-            jid = FirstPresent();
+            jid = FirstPreferred(CollectDevices());
         }
-        if (jid >= 0) {
-            selected = jid;
-            updateTitle();
-            SLOGI("Ausgewählt: Joystick %d '%s'\n", static_cast<int>(selected),
-                        sgl::GetJoystickName(selected).c_str());
-            PrintState(selected);
+        if (jid < 0) {
+            SLOGI("Kein Joystick ausgewählt.");
+            return;
         }
+        if (!sgl::IsJoystickPresent(jid)) {
+            SLOGI("Joystick %d ist nicht vorhanden.", static_cast<int>(jid));
+            return;
+        }
+        selected = jid;
+        updateTitle();
+        SLOGI("Ausgewählt: Joystick %d '%s'\n", static_cast<int>(selected),
+              sgl::GetJoystickName(selected).c_str());
+        PrintState(selected);
     };
 
     updateTitle();
     example::PrintKeyHelp(
-        "J/←/→ Joystick wechseln, 1–9/0 direkt wählen, P Zustand ausgeben, ESC beenden.");
+        "J/←/→ Joystick wechseln, 1–9/0 direkt wählen, P Zustand, L Geräte, ESC beenden.");
+    PrintOverview(devices);
     PrintState(selected);
 
     sgl::SetJoystickCallback([&](i32 jid, bool connected) {
         SLOGI("Hotplug: Joystick %d %s\n", static_cast<int>(jid),
-                    connected ? "verbunden" : "getrennt");
-        if (connected && !sgl::IsJoystickPresent(selected)) {
-            select(FirstPresent());
-        } else if (!connected && jid == selected) {
-            select(FirstPresent());
+              connected ? "verbunden" : "getrennt");
+        const std::vector<DeviceSummary> currentDevices = CollectDevices();
+        PrintOverview(currentDevices);
+        if (!sgl::IsJoystickPresent(selected)) {
+            select(FirstPreferred(currentDevices));
         } else {
             updateTitle();
         }
@@ -322,6 +450,9 @@ int main() {
         case sgl::Key::P:
             PrintState(selected);
             break;
+        case sgl::Key::L:
+            PrintOverview(CollectDevices());
+            break;
         default:
             if (key >= sgl::Key::Num1 && key <= sgl::Key::Num9) {
                 select(static_cast<i32>(key) - static_cast<i32>(sgl::Key::Num1));
@@ -337,10 +468,14 @@ int main() {
 
         const ivec2 framebuffer = window->getFramebufferSize();
         example::ClearBackground(0.05f, 0.06f, 0.09f);
+        const std::vector<DeviceSummary> currentDevices = CollectDevices();
 
         if (!sgl::IsJoystickPresent(selected)) {
             example::DrawRectTopLeft(ivec2(framebuffer.x / 2 - 260, framebuffer.y / 2 - 40),
                                      ivec2(520, 80), framebuffer, 0.16f, 0.08f, 0.08f);
+            DrawDevicePanel(panelBatch, currentDevices, selected);
+            sgl::BeginRender2d(&panelBatch);
+            sgl::EndRender2d();
             window->swapBuffers();
             continue;
         }
@@ -368,7 +503,7 @@ int main() {
             const float blue = value >= 0.0f ? 0.10f : 1.0f;
 
             if (i == 1 || i == 4) {
-                // Y-Achse: senkrechter Balken, positiv = oben.
+                // Y-Achse: senkrechter Balken, positiv = unten.
                 DrawAxisBarVertical(ivec2(cell.x + 72, cell.y + 10), ivec2(16, 80), framebuffer,
                                     value, red, green, blue);
             } else {
@@ -392,14 +527,18 @@ int main() {
         // ------------------------------------------------------------------
         // Rohdaten: Hats
         // ------------------------------------------------------------------
+        const int rawButtonRows =
+            std::max(1, (static_cast<int>(std::min<std::size_t>(buttons.size(), 48)) + 15) / 16);
+        const int hatsY = std::max(180, 64 + rawButtonRows * (kButtonCell + kButtonGap) + 8);
         for (std::size_t i = 0; i < hats.size() && i < 4; ++i) {
-            DrawHat(ivec2(520 + static_cast<int>(i) * 92, 180), 20, framebuffer, hats[i]);
+            DrawHat(ivec2(520 + static_cast<int>(i) * 92, hatsY), 20, framebuffer, hats[i]);
         }
 
         // ------------------------------------------------------------------
         // Gamepad-Zuordnung
         // ------------------------------------------------------------------
-        const int gamepadY = 64 + rawRows * axisCellHeight + 24;
+        const int gamepadY =
+            std::max(64 + rawRows * axisCellHeight, hatsY + 3 * 20 + 12) + 24;
         if (gamepad) {
             // LX/RX waagerecht, LY/RY senkrecht, Trigger waagerecht.
             auto gamepadAxis = [&](sgl::GamepadAxis axis) {
@@ -453,6 +592,10 @@ int main() {
             draw(sgl::GamepadButton::RightThumb, ivec2(base.x + 220, base.y + 230), 0.4f, 0.9f,
                  0.9f);
         }
+
+        DrawDevicePanel(panelBatch, currentDevices, selected);
+        sgl::BeginRender2d(&panelBatch);
+        sgl::EndRender2d();
 
         window->swapBuffers();
     }

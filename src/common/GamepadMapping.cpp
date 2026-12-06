@@ -144,6 +144,18 @@ std::string_view NextField(std::string_view& line) {
     return field;
 }
 
+// SDL-GUIDs unter Linux/macOS enthalten die Version in den Hex-Zeichen 24..27.
+// Fuer den Fallback werden genau diese Zeichen ignoriert.
+std::string GuidWithoutVersion(std::string_view guid) {
+    std::string result(guid);
+    if (result.size() == 32) {
+        for (std::size_t i = 24; i < 28; ++i) {
+            result[i] = '0';
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 std::string NormalizeGamepadGuid(std::string_view guid) {
@@ -331,15 +343,33 @@ std::optional<GamepadMapping> GamepadMappingDatabase::find(std::string_view guid
         return std::nullopt;
     }
 
+    const auto platformMatches = [platform](const GamepadMappingEntry& entry) {
+        return entry.platform == platform || entry.platform.empty();
+    };
+
     // Neueste Einträge zuerst; plattformspezifische und plattformlose
     // Einträge sind beide gültig.
     for (auto iterator = m_entries.rbegin(); iterator != m_entries.rend(); ++iterator) {
-        if (iterator->mapping.guid == normalized &&
-            (iterator->platform == platform || iterator->platform.empty())) {
+        if (iterator->mapping.guid == normalized && platformMatches(*iterator)) {
             return iterator->mapping;
         }
     }
-    return std::nullopt;
+
+    // Fallback fuer Firmware-/Versionsvarianten: GUID ohne Versionsteil
+    // vergleichen. Nur eindeutige Treffer uebernehmen, um Fehlzuordnungen
+    // zwischen unterschiedlichen Revisionen zu vermeiden.
+    const std::string versionless = GuidWithoutVersion(normalized);
+    std::optional<GamepadMapping> fallback;
+    for (auto iterator = m_entries.rbegin(); iterator != m_entries.rend(); ++iterator) {
+        if (GuidWithoutVersion(iterator->mapping.guid) == versionless &&
+            platformMatches(*iterator)) {
+            if (fallback.has_value()) {
+                return std::nullopt;
+            }
+            fallback = iterator->mapping;
+        }
+    }
+    return fallback;
 }
 
 GamepadState ApplyGamepadMapping(const GamepadMapping& mapping, std::span<const f32> axes,

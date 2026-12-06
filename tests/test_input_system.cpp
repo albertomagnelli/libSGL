@@ -58,6 +58,20 @@ TEST_CASE("InputSystem liefert quit nur an der Taste-Kante",
     CHECK_FALSE(input.state().quit);
 }
 
+TEST_CASE("InputSystem meldet ein Gamepad auf jedem Slot",
+          "[engine][inputsystem][gamepad]") {
+    engine::InputSystem input;
+
+    sgl::InputState raw{};
+    raw.gamepadConnected[1] = true;
+    input.update(raw);
+    CHECK(input.state().gamepadConnected);
+
+    raw.gamepadConnected[1] = false;
+    input.update(raw);
+    CHECK_FALSE(input.state().gamepadConnected);
+}
+
 TEST_CASE("InputSystem schreibt den ECS-Singleton InputState",
           "[engine][inputsystem][ecs]") {
     scene::Scene scene("InputSystem");

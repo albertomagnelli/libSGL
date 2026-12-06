@@ -4,6 +4,7 @@ using namespace gl;
 using namespace sgl;
 
 auto main() -> i32 {
+
   // Default: 4x-MSAA.
   if (auto created = CreateMainWindow(1280, 720, "Basic - Window",48); !created) {
     SLOGE("Window {} {}", static_cast<int>(created.error().code), created.error().message);

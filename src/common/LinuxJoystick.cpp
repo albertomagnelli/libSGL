@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <optional>
@@ -12,9 +14,13 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "GamepadMapping.hpp"
+#include "JoystickSlots.hpp"
+#include "LinuxJoystickCaps.hpp"
+#include "LinuxJoystickDedup.hpp"
 
 namespace sgl::detail {
 namespace {
@@ -42,6 +48,7 @@ struct LinuxDevice {
     std::string path;
     int fd = -1;
     std::string name;
+    std::string phys;
     std::string guid;
     u16 bus = 0;
     u16 vendor = 0;
@@ -89,6 +96,11 @@ int OpenDevice(const std::string& path, LinuxDevice& device) {
         return -1;
     }
     device.name = name.data();
+
+    std::array<char, 256> phys{};
+    if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys.data()) >= 0) {
+        device.phys = phys.data();
+    }
 
     input_id id{};
     if (ioctl(fd, EVIOCGID, &id) == 0) {
@@ -139,6 +151,10 @@ int OpenDevice(const std::string& path, LinuxDevice& device) {
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits.data()) < 0) {
         std::memset(keyBits.data(), 0, sizeof(keyBits));
     }
+    if (!HasJoystickButtons(keyBits.data())) {
+        close(fd);
+        return -1;
+    }
     for (int code = BTN_MISC; code <= 0x2ff; ++code) {
         if (static_cast<std::size_t>(code) >= BitCount(KEY_MAX) * sizeof(unsigned long) * 8) {
             break;
@@ -167,11 +183,20 @@ int OpenDevice(const std::string& path, LinuxDevice& device) {
     return fd;
 }
 
-void ReadDevice(LinuxDevice& device) {
+bool ReadDevice(LinuxDevice& device) {
     input_event events[32];
     while (true) {
         const ssize_t count = read(device.fd, events, sizeof(events));
-        if (count <= 0) {
+        if (count < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            if (errno == ENODEV || errno == EIO) {
+                return false;
+            }
+            break;
+        }
+        if (count == 0) {
             break;
         }
         const std::size_t eventCount = static_cast<std::size_t>(count) / sizeof(input_event);
@@ -218,21 +243,60 @@ void ReadDevice(LinuxDevice& device) {
             }
         }
     }
+    return true;
+}
+
+std::vector<std::string> ListEventPaths() {
+    std::vector<std::string> paths;
+    DIR* directory = opendir("/dev/input");
+    if (directory == nullptr) {
+        return paths;
+    }
+
+    while (const dirent* entry = readdir(directory)) {
+        const std::string name = entry->d_name;
+        if (name.size() <= 5 || name.compare(0, 5, "event") != 0) {
+            continue;
+        }
+        const bool numeric =
+            std::all_of(name.begin() + 5, name.end(),
+                        [](unsigned char character) { return std::isdigit(character) != 0; });
+        if (!numeric) {
+            continue;
+        }
+        paths.push_back("/dev/input/" + name);
+    }
+    closedir(directory);
+
+    std::sort(paths.begin(), paths.end());
+    return paths;
+}
+
+std::string JoystickIdentityKey(const LinuxDevice& device) {
+    return MakeJoystickIdentityKey(device.vendor, device.product, device.phys, device.path);
+}
+
+std::size_t JoystickCandidateScore(const LinuxDevice& device) {
+    return device.buttons.size() * 1000 + device.axes.size();
 }
 
 } // namespace
 
 struct LinuxJoysticks::Impl {
-    std::vector<LinuxDevice> devices;
+    static_assert(kMaxJoysticks == static_cast<std::size_t>(JoystickLast) + 1,
+                  "Joystick-Slotanzahl muss zu JoystickLast passen.");
+
+    std::array<std::optional<LinuxDevice>, kMaxJoysticks> devices;
     std::function<void(i32, bool)> callback;
     int inotifyFd = -1;
     int watchDescriptor = -1;
     bool scanned = false;
+    bool scanning = false;
 
     ~Impl() {
         for (auto& device : devices) {
-            if (device.fd >= 0) {
-                close(device.fd);
+            if (device && device->fd >= 0) {
+                close(device->fd);
             }
         }
         if (inotifyFd >= 0) {
@@ -246,7 +310,8 @@ struct LinuxJoysticks::Impl {
         }
         inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
         if (inotifyFd >= 0) {
-            watchDescriptor = inotify_add_watch(inotifyFd, "/dev/input", IN_CREATE | IN_DELETE);
+            watchDescriptor =
+                inotify_add_watch(inotifyFd, "/dev/input", IN_CREATE | IN_DELETE | IN_ATTRIB);
         }
     }
 
@@ -262,72 +327,202 @@ struct LinuxJoysticks::Impl {
         return changed;
     }
 
-    void scan() {
-        std::vector<LinuxDevice> found;
-        std::vector<std::string> previousNames;
-        previousNames.reserve(devices.size());
-
-        // Keep currently open devices that still exist.
-        for (auto& device : devices) {
-            previousNames.push_back(device.name);
-            if (access(device.path.c_str(), F_OK) != 0) {
-                close(device.fd);
-                continue;
-            }
-            ReadDevice(device);
-            found.push_back(std::move(device));
+    void closeSlot(i32 jid) {
+        if (jid < 0 || static_cast<std::size_t>(jid) >= kMaxJoysticks) {
+            return;
         }
-        devices.clear();
+        auto& slot = devices[static_cast<std::size_t>(jid)];
+        if (!slot) {
+            return;
+        }
+        if (slot->fd >= 0) {
+            close(slot->fd);
+        }
+        slot.reset();
+    }
 
-        for (int index = 0; index < 32; ++index) {
-            char path[64];
-            std::snprintf(path, sizeof(path), "/dev/input/event%d", index);
-            if (access(path, F_OK) != 0) {
-                continue;
+    void scan(bool initial) {
+        if (scanning) {
+            return;
+        }
+        scanning = true;
+
+        const std::vector<std::string> allPaths = ListEventPaths();
+        std::array<std::string, kMaxJoysticks> currentPaths{};
+        std::array<bool, kMaxJoysticks> existedBefore{};
+        std::array<bool, kMaxJoysticks> openedNow{};
+
+        for (i32 jid = 0; jid < static_cast<i32>(kMaxJoysticks); ++jid) {
+            const auto index = static_cast<std::size_t>(jid);
+            if (devices[index]) {
+                currentPaths[index] = devices[index]->path;
+                existedBefore[index] = true;
             }
+        }
+
+        // Nur Pfade an die Slot-Vergabe geben, die entweder bereits offen sind
+        // oder sich tatsächlich als Joystick öffnen lassen. Sonst würden
+        // unzugängliche event*-Nodes oder Tastaturen Slots blockieren.
+        std::vector<std::string> presentPaths;
+        presentPaths.reserve(allPaths.size());
+        for (const std::string& path : currentPaths) {
+            if (!path.empty() &&
+                std::find(allPaths.begin(), allPaths.end(), path) != allPaths.end()) {
+                presentPaths.push_back(path);
+            }
+        }
+
+        std::vector<std::pair<std::string, LinuxDevice>> candidates;
+        for (const std::string& path : allPaths) {
             const bool alreadyOpen =
-                std::any_of(found.begin(), found.end(),
-                            [&path](const LinuxDevice& device) { return device.path == path; });
+                std::find(currentPaths.begin(), currentPaths.end(), path) != currentPaths.end();
             if (alreadyOpen) {
                 continue;
             }
             LinuxDevice device;
             if (OpenDevice(path, device) >= 0) {
-                found.push_back(std::move(device));
+                presentPaths.push_back(path);
+                candidates.emplace_back(path, std::move(device));
             }
         }
 
-        std::sort(found.begin(), found.end(),
-                  [](const LinuxDevice& a, const LinuxDevice& b) { return a.path < b.path; });
+        const auto reconciliation = ReconcileJoystickSlots(currentPaths, presentPaths);
+        std::vector<JoystickSlotChange> events;
 
-        devices = std::move(found);
+        // Zuerst Trennungen, damit die Slots für neue Geräte frei werden.
+        for (const auto& change : reconciliation.changes) {
+            if (!change.connected) {
+                closeSlot(change.jid);
+                events.push_back(change);
+            }
+        }
 
-        if (callback) {
-            const std::size_t common = std::min(devices.size(), previousNames.size());
-            for (std::size_t i = 0; i < common; ++i) {
-                if (devices[i].name != previousNames[i]) {
-                    callback(static_cast<i32>(i), false);
-                    callback(static_cast<i32>(i), true);
+        // Neue Geräte aus den bereits geöffneten Kandidaten übernehmen.
+        for (const auto& change : reconciliation.changes) {
+            if (!change.connected) {
+                continue;
+            }
+            const auto index = static_cast<std::size_t>(change.jid);
+            const std::string& path = reconciliation.paths[index];
+            const auto candidate =
+                std::find_if(candidates.begin(), candidates.end(),
+                             [&path](const auto& entry) { return entry.first == path; });
+            if (candidate != candidates.end() && candidate->second.fd >= 0) {
+                devices[index] = std::move(candidate->second);
+                candidate->second.fd = -1;
+                openedNow[index] = true;
+            }
+        }
+
+        // Nicht zugewiesene Kandidaten schließen (z. B. mehr Geräte als Slots).
+        for (auto& candidate : candidates) {
+            if (candidate.second.fd >= 0) {
+                close(candidate.second.fd);
+                candidate.second.fd = -1;
+            }
+        }
+
+        for (i32 jid = 0; jid < static_cast<i32>(kMaxJoysticks); ++jid) {
+            const auto index = static_cast<std::size_t>(jid);
+            if (!devices[index]) {
+                continue;
+            }
+            if (!ReadDevice(*devices[index])) {
+                closeSlot(jid);
+                if (existedBefore[index] && !openedNow[index]) {
+                    events.push_back({jid, false});
                 }
             }
-            for (std::size_t i = previousNames.size(); i < devices.size(); ++i) {
-                callback(static_cast<i32>(i), true);
+        }
+
+        deduplicate(events, existedBefore, openedNow);
+
+        if (!initial && callback) {
+            for (const auto& event : events) {
+                if (!event.connected) {
+                    callback(event.jid, false);
+                }
             }
-            for (std::size_t i = devices.size(); i < previousNames.size(); ++i) {
-                callback(static_cast<i32>(i), false);
+            for (const auto& change : reconciliation.changes) {
+                if (change.connected &&
+                    devices[static_cast<std::size_t>(change.jid)].has_value()) {
+                    callback(change.jid, true);
+                }
+            }
+        }
+
+        scanning = false;
+    }
+
+    void deduplicate(std::vector<JoystickSlotChange>& events,
+                     const std::array<bool, kMaxJoysticks>& existedBefore,
+                     const std::array<bool, kMaxJoysticks>& openedNow) {
+        const auto better = [](const LinuxDevice& lhs, const LinuxDevice& rhs) {
+            const std::size_t lhsScore = JoystickCandidateScore(lhs);
+            const std::size_t rhsScore = JoystickCandidateScore(rhs);
+            if (lhsScore != rhsScore) {
+                return lhsScore > rhsScore;
+            }
+            return lhs.path < rhs.path;
+        };
+
+        for (i32 a = 0; a < static_cast<i32>(kMaxJoysticks); ++a) {
+            const auto ai = static_cast<std::size_t>(a);
+            if (!devices[ai]) {
+                continue;
+            }
+            for (i32 b = a + 1; b < static_cast<i32>(kMaxJoysticks); ++b) {
+                const auto bi = static_cast<std::size_t>(b);
+                if (!devices[bi]) {
+                    continue;
+                }
+                if (JoystickIdentityKey(*devices[ai]) != JoystickIdentityKey(*devices[bi])) {
+                    continue;
+                }
+
+                const i32 loser = better(*devices[ai], *devices[bi]) ? b : a;
+                const auto li = static_cast<std::size_t>(loser);
+                closeSlot(loser);
+                if (existedBefore[li] && !openedNow[li]) {
+                    events.push_back({loser, false});
+                }
+                if (loser == a) {
+                    break;
+                }
             }
         }
     }
 
     void poll() {
-        ensureInotify();
-        if (!scanned || pollInotify()) {
-            scanned = true;
-            scan();
+        if (scanning) {
             return;
         }
-        for (auto& device : devices) {
-            ReadDevice(device);
+        ensureInotify();
+        if (!scanned) {
+            scanned = true;
+            scan(true);
+            return;
+        }
+        if (pollInotify()) {
+            scan(false);
+            return;
+        }
+
+        std::vector<JoystickSlotChange> disconnected;
+        for (i32 jid = 0; jid < static_cast<i32>(kMaxJoysticks); ++jid) {
+            const auto index = static_cast<std::size_t>(jid);
+            if (!devices[index]) {
+                continue;
+            }
+            if (!ReadDevice(*devices[index])) {
+                closeSlot(jid);
+                disconnected.push_back({jid, false});
+            }
+        }
+        if (callback) {
+            for (const auto& event : disconnected) {
+                callback(event.jid, false);
+            }
         }
     }
 };
@@ -351,54 +546,55 @@ bool LinuxJoysticks::isPresent(i32 jid) const {
     if (!instance.scanned) {
         instance.poll();
     }
-    return jid >= 0 && static_cast<std::size_t>(jid) < instance.devices.size();
+    return jid >= 0 && static_cast<std::size_t>(jid) < kMaxJoysticks &&
+           instance.devices[static_cast<std::size_t>(jid)].has_value();
 }
 
 std::string LinuxJoysticks::getName(i32 jid) const {
-    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)].name : std::string{};
+    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)]->name : std::string{};
 }
 
 std::string LinuxJoysticks::getGuid(i32 jid) const {
-    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)].guid : std::string{};
+    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)]->guid : std::string{};
 }
 
 std::span<const f32> LinuxJoysticks::getAxes(i32 jid) const {
     return isPresent(jid) ? std::span<const f32>(
-                                impl().devices[static_cast<std::size_t>(jid)].axes)
+                                impl().devices[static_cast<std::size_t>(jid)]->axes)
                           : std::span<const f32>{};
 }
 
 std::span<const u8> LinuxJoysticks::getButtons(i32 jid) const {
     return isPresent(jid) ? std::span<const u8>(
-                                impl().devices[static_cast<std::size_t>(jid)].buttons)
+                                impl().devices[static_cast<std::size_t>(jid)]->buttons)
                           : std::span<const u8>{};
 }
 
 std::span<const JoystickHat> LinuxJoysticks::getHats(i32 jid) const {
     return isPresent(jid) ? std::span<const JoystickHat>(
-                                impl().devices[static_cast<std::size_t>(jid)].hats)
+                                impl().devices[static_cast<std::size_t>(jid)]->hats)
                           : std::span<const JoystickHat>{};
 }
 
 void LinuxJoysticks::setUserPointer(i32 jid, void* pointer) {
     if (isPresent(jid)) {
-        impl().devices[static_cast<std::size_t>(jid)].userPointer = pointer;
+        impl().devices[static_cast<std::size_t>(jid)]->userPointer = pointer;
     }
 }
 
 void* LinuxJoysticks::getUserPointer(i32 jid) const {
-    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)].userPointer : nullptr;
+    return isPresent(jid) ? impl().devices[static_cast<std::size_t>(jid)]->userPointer : nullptr;
 }
 
 bool LinuxJoysticks::isGamepad(i32 jid) const {
-    return isPresent(jid) && impl().devices[static_cast<std::size_t>(jid)].gamepad;
+    return isPresent(jid) && impl().devices[static_cast<std::size_t>(jid)]->gamepad;
 }
 
 std::string LinuxJoysticks::getGamepadName(i32 jid) const {
     if (!isPresent(jid)) {
         return {};
     }
-    const auto& device = impl().devices[static_cast<std::size_t>(jid)];
+    const auto& device = *impl().devices[static_cast<std::size_t>(jid)];
     return device.mapping ? device.mapping->name : std::string{};
 }
 
@@ -406,7 +602,7 @@ std::optional<GamepadState> LinuxJoysticks::getGamepadState(i32 jid) const {
     if (!isPresent(jid)) {
         return std::nullopt;
     }
-    const auto& device = impl().devices[static_cast<std::size_t>(jid)];
+    const auto& device = *impl().devices[static_cast<std::size_t>(jid)];
     if (!device.mapping) {
         return std::nullopt;
     }
@@ -417,8 +613,11 @@ bool LinuxJoysticks::updateGamepadMappings(std::string_view mappings) {
     auto& instance = impl();
     const bool added = GamepadMappingDatabase::Instance().addMappings(mappings);
     for (auto& device : instance.devices) {
-        device.mapping = GamepadMappingDatabase::Instance().find(device.guid, "Linux");
-        device.gamepad = device.mapping.has_value();
+        if (!device) {
+            continue;
+        }
+        device->mapping = GamepadMappingDatabase::Instance().find(device->guid, "Linux");
+        device->gamepad = device->mapping.has_value();
     }
     return added;
 }

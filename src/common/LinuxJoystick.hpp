@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-#include "sgl/Input.hpp"
+#include "sgl/Joystick.hpp"
 #include "sgl/Types.hpp"
 
 namespace sgl::detail {

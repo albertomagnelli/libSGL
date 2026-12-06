@@ -125,6 +125,7 @@ in `sgl`. Die sechs Vulkan-Funktionen (`glfwVulkanSupported`,
 
 | GLFW 3.4 | sgl |
 |---|---|
+| `GLFW_JOYSTICK_LAST` | `sgl::JoystickLast` |
 | `glfwJoystickPresent` | `sgl::IsJoystickPresent()` |
 | `glfwGetJoystickAxes` | `sgl::GetJoystickAxes()` |
 | `glfwGetJoystickButtons` | `sgl::GetJoystickButtons()` |
@@ -138,6 +139,11 @@ in `sgl`. Die sechs Vulkan-Funktionen (`glfwVulkanSupported`,
 | `glfwGetGamepadState` | `sgl::GetGamepadState()` |
 | `glfwUpdateGamepadMappings` | `sgl::UpdateGamepadMappings()` |
 | `glfwSetJoystickCallback` | `sgl::SetJoystickCallback()` |
+
+Unter Linux werden nur Event-Nodes mit echten Joystick-/Gamepad-Tasten
+(`BTN_JOYSTICK`/`BTN_GAMEPAD`-Bereich) als Joystick erkannt. Joystick-IDs
+bleiben stabil, solange das Gerät verbunden ist; beim Trennen wird der Slot
+frei und kann später wiederverwendet werden.
 
 ## Zwischenablage, Zeit, Kontext, Ereignisse
 
